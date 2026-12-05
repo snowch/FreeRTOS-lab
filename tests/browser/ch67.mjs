@@ -289,6 +289,14 @@ export async function runCh67Tests(browser,base) {
         const duplicateSlots=pointer.replaceAll('lab_event(86, id, 0, r->slot);','lab_event(86, id, 0, 0);');
         assert.notEqual(duplicateSlots,pointer);await set(duplicateSlots);const duplicate=await run();
         assert.equal(duplicate.status,1);assert.equal(rows(duplicate,100).length,1);assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+        // After workers park and the measured window seals, replace one free
+        // token with a second copy of a different valid static slot. There is
+        // no concurrent dereference; the count alone remains correct.
+        const duplicateFree=pointer.replace('    unsigned distinct = verify_free_slots();',
+            '    Packet *discarded; Packet *duplicate;\n    configASSERT(xQueueReceive(free_queue, &discarded, 0) == pdPASS);\n    configASSERT(xQueuePeek(free_queue, &duplicate, 0) == pdPASS);\n    configASSERT(xQueueSend(free_queue, &duplicate, 0) == pdPASS);\n    configASSERT(uxQueueMessagesWaiting(free_queue) == POOL_SIZE);\n    unsigned distinct = verify_free_slots();');
+        assert.notEqual(duplicateFree,pointer);await set(duplicateFree);const badFree=await run();
+        assert.equal(badFree.status,2);assert.equal(badFree.error,99);assert.equal(rows(badFree,100).length,0);
+        assert(!badFree.stdout.includes('Verified distinct free slots'));assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
 
         // An actual C run can contain a marker without the expected evidence.
         // Derived summaries must mark it incomplete, never fabricate rows.
