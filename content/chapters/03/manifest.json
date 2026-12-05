@@ -6,6 +6,8 @@
     {
       "id": "task-entry-and-parameters",
       "title": "Start two tasks from one function",
+      "goal": "Start two tasks from one function using different inputs. Change `B_INITIAL` from 100 to 40.",
+      "firstRun": "Build & run. Compare the Task A and Task B tick/value lines in Console; keep each task's increment unchanged.",
       "minutes": 9,
       "mode": "freertos-browser",
       "prerequisites": [
@@ -67,6 +69,8 @@
     {
       "id": "task-state-and-idle",
       "title": "Read task states without guessing",
+      "goal": "Observe the kernel's sampled task states rather than guess. Change `WORKER_DELAY_TICKS` from 4 to 6.",
+      "firstRun": "Build & run. Find the Worker samples at ticks 4 and 6 and the tick it continues.",
       "minutes": 9,
       "mode": "freertos-browser",
       "prerequisites": [
@@ -124,6 +128,8 @@
     {
       "id": "suspend-resume-delete",
       "title": "Suspend, resume and finish a task",
+      "goal": "See a task pause, resume and delete itself. Change `RESUME_TICK` from 5 to 7.",
+      "firstRun": "Build & run. Compare Worker state and self-delete request ticks in Console. Open Trace, timeline and metrics to confirm actual deletion.",
       "minutes": 10,
       "mode": "freertos-browser",
       "prerequisites": [
@@ -181,6 +187,8 @@
     {
       "id": "busy-wait-or-block",
       "title": "Wait without keeping the processor busy",
+      "goal": "Compare keeping the CPU busy with letting another task run while waiting. Change `USE_BUSY_WAIT` from 0 to 1.",
+      "firstRun": "Build & run. Count Status updates before the wait completes and compare after the edit.",
       "minutes": 9,
       "mode": "freertos-browser",
       "prerequisites": [

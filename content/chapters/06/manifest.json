@@ -6,6 +6,8 @@
     {
       "id": "nested-calls-and-context",
       "title": "Pause inside a nested function call",
+      "goal": "See a suspended function call keep its own local values. Change `B_BASE` from 100 to 40.",
+      "firstRun": "Build & run. Compare each task's nested scratch value before and after the delay and its returned result.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": [
@@ -72,6 +74,8 @@
     {
       "id": "ready-list-model",
       "title": "Construct a tiny ready-list selector",
+      "goal": "Use a C model to choose the next eligible task by priority. Change `H_PRIORITY` from 3 to 1.",
+      "firstRun": "Build & run. Compare the ready buckets (groups by priority) and selected task at decision 2 (a model decision, not elapsed time).",
       "minutes": 10,
       "mode": "concept-model",
       "profiles": [
@@ -134,6 +138,8 @@
     {
       "id": "kernel-list-selection",
       "title": "Connect ready samples to actual kernel selection",
+      "goal": "Relate observed task states to actual kernel selection. Change `A_DELAY` from 3 to 4.",
+      "firstRun": "Build & run. Compare A's sampled states at ticks 3 and 4 and its resumption tick.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": [

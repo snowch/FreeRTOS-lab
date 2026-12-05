@@ -6,6 +6,8 @@
     {
       "id": "polling-superloop",
       "title": "When a single loop stops checking inputs",
+      "goal": "Use a small C model to see why a single waiting loop can delay checking an input. Change `SENSOR_WAIT_STEPS` from 5 to 7.",
+      "firstRun": "Build & run. In Console, compare conversion completion and button observation delay (logical model slots, not ticks).",
       "minutes": 8,
       "mode": "concept-model",
       "prerequisites": [
@@ -61,6 +63,8 @@
     {
       "id": "nonblocking-state-machine",
       "title": "Keep polling while conversion is pending",
+      "goal": "Keep checking inputs while conversion is pending in a C model. Change `SENSOR_WAIT_STEPS` from 5 to 7.",
+      "firstRun": "Build & run and compare Conversion completion with Observation delay in Console.",
       "minutes": 8,
       "mode": "concept-model",
       "prerequisites": [
@@ -108,6 +112,8 @@
     {
       "id": "cooperative-dispatch",
       "title": "Choose the next ready step",
+      "goal": "Let each step return before the next model activity is selected. Change `SENSOR_CHUNK_STEPS` from 1 to 4.",
+      "firstRun": "Build & run this C model. Compare button observation delay and sensor completion in Console.",
       "minutes": 9,
       "mode": "concept-model",
       "prerequisites": [
@@ -163,6 +169,8 @@
     {
       "id": "waiting-with-tasks",
       "title": "Let FreeRTOS schedule another task while one waits",
+      "goal": "See actual FreeRTOS let another task run while one waits. Change `CONVERSION_WAIT_TICKS` from 5 to 7.",
+      "firstRun": "Build & run. In Console, note the button observation tick and sensor completion tick.",
       "minutes": 10,
       "mode": "freertos-browser",
       "prerequisites": [

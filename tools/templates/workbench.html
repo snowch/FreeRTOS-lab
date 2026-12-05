@@ -1,6 +1,6 @@
     <div class="workspace">
       <section class="panel source-panel" aria-labelledby="source-heading">
-        <h2 id="source-heading">Edit and run the program</h2>
+        <h2 id="source-heading" class="visually-hidden">Edit and run the program</h2>
         <div class="field" $scenario_hidden>
           <label for="scenario">Starter program</label>
           <select id="scenario" disabled>
@@ -8,9 +8,8 @@ $options
           </select>
           <p id="scenario-description" class="hint"></p>
         </div>
-        $source_guidance
         <div class="editor-heading"><label for="code">main.c <span class="subtle">· editable C</span></label></div>
-        <textarea id="code" rows="20" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
+        <textarea id="code" rows="16" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
         <div class="field browser-profile-field" id="profile-field" hidden>
           <label for="profile-select">Browser configuration</label>
           <select id="profile-select" aria-describedby="profile-description" disabled></select>
@@ -18,7 +17,7 @@ $options
         </div>
         <div class="controls">
           <button id="run" type="button" class="primary" disabled>Build &amp; run</button>
-          <button id="stop" type="button" disabled>Stop</button>
+          <button id="stop" type="button" hidden disabled>Stop</button>
           <p id="status" role="status" aria-live="polite">Loading source</p>
           <button id="retry" type="button" hidden>Retry loading</button>
         </div>
@@ -28,6 +27,7 @@ $options
           <p id="console-note" class="hint">Build and run to see program output here.</p>
         </section>
         <details id="compiler-diagnostics" class="secondary" hidden><summary>Compiler diagnostics</summary><pre id="diagnostics-output" tabindex="0"></pre></details>
+        $mode_detail
         $result_guidance
         <p class="hint" id="source-note">Edits invalidate the current result. This workspace has its own draft. Reset restores the starter; Restore prior draft can undo the last reset while this page is open.</p>
         <p class="hint" id="draft-status" role="status"></p>

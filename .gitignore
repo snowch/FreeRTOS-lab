@@ -9,3 +9,6 @@ site/chapters/
 site/playground/
 site/experiment/
 site/course-inventory.json
+site/build-info.json
+
+.build/

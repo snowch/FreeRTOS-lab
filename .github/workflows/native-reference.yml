@@ -23,9 +23,11 @@ jobs:
 
   static-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2 # detect first offline-release adoption vs a missing prior release
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.16.0'
@@ -41,8 +43,36 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Record exact checkout revision in the published artifact
         run: printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
+      - name: Stage immutable learner release and verify exact publication
+        run: node tools/build-offline.mjs site .build/site --commit "$(git rev-parse HEAD)"
+      - name: Retain previously published immutable releases (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          args=()
+          if ! git cat-file -e HEAD^:tools/build-offline.mjs 2>/dev/null; then
+            args+=(--allow-missing)
+          fi
+          node tools/retain-offline-releases.mjs .build/site https://snowch.github.io/FreeRTOS-lab/ "${args[@]}" --keep 2
+      - name: Verify immutable release bytes and retained graphs
+        run: node tools/build-offline.mjs --verify .build/site
       - name: Verify generated artifact on static project subpath
+        env:
+          SITE_DIR: .build/site
         run: node tests/browser/spike.mjs
+      - name: Verify real offline learning journey and safe update
+        env:
+          SITE_DIR: .build/site
+          PICO2_OFFLINE_EVIDENCE_DIR: test-results/pico2-offline-firmware
+        run: node tests/browser/offline.mjs
+      - name: Independently verify the offline-built firmware with pinned picotool
+        run: |
+          python3 tests/firmware/verify_rv32.py \
+            test-results/pico2-offline-firmware/firmware.elf \
+            test-results/pico2-offline-firmware/firmware.uf2 actual \
+            --source test-results/pico2-offline-firmware/lesson.c \
+            --expected-source-hash "$(sha256sum test-results/pico2-offline-firmware/lesson.c | cut -d' ' -f1)" \
+            --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
+            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool"
       - name: Independently compare browser-built board ELF/UF2 with pinned native tools
         run: |
           python3 tests/firmware/verify_rv32_matrix.py test-results/pico2-browser-firmware \
@@ -55,13 +85,14 @@ jobs:
           name: pico2-riscv-browser-and-native-physical-unverified-${{ github.sha }}
           path: |
             test-results/pico2-browser-firmware
+            test-results/pico2-offline-firmware
             ${{ runner.temp }}/pico2-rv32-native-matrix
           if-no-files-found: error
       - name: Upload the tested Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
-          path: site
+          path: .build/site
 
   firmware-build:
     uses: ./.github/workflows/pico2-build.yml
@@ -106,7 +137,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [deploy]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -132,3 +163,7 @@ jobs:
         env:
           BASE_URL: https://snowch.github.io/FreeRTOS-lab/
         run: node tests/browser/spike.mjs
+      - name: Verify actual offline save and execution on public Pages
+        env:
+          BASE_URL: https://snowch.github.io/FreeRTOS-lab/
+        run: node tests/browser/offline.mjs

@@ -69,7 +69,7 @@ export async function setTheme(page,choice) {
 // worker as lessons. Never invent stdout from a marker or substitute a mock
 // response. Exact results are calculated here from C literal semantics.
 export async function runConsoleTests(browser, base) {
-    const page=await browser.newPage({viewport:{width:390,height:820}});
+    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820}});
     const external=[],errors=[];
     page.on('request',r=>{
         const u=new URL(r.url());

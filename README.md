@@ -8,6 +8,7 @@ An original browser-first course in active development, using the actual FreeRTO
 
 - [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
 - [Console-first course-family design gate](docs/architecture/console-design-gate.md)
+- [Goal-first layout and verified Offline release](docs/architecture/offline-style-gate.md)
 - [Browser-built Pico 2 UF2 qualification](docs/architecture/browser-pico2-uf2-gate.md)
 - [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
 - [Course authoring and verification guide](docs/authoring.md)
@@ -32,7 +33,17 @@ npx playwright install chromium
 node tests/browser/spike.mjs
 ```
 
-Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`; to serve locally:
+Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`. To stage and test the same immutable release that includes verified Offline support:
+
+```sh
+printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
+node tools/build-offline.mjs site .build/site --commit "$(git rev-parse HEAD)"
+node tools/build-offline.mjs --verify .build/site
+SITE_DIR=.build/site node tests/browser/spike.mjs
+SITE_DIR=.build/site node tests/browser/offline.mjs
+```
+
+The published **Offline** header control explicitly saves the verified learning runtime (all lessons, actual WASM C execution and Pico 2 UF2 builds). Optional large source archives and external links still need internet; browser storage may be evicted. To serve the ordinary development tree locally:
 
 ```sh
 python3 -m http.server 3000 --directory site
