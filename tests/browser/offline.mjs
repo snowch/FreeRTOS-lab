@@ -102,9 +102,11 @@ async function directStatus(page){
 async function verifyStored(page,base,manifest){
     // Independently verify each cached file, including the byte count. The UI
     // status alone is not evidence of a complete offline publication.
-    const report=await page.evaluate(async({name,base,id,files})=>{
+    const report=await page.evaluate(async({name,base,id,files,manifestHash})=>{
         const cache=await caches.open(name), failures=[];
         async function digest(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+        const manifestResponse=await cache.match(new URL(`releases/${id}/release.json`,base));
+        if(!manifestResponse||await digest(await manifestResponse.arrayBuffer())!==manifestHash)failures.push('immutable release manifest integrity');
         for (const f of files){
             const response=await cache.match(new URL(`releases/${id}/${f.path}`,base));
             if(!response){failures.push(`${f.path}: absent`);continue;}
@@ -112,7 +114,7 @@ async function verifyStored(page,base,manifest){
             if(bytes.byteLength!==f.bytes||await digest(bytes)!==f.sha256)failures.push(`${f.path}: integrity`);
         }
         return failures;
-    },{name:cacheName(base,manifest.id),base:base.href,id:manifest.id,files:manifest.files});
+    },{name:cacheName(base,manifest.id),base:base.href,id:manifest.id,files:manifest.files,manifestHash:sha(JSON.stringify({...manifest,retainedReleases:[]},null,2)+'\n')});
     assert.deepEqual(report,[],'Every required cached file matches independently checked manifest');
 }
 async function edit(page,changes){
@@ -152,7 +154,10 @@ async function buildBoard(page,source){
 async function recordBoard(artifact,manifest,persistent=false){
     const explicit=persistent&&process.env.PICO2_OFFLINE_EVIDENCE_DIR;
     const dest=explicit?resolve(explicit):await mkdtemp(join(tmpdir(),'freertos-offline-uf2-'));
-    if(explicit)await mkdir(dest,{recursive:true});
+    if(explicit){await mkdir(dest,{recursive:true});const {readdir}=await import('node:fs/promises');const names=await readdir(dest);
+        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json'];
+        assert(names.length===0||(names.includes(owned[0])&&names.every(n=>owned.includes(n))),'Offline evidence destination empty or prior test-owned');
+        await writeFile(join(dest,owned[0]),'Generated offline browser QA artifacts; never flashed.\n');}
     try{
         await writeFile(join(dest,'firmware.elf'),artifact.elf.bytes);await writeFile(join(dest,'firmware.uf2'),artifact.uf2.bytes);
         await writeFile(join(dest,'lesson.c'),artifact.source);await writeFile(join(dest,'receipt.json'),JSON.stringify(artifact.fields,null,2)+'\n');
@@ -380,7 +385,7 @@ async function primary(browser,base,manifest,server){
         await openOffline(page);await statusText(page,/not saved offline/i);
         assert.match(await page.locator('#offline-scope').textContent(),/size|MB|download|copy|offline/i);
         await openDisclosure(page,'offline-details');assert.match(await page.locator('#offline-details').textContent(),/Large source-compliance archives.*internet connection/i);
-        assert.match(await page.locator('#offline-size').textContent(),/[0-9]+(?:\.[0-9]+)?\s*MB/i);
+        await waitUntil(async()=>/[0-9]+(?:\.[0-9]+)?\s*MB/i.test(await page.locator('#offline-size').textContent()),'Advertised exact release size is available');
         await page.locator('#offline-details > summary').click();
         const fresh=await directStatus(page);assert.equal(fresh.active,null);assert.equal(fresh.activeReady,false);
         const expectedManifestSha256=sha(JSON.stringify({...manifest,retainedReleases:[]},null,2)+'\n');
