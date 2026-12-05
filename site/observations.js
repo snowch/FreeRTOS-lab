@@ -16,7 +16,7 @@
   const STATE_NAMES = ['Running', 'Ready', 'Blocked', 'Suspended', 'Deleted', 'Invalid'];
   const REQUEST_NAMES = {1: 'Suspend request', 2: 'Resume request', 3: 'Self-delete request'};
   const REQUEST_KEYS = {1: 'suspend-request', 2: 'resume-request', 3: 'self-delete-request'};
-  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 91, 92, 93, 99, 100]);
+  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 91, 92, 93, 99, 100, 247, 248, 249, 250]);
   const ADDRESS_KINDS = new Set([1, 40, 41, 42, 61, 62]);
 
   function tagName(item, tag) {
@@ -271,6 +271,35 @@
       if(kind===187)return ['Actual queue count sample',time+a,'Count '+b];
       if(kind===188)return ['Known fixture gap total','Not logged','Offered '+a+' · missing '+b];
       if(kind===189)return ['Final displayed snapshot','Not logged','Sequence '+a+' · value '+b];
+    }
+    if (item.events === 'memory-queue' || item.events === 'memory-heap' || item.events === 'memory-stack') {
+      const label = {
+        230: 'Queue allocation setup (mode / depth / item bytes)',
+        231: 'Queue storage sizes (mode / payload bytes / StaticQueue_t bytes)',
+        232: 'Heap API sample (stage / free bytes / minimum-ever bytes)',
+        233: 'Send result (sequence / value / success)',
+        234: 'Received payload (ordinal / sequence / value)',
+        235: 'Receive result (ordinal / success / reserved)',
+        236: 'Queue cleanup diagnostic (reserved / count before delete / malloc-failed hooks)',
+        237: 'Heap allocation setup (block bytes / attempt limit / recovery bytes)',
+        238: 'Allocation attempt (ordinal / requested bytes / success)',
+        239: 'Allocated endpoint values (ordinal / first byte / last byte)',
+        240: 'Post-release heap sample (ordinal / free bytes / minimum-ever bytes)',
+        241: 'Allocation stop diagnostic (reserved / malloc-failed hooks / guard)',
+        242: 'Recovery endpoints (reserved / first byte / last byte)',
+        243: 'Heap statistics (phase / largest free block bytes / total free bytes)',
+        244: 'Stack setup (requested words / local elements / word bytes)'
+      }[kind];
+      if(label)return [label,'Not logged',[id,a,b].join(' / ')];
+      if(kind===245)return ['Checked local work',time+a,tagName(item,id)+' · checksum '+b];
+      if(kind===246)return ['Stack high-water mark',time+a,'Sample '+id+' · '+b+' minimum unused words'];
+    }
+    if(item.events==='fragmentation-model'){
+      if(kind===247)return ['Model setup','Not a time sample','Release pattern '+id+' · request '+a+' logical slots · capacity '+b];
+      if(kind===248)return ['Model slot record','Phase '+id,'Slot '+a+' · group '+b];
+      if(kind===249)return ['Model free-space summary','Phase '+id,a+' free slots · largest contiguous run '+b];
+      if(kind===250)return ['Model placement result','Not a time sample','Requested '+id+' · success '+a+' · start/sentinel '+b];
+      if(kind===100)return ['Model completion marker','Not a time sample','Result '+id+' · remaining free slots '+a+' · phases '+b];
     }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
@@ -1910,6 +1939,176 @@
     const counts=makeTable('snapshot-count-table','Actual queue count samples, not reconstructed occupancy.',['Record','Tick','Count'],'Scrollable queue count samples');for(const {row,index} of samples)appendRow(counts.body,[index+1,row[2],row[3]],{sequence:index+1,tick:row[2],count:row[3]});section.append(counts.wrap);
   }
 
+  // Chapter 15: sampled RTOS heap/stack values and explicit C-model slots.
+  // Validate the authored bounded observation protocol; never reconstruct a
+  // continuous allocator layout, stack pointer, or physical measurement.
+  function memoryCapture(rows,data,item,trace,skipped,allowed,tags){
+    const horizon=sealedHorizon(rows,data,skipped,true);
+    const base=[1,40,42,90,100];
+    return horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&data.profileId==='freertos-memory-100hz'&&
+      !trace.inconsistent&&rows.every(row=>base.includes(row[0])||allowed.includes(row[0]))&&
+      tags.every(tag=>uniqueTaskTag(item,trace,tag))?horizon:null;
+  }
+  // The C lessons report heap samples after each operation in a single owner.
+  // In this fixed 64 KiB RTOS pool the minimum-ever value cannot increase.
+  function heapSampleValid(e,previous=null){
+    return Boolean(e&&e.row[2]<=65536&&e.row[3]<=e.row[2]&&
+      (!previous||e.row[3]===Math.min(previous.row[3],e.row[2])));
+  }
+  function memoryQueueObservations(rows,data,item,trace,skipped){
+    const horizon=memoryCapture(rows,data,item,trace,skipped,[230,231,232,233,234,235,236],[0,1]);
+    const app=observedRows(rows,[230,231,232,233,234,235,236]),switches=observedRows(rows,[1]),marker=rows.at(-1);
+    const setup=app[0],allocation=app[1],before=app[2],created=app[3],deleted=app[13],finish=app[14];
+    const mode=setup?.row[1],depth=setup?.row[2],itemBytes=setup?.row[3],payloadBytes=allocation?.row[2],controlTypeBytes=allocation?.row[3];
+    const sends=app.slice(4,7),receives=[0,1,2].map(i=>({ret:app[7+2*i],payload:app[8+2*i]}));
+    const valid=horizon!==null&&app.length===15&&setup?.row[0]===230&&[0,1].includes(mode)&&depth>=4&&depth<=6&&itemBytes===8&&
+      allocation?.row[0]===231&&allocation.row[1]===mode&&payloadBytes===depth*itemBytes&&controlTypeBytes===72&&
+      [before,created,deleted].every((e,i)=>e?.row[0]===232&&e.row[1]===i&&heapSampleValid(e,[null,before,created][i]))&&
+      before.row[2]===deleted.row[2]&&(mode===1?created.row[2]===before.row[2]:before.row[2]-created.row[2]>=payloadBytes+controlTypeBytes)&&
+      sends.every((e,i)=>e.row[0]===233&&e.row[1]===i+1&&e.row[2]===101+i&&e.row[3]===1)&&
+      receives.every(({ret,payload},i)=>ret?.row[0]===235&&ret.row[1]===i+1&&ret.row[2]===1&&ret.row[3]===0&&
+        payload?.row[0]===234&&payload.row[1]===i+1&&payload.row[2]===i+1&&payload.row[3]===sends[i].row[2])&&
+      finish?.row[0]===236&&finish.row.slice(1).every(v=>v===0)&&marker?.[1]===3&&marker[2]===3&&
+      setup.index<switches[0]?.index&&allocation.index<switches[0]?.index&&app.slice(2).every(e=>selectedTagBefore(switches,trace,e.index)===1);
+    return {horizon,valid:Boolean(valid),mode,depth,itemBytes,payloadBytes,controlTypeBytes,sends,receives,samples:[before,created,deleted]};
+  }
+  const QUEUE_HEAP_STAGES=['Before create','After create','After delete'];
+  function heapSampleTable(section,id,samples,stageLabel){
+    const table=makeTable(id,'Actual RTOS heap API samples in capture order.',['Sample','Free bytes','Minimum-ever free bytes'],'Scrollable heap samples');
+    for(const {row} of samples)appendRow(table.body,[stageLabel(row[1]),row[2],row[3]],{stage:row[1],freeBytes:row[2],minimumBytes:row[3]});
+    section.append(table.wrap);
+  }
+  function renderMemoryQueue(container,rows,data,item,trace,skipped){
+    const {horizon,valid,mode,depth,itemBytes,payloadBytes,controlTypeBytes,sends,receives,samples}=memoryQueueObservations(rows,data,item,trace,skipped);
+    const decrease=valid?samples[0].row[2]-samples[1].row[2]:null;
+    const section=summarySection(container,'memory-queue-summary','Queue storage and actual heap samples','The heap samples describe the RTOS pool, not total RAM. Payload bytes exclude control storage and allocator overhead. StaticQueue_t is a type size, not the total dynamic allocation; static storage still uses memory outside this pool.',horizon,valid,{mode:valid?mode:null,depth:valid?depth:null,itemBytes:valid?itemBytes:null,payloadBytes:valid?payloadBytes:null,controlTypeBytes:valid?controlTypeBytes:null,sent:valid?sends.length:null,received:valid?receives.length:null,heapDecreaseBytes:decrease});
+    if(!valid)return;
+    metrics(section,[['Recorded creation mode',mode===1?'Static':'Dynamic'],['Depth / item size',depth+' / '+itemBytes+' bytes'],['Requested payload / control type size',payloadBytes+' / '+controlTypeBytes+' bytes'],['Free heap decrease at creation',decrease+' bytes'],['Successful sends / receives',sends.length+' / '+receives.length]]);
+    heapSampleTable(section,'memory-queue-heap-table',samples,i=>QUEUE_HEAP_STAGES[i]);
+    const table=makeTable('memory-queue-transfer-table','Actual successful queue sends and received copies.',['Ordinal','Sent value','Send result','Receive result','Received sequence','Received value'],'Scrollable queue transfers');
+    sends.forEach(({row},i)=>{const {ret,payload}=receives[i];appendRow(table.body,[row[1],row[2],'Success','Success',payload.row[2],payload.row[3]],{ordinal:row[1],sendValue:row[2],sendSuccess:row[3],receiveSuccess:ret.row[2],receivedSequence:payload.row[2],receivedValue:payload.row[3]});});
+    section.append(table.wrap);
+  }
+
+  function memoryHeapObservations(rows,data,item,trace,skipped){
+    const horizon=memoryCapture(rows,data,item,trace,skipped,[232,237,238,239,240,241,242,243],[0,1]);
+    const app=observedRows(rows,[232,237,238,239,240,241,242,243]),switches=observedRows(rows,[1]),marker=rows.at(-1);
+    let cursor=0,valid=horizon!==null;
+    const next=(kind,id)=>{const e=app[cursor++];if(e?.row[0]!==kind||(id!==undefined&&e.row[1]!==id))valid=false;return e;};
+    const setup=next(237),blockBytes=setup?.row[1],limit=setup?.row[2],recoveryBytes=setup?.row[3];
+    const before=next(232,0),largestBefore=next(243,0),attempts=[],releases=[];
+    let previous=before,failed=0,successes=0;
+    if(!(blockBytes>=4096&&blockBytes<=16384&&limit===12&&recoveryBytes===1024&&heapSampleValid(before)))valid=false;
+    function largestValid(e,sample){return Boolean(e&&sample&&e.row[2]<=e.row[3]&&e.row[3]===sample.row[2]&&(e.row[3]===0||e.row[2]>0));}
+    if(!largestValid(largestBefore,before))valid=false;
+    for(let i=1;i<=12&&app[cursor]?.row[0]===238;i++){
+      const ret=next(238,i),sample=next(232,i),success=ret?.row[3];
+      if(!ret||!sample||ret.row[2]!==blockBytes||![0,1].includes(success)||failed||!heapSampleValid(sample,previous))valid=false;
+      const delta=(previous?.row[2]??0)-(sample?.row[2]??0);
+      let payload=null;
+      if(success===1){
+        ++successes;payload=next(239,i);
+        if(delta<blockBytes||payload?.row[2]!==i||payload?.row[3]!==i+1)valid=false;
+      }else if(success===0){failed=1;if(delta!==0)valid=false;}
+      attempts.push({ret,sample,payload,delta});
+      previous=sample;
+    }
+    const hook=next(241,0),hookDelta=hook?.row[2],guard=hook?.row[3],largestAfter=next(243,1);
+    if(!attempts.length||attempts.length!==successes+failed||guard!==Number(!failed&&attempts.length===limit)||(!failed&&!guard)||hookDelta!==failed||
+      !largestValid(largestAfter,previous))valid=false;
+    for(let i=1;i<=successes;i++){
+      const release=next(240,i);
+      if(!heapSampleValid(release,previous)||release?.row[2]-(previous?.row[2]??0)!==attempts[i-1].delta)valid=false;
+      releases.push(release);previous=release;
+    }
+    const restored=next(232,13),largestRestored=next(243,2),recovery=next(232,14),endpoints=next(242,0),final=next(232,15);
+    if(!heapSampleValid(restored,previous)||restored?.row[2]!==previous?.row[2]||restored?.row[2]!==before?.row[2]||
+      !largestValid(largestRestored,restored)||largestRestored?.row[2]!==largestBefore?.row[2]||
+      !heapSampleValid(recovery,restored)||(restored?.row[2]??0)-(recovery?.row[2]??0)<recoveryBytes||
+      endpoints?.row[2]!==17||endpoints?.row[3]!==19||!heapSampleValid(final,recovery)||final?.row[2]!==restored?.row[2]||
+      cursor!==app.length||marker?.[1]!==successes||marker[2]!==failed||!(setup?.index<switches[0]?.index)||
+      !app.slice(1).every(e=>selectedTagBefore(switches,trace,e.index)===1))valid=false;
+    return {horizon,valid:Boolean(valid),blockBytes,attempts,successes,failed,guard,hookDelta,recoveryBytes,before,restored,recovery,final,releases,endpoints,largest:[largestBefore,largestAfter,largestRestored]};
+  }
+  function renderMemoryHeap(container,rows,data,item,trace,skipped){
+    const {horizon,valid,blockBytes,attempts,successes,failed,guard,hookDelta,recoveryBytes,before,restored,recovery,final,releases,endpoints,largest}=memoryHeapObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'memory-heap-summary','Allocation results and actual recovery samples','The owner checks every allocation before use, then frees only the successful blocks. These are heap_4 API samples, not addresses, a continuous layout, total RAM or an allocation-latency measurement. Reaching the attempt limit is not evidence that allocation failed.',horizon,valid,{blockBytes:valid?blockBytes:null,attempts:valid?attempts.length:null,successes:valid?successes:null,failed:valid?failed:null,guard:valid?guard:null,hookDelta:valid?hookDelta:null,recoveryBytes:valid?recoveryBytes:null,restoredFreeBytes:valid?restored.row[2]:null});
+    if(!valid)return;
+    metrics(section,[['Successful / total attempts',successes+' / '+attempts.length],['Stop reason',failed?'NULL returned':'Finite attempt guard reached'],['Malloc-failed hook calls during attempts',hookDelta],['Free bytes before / after cleanup',before.row[2]+' / '+restored.row[2]],['Recovery allocation / endpoint checksum',recoveryBytes+' bytes / '+(endpoints.row[2]+endpoints.row[3])]]);
+    const table=makeTable('memory-heap-attempt-table','Actual request, return and checked endpoint values; failed allocations have no payload.',['Attempt','Requested bytes','Result','First byte','Last byte'],'Scrollable allocation attempts');
+    for(const {ret,payload} of attempts)appendRow(table.body,[ret.row[1],ret.row[2],recordedStatus(ret.row[3],'Allocated','NULL'),payload?.row[2],payload?.row[3]],{attempt:ret.row[1],requestBytes:ret.row[2],success:ret.row[3],first:payload?.row[2],last:payload?.row[3]});section.append(table.wrap);
+    heapSampleTable(section,'memory-heap-sample-table',[before,...attempts.map(a=>a.sample),restored,recovery,final],i=>({0:'Before attempts',13:'After cleanup',14:'Recovery allocated',15:'Recovery freed'})[i]||'After attempt '+i);
+    const release=makeTable('memory-heap-release-table','Actual heap API samples immediately after each owned block was freed.',['Released block','Free bytes','Minimum-ever free bytes'],'Scrollable release samples');
+    for(const {row} of releases)appendRow(release.body,[row[1],row[2],row[3]],{ordinal:row[1],freeBytes:row[2],minimumBytes:row[3]});section.append(release.wrap);
+    const blocks=makeTable('memory-heap-largest-table','Actual vPortGetHeapStats samples; largest free block is not the guaranteed usable request size.',['Sample','Largest free block (bytes)','Total free bytes'],'Scrollable largest block samples');
+    for(const {row} of largest)appendRow(blocks.body,[['Before attempts','After attempts','After cleanup'][row[1]],row[2],row[3]],{phase:row[1],largestFreeBytes:row[2],totalFreeBytes:row[3]});section.append(blocks.wrap);
+  }
+
+  function fragmentationObservations(rows,data,item,skipped){
+    const horizon=captureHorizon(rows,data,skipped),marker=rows.at(-1),setup=rows[0];
+    let valid=horizon===3&&data.profileId==='concept-model'&&rows.length===30&&setup?.[0]===247;
+    const pattern=setup?.[1],requested=setup?.[2],phases=[];
+    if(![0,1].includes(pattern)||!(requested>=1&&requested<=8)||setup?.[3]!==8)valid=false;
+    let cursor=1,attempt=null;
+    for(let phase=0;phase<3;phase++){
+      if(phase===2){attempt=rows[cursor++];if(attempt?.[0]!==250||attempt[1]!==requested||![0,1].includes(attempt[2]))valid=false;}
+      const slots=[];
+      for(let slot=0;slot<8;slot++){
+        const r=rows[cursor++];if(r?.[0]!==248||r[1]!==phase||r[2]!==slot||r[3]>5)valid=false;
+        slots.push(r?.[3]);
+      }
+      const totals=rows[cursor++];let free=0,run=0,largest=0;
+      for(const group of slots){if(group===0){free++;largest=Math.max(largest,++run);}else run=0;}
+      if(totals?.[0]!==249||totals[1]!==phase||totals[2]!==free||totals[3]!==largest)valid=false;
+      phases.push({slots,totalFree:totals?.[2],largestRun:totals?.[3]});
+    }
+    const [initial,released,final]=phases;
+    let firstFit=8;
+    for(let i=0;i+requested<=8;i++){if(released.slots.slice(i,i+requested).every(g=>g===0)){firstFit=i;break;}}
+    const success=attempt?.[2],startSlot=attempt?.[3];
+    if(initial.slots.some((g,i)=>g!==1+Math.floor(i/2))||
+      released.slots.some((g,i)=>g!==(initial.slots[i]===(pattern===0?1:2)||initial.slots[i]===3?0:initial.slots[i]))||
+      startSlot!==firstFit||success!==Number(firstFit!==8)||
+      final.slots.some((g,i)=>g!==(success&&i>=startSlot&&i<startSlot+requested?5:released.slots[i]))||
+      marker?.[1]!==success||marker?.[2]!==final.totalFree||cursor!==rows.length-1)valid=false;
+    return {horizon,valid:Boolean(valid),pattern,requested,success,startSlot,phases};
+  }
+  function renderFragmentation(container,rows,data,item,skipped){
+    const {horizon,valid,pattern,requested,success,startSlot,phases}=fragmentationObservations(rows,data,item,skipped);
+    const section=summarySection(container,'fragmentation-model-summary','Recorded logical slot layouts (concept model)','Every slot below is a value emitted by the original C model. This is not a map of the FreeRTOS heap, memory addresses or bytes. Empty slots are marked “Free”; letters identify the modeled groups. Phases are logical observations, not time.',horizon,valid,{pattern:valid?pattern:null,requested:valid?requested:null,success:valid?success:null,startSlot:valid?startSlot:null,remaining:valid?phases[2].totalFree:null,largestRunBefore:valid?phases[1].largestRun:null});
+    if(!valid)return;
+    metrics(section,[['Requested logical slots',requested],['Free / largest contiguous run before request',phases[1].totalFree+' / '+phases[1].largestRun],['Recorded request result',success?'Placed at slot '+startSlot:'No adequate contiguous run'],['Free slots after request',phases[2].totalFree]]);
+    const layout=makeTable('fragmentation-layout-table','Actual C model records: zero-based logical slot indices.',['Phase',...Array.from({length:8},(_,i)=>String(i)),'Free slots','Largest run'],'Scrollable logical slot layouts');
+    phases.forEach(({slots,totalFree,largestRun},phase)=>{
+      const tr=el('tr');datasetValues(tr,{phase,totalFree,largestRun});tr.append(el('td',['Initial groups','After releases','After request'][phase]));
+      slots.forEach((group,slot)=>{const td=el('td',group===0?'Free':'ABCDE'[group-1],group===0?'model-slot-free':'model-slot-used');datasetValues(td,{slot,group});tr.append(td);});
+      tr.append(el('td',String(totalFree)),el('td',String(largestRun)));layout.body.append(tr);
+    });section.append(layout.wrap);
+  }
+
+  function memoryStackObservations(rows,data,item,trace,skipped){
+    const horizon=memoryCapture(rows,data,item,trace,skipped,[61,244,245,246],[0,1,2]);
+    const app=observedRows(rows,[61,244,245,246]),switches=observedRows(rows,[1]),marker=rows.at(-1);
+    const [setup,stateBefore,before,work,stateAfter,after]=app,stackWords=setup?.row[1],localWords=setup?.row[2],wordBytes=setup?.row[3],checksum=work?.row[3];
+    const samples=[{state:stateBefore,sample:before},{state:stateAfter,sample:after}];
+    const valid=horizon!==null&&app.length===6&&setup?.row[0]===244&&setup.index<switches[0]?.index&&stackWords>=384&&stackWords<=512&&localWords>=16&&localWords<=64&&wordBytes===4&&
+      work?.row[0]===245&&work.row[1]===1&&checksum===localWords*(localWords+1)/2&&selectedSample(switches,trace,work,1,work.row[2])&&
+      samples.every(({state,sample},i)=>state?.row[0]===61&&trace.contexts[state.index]?.tag===1&&state.row[3]===2&&sample?.row[0]===246&&sample.row[1]===i+1&&
+        state.row[2]===sample.row[2]&&sample.row[3]>0&&sample.row[3]<=stackWords&&selectedSample(switches,trace,state,2,state.row[2])&&selectedSample(switches,trace,sample,2,sample.row[2]))&&
+      before.row[2]>=1&&work.row[2]>=2&&before.row[2]<work.row[2]&&after.row[2]>=4&&work.row[2]<after.row[2]&&after.row[2]<=horizon&&
+      after.row[3]<=before.row[3]&&marker?.[1]===before.row[3]&&marker[2]===after.row[3];
+    return {horizon,valid:Boolean(valid),stackWords,localWords,wordBytes,checksum,samples};
+  }
+  function renderMemoryStack(container,rows,data,item,trace,skipped){
+    const {horizon,valid,stackWords,localWords,wordBytes,checksum,samples}=memoryStackObservations(rows,data,item,trace,skipped);
+    const beforeWords=valid?samples[0].sample.row[3]:null,afterWords=valid?samples[1].sample.row[3]:null;
+    const section=summarySection(container,'memory-stack-summary','Observed stack high-water marks','The Observer samples a live, blocked Worker before and after checked local work. These pattern-derived minimum unused words are not current free space, exact frame size, proof of overflow safety, or physical board measurements.',horizon,valid,{stackWords:valid?stackWords:null,localWords:valid?localWords:null,wordBytes:valid?wordBytes:null,beforeWords,afterWords,checksum:valid?checksum:null});
+    if(!valid)return;
+    metrics(section,[['Requested Worker stack',stackWords+' words / '+stackWords*wordBytes+' bytes'],['Local elements / checked checksum',localWords+' / '+checksum],['Before / after minimum unused words',beforeWords+' / '+afterWords]]);
+    const table=makeTable('memory-stack-sample-table','Actual uxTaskGetStackHighWaterMark values and paired task-state samples.',['Sample','Tick','Worker state','Unused words','Unused bytes'],'Scrollable stack watermark samples');
+    for(const {sample,state} of samples){const [,phase,time,words]=sample.row;appendRow(table.body,[phase===1?'Before work':'After work',time,STATE_NAMES[state.row[3]],words,words*wordBytes],{phase,tick:time,watermarkWords:words,watermarkBytes:words*wordBytes,stateCode:state.row[3]});}section.append(table.wrap);
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -1929,7 +2128,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload','memory-queue','memory-heap','memory-stack'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -2099,13 +2298,14 @@
 
   function renderTimeline(container, rows, data, item, trace, skipped) {
     const schema = item.events;
+    if(schema==='fragmentation-model')return;
     const model = item.mode === 'concept-model';
     const unit = schema === 'ready-model' ? 'decision' : schema==='interleaving-model'?'operation':model ? 'slot' : 'tick';
     const unitUpper = schema === 'ready-model' ? 'Decision' : schema==='interleaving-model'?'Operation':model ? 'Slot' : 'Tick';
     const allLanes = timelinePoints(rows, item, trace);
     const lanes = allLanes.slice(0, 24);
     if (!lanes.length) return;
-    const horizon = captureHorizon(rows, data, skipped, ['queue','synchronization'].includes(schema));
+    const horizon = captureHorizon(rows, data, skipped, ['queue','synchronization','memory-queue','memory-heap'].includes(schema));
     const maximum = Math.max(1, horizon ?? 0, ...lanes.flatMap(lane => lane.points.map(point => point.time)));
     const width = 880, start = 255, end = 850, height = 42 + lanes.length * 48;
     const x = time => start + (end - start) * time / maximum;
@@ -2232,6 +2432,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, lockCycleObservations, renderLockCycle, retryObservations, renderRetry, snapshotOverloadObservations, renderSnapshotOverload, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, lockCycleObservations, renderLockCycle, retryObservations, renderRetry, snapshotOverloadObservations, renderSnapshotOverload, memoryQueueObservations, renderMemoryQueue, memoryHeapObservations, renderMemoryHeap, fragmentationObservations, renderFragmentation, memoryStackObservations, renderMemoryStack, renderTimeline
   });
 })();

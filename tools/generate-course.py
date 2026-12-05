@@ -28,8 +28,8 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers", "liveness-locks", "liveness-retry", "snapshot-overload"},
-    "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers", "liveness-locks", "liveness-retry", "snapshot-overload", "memory-queue", "memory-heap", "memory-stack"},
+    "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model", "fragmentation-model"},
 }
 TIMER_SCENARIO_PROFILES = {
     "ch13-one-shot-and-periodic-timers": ["freertos-timers-daemon-3-100hz"],
@@ -286,6 +286,8 @@ def mode_panel(mode: str = "freertos-browser", experiment: bool = False, schema:
 <p><strong>FreeRTOS (browser)</strong> runs the actual FreeRTOS kernel on an emulated RV32 CPU. <strong>Concept model</strong> compiles and runs original C teaching models without a kernel. Each experiment declares its time domain; neither represents physical board measurements.</p></aside>"""
     end = " This is a limited runtime qualification experiment, not a finished chapter." if experiment else ""
     description = MODE_DESCRIPTIONS[mode]
+    if schema == "fragmentation-model":
+        description = "Original C teaching model compiled and executed without a FreeRTOS kernel. Logical memory slots and layout phases follow the original C rules; they are not a kernel heap map, elapsed time, addresses or board measurements."
     if schema in {"ready-model", "interleaving-model"}:
         unit = "decision" if schema == "ready-model" else "operation"
         description = f"Original C teaching model compiled and executed without a FreeRTOS kernel. Logical {unit} indices follow the original C rules; they are not elapsed time, kernel ticks or board measurements."

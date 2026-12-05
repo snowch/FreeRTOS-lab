@@ -520,3 +520,12 @@ textarea:focus-visible { outline-offset: -3px; }
 #interleaving-table, #shared-update-table, #protection-table { min-width: 32rem; }
 #single-owner-table, #synchronization-table { min-width: 44rem; }
 #semaphore-count-table, #synchronization-state-table, #mutex-record-table { min-width: 30rem; }
+
+/* Chapter 15: sampled values in internally scrolling tables. Logical slot
+   cells include explicit text, never relying on colour for meaning. */
+#memory-queue-transfer-table, #memory-heap-attempt-table, #memory-stack-sample-table { min-width: 40rem; }
+#memory-queue-heap-table, #memory-heap-sample-table, #memory-heap-release-table, #memory-heap-largest-table { min-width: 32rem; }
+#fragmentation-layout-table { min-width: 48rem; }
+#fragmentation-layout-table .model-slot-free, #fragmentation-layout-table .model-slot-used { text-align: center; white-space: nowrap; }
+#fragmentation-layout-table .model-slot-used { font-weight: 700; }
+#fragmentation-layout-table .model-slot-free { border: 1px dashed currentColor; }
