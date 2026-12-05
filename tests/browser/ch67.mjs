@@ -136,6 +136,10 @@ export async function runCh67Tests(browser,base) {
             await check(6,ch6[1],edits,readyOracle(p),'ready-model-summary');
         await set(editDefines(baseline(6,ch6[1]),{H_PRIORITY:4}));const invalidModel=await run();assert.equal(invalidModel.status,2);assert.equal(invalidModel.error,99);assert.equal(rows(invalidModel,100).length,0);assert.equal(await page.locator('#ready-model-summary').getAttribute('data-successful-capture'),'false');
 
+        const readySource=baseline(6,ch6[1]),wrongCursor=readySource.replace('lab_event(81, d, selected_priority[d], next_scan[d]);','lab_event(81, d, selected_priority[d], d == 0 ? 3 : next_scan[d]);');
+        assert.notEqual(wrongCursor,readySource);await set(wrongCursor);const impossibleCursor=await run();
+        assert.equal(impossibleCursor.status,1);assert.equal(rows(impossibleCursor,100).length,1);assert.equal(await page.locator('#ready-model-summary').getAttribute('data-successful-capture'),'false');
+
         await open(6,ch6[2]);
         function kernelOracle(da,db){return r=>{
             const expectedSamples=[0,1,3,4,5].flatMap(t=>[1,2].map(tag=>[61,mapping(r,tag),t,t===0||t===(tag===1?da:db)?1:2]));
@@ -272,10 +276,31 @@ export async function runCh67Tests(browser,base) {
         await widths();
         console.log('PASS Chapter 7 actual queue struct copy/peek/FIFO/capacity, finite sender/receiver block and timeouts, backpressure/loss and safe static pointer pool ownership');
 
+        // A missing middle observer sample must not become inferred state,
+        // nor may inconsistent retained-packet evidence appear complete.
+        await open(7,ch7[1],editDefines(baseline(7,ch7[1]),{SEND_WAIT_TICKS:1,HOLD_TICKS:3,LAST_RECEIVE_WAIT:1}));
+        const timed=baseline(7,ch7[1]),missingState=timed.replace('lab_event(61, (unsigned)receiver_handle, s->tick, (unsigned)s->receiver);','if (s->tick != 1) lab_event(61, (unsigned)receiver_handle, s->tick, (unsigned)s->receiver);');
+        assert.notEqual(missingState,timed);await set(missingState);const unsampled=await run();
+        assert.equal(unsampled.status,1);assert.equal(rows(unsampled,100).length,1);assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+        await open(7,ch7[3],editDefines(baseline(7,ch7[3]),{POOL_SIZE:3,SERVICE_TICKS:2}));
+        const pointer=baseline(7,ch7[3]),wrongRetained=pointer.replace('lab_event(89, 201 + 2*i, retained_sequence[i], retained_value[i]);','lab_event(89, 201 + 2*i, retained_sequence[i], retained_value[i] + 1);');
+        assert.notEqual(wrongRetained,pointer);await set(wrongRetained);const inconsistent=await run();assert.equal(inconsistent.status,1);assert.equal(rows(inconsistent,100).length,1);
+        assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+        const duplicateSlots=pointer.replaceAll('lab_event(86, id, 0, r->slot);','lab_event(86, id, 0, 0);');
+        assert.notEqual(duplicateSlots,pointer);await set(duplicateSlots);const duplicate=await run();
+        assert.equal(duplicate.status,1);assert.equal(rows(duplicate,100).length,1);assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+
         // An actual C run can contain a marker without the expected evidence.
         // Derived summaries must mark it incomplete, never fabricate rows.
         await open(7,ch7[0],editDefines(baseline(7,ch7[0]),{THIRD_VALUE:73}));
         const source=baseline(7,ch7[0]);
+        const wrongFinal=source.replace('lab_event(88, 0, xTaskGetTickCount(), remaining);','lab_event(88, 0, xTaskGetTickCount(), remaining + 1);');
+        assert.notEqual(wrongFinal,source);await set(wrongFinal);const badCount=await run();assert.equal(badCount.status,1);assert.equal(rows(badCount,100).length,1);
+        assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+        const latePayload=source.replace('        lab_event(84, id, r->sequence, r->value);\n    }\n    BaseType_t result;', '    }\n    BaseType_t result;')
+            .replace('lab_event(83, id, r->returned, r->result);','lab_event(83, id, r->returned, r->result);\n    if (operation == SEND) lab_event(84, id, r->sequence, r->value);');
+        assert.notEqual(latePayload,source);await set(latePayload);const reordered=await run();assert.equal(reordered.status,1);assert.equal(rows(reordered,100).length,1);
+        assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
         const missing=source.replace('lab_event(85, id, r->sampled, r->count);','if (id != 101) lab_event(85, id, r->sampled, r->count);');
         assert.notEqual(missing,source);await set(missing);const incomplete=await run();assert.equal(incomplete.status,1);assert.equal(rows(incomplete,100).length,1);
         assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
