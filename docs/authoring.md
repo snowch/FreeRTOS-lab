@@ -13,9 +13,9 @@ qualification experiment. Do not create a duplicate runner for a chapter.
 2. Consult the [supported profile](architecture/scope-matrix.md) before
    using an API. An unqualified feature must be explicitly model-only or
    deferred; do not fake a trace or turn an actual execution failure into a
-   conceptual animation. Current generated lessons use the qualified
-   actual browser kernel; additional execution modes require separate
-   implementation and validation.
+   conceptual animation. Actual-kernel lessons use the qualified browser
+   profile; concept activities use a separately qualified standalone C
+   model profile. Additional modes require separate validation.
 3. Create original examples and prose, preserving upstream notices and
    citing exact upstream source for technical claims. New original-content
    licensing remains the owner's decision.
