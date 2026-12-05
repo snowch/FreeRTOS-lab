@@ -7,12 +7,16 @@ import re
 import sys
 
 kernel, assets = map(Path, sys.argv[1:3])
-revision, emulator = sys.argv[3:]
+revision, emulator, config_root = sys.argv[3:]
+config_root = Path(config_root)
+sys.dont_write_bytecode = True
+from browser_profiles import ACTUAL, DEFAULT, MODEL, config_text
 runtime = Path('runtime/rv32')
 port = kernel / 'portable/GCC/RISC-V'
 browser_port = 'kernel112/portable/GCC/RISC-V'
 sources = {}
 scenario_modes = {}
+scenario_profiles = {}
 canonical_modes = {}
 canonical_firmware_rows = {}
 allowed_modes = {"freertos-browser", "concept-model"}
@@ -30,12 +34,14 @@ for p in sorted(runtime.glob('*')):
 for p in sorted((runtime/'programs').glob('*.c')):
     sources['/'+p.name]=p.read_text()
     scenario_modes[p.stem] = 'freertos-browser'
+    scenario_profiles[p.stem] = [DEFAULT]
 for p in sorted((runtime/'model').glob('*')):
     if p.is_file():
         sources['/model/'+p.name] = p.read_text(encoding='utf-8')
 # A private qualification scenario in the standalone model profile.
 sources['/model_probe.c'] = sources['/model/probe.c']
 scenario_modes['model_probe'] = 'concept-model'
+scenario_profiles['model_probe'] = [MODEL]
 # Include each canonical runnable lesson under its stable workbench
 # scenario key. A shared source file can intentionally seed two independent
 # lesson drafts; no learner starts from a hidden or separately copied program.
@@ -74,7 +80,15 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         sources[key] = program
         if scenario in scenario_modes:
             raise ValueError(f'Duplicate browser scenario: {scenario}')
+        allowed_profile_ids = lesson.get('profiles', [mode])
+        supported = ACTUAL.keys() if mode == DEFAULT else [MODEL]
+        if (not isinstance(allowed_profile_ids, list) or not allowed_profile_ids
+                or any(not isinstance(pid, str) or pid not in supported for pid in allowed_profile_ids)
+                or len(set(allowed_profile_ids)) != len(allowed_profile_ids)
+                or allowed_profile_ids[0] != mode):
+            raise ValueError(f'Invalid profile selection in {chapter_manifest}: {scenario}')
         scenario_modes[scenario] = mode
+        scenario_profiles[scenario] = allowed_profile_ids
         canonical_modes[scenario] = mode
         canonical_firmware_rows[lesson_id] = (source.relative_to(chapters_dir.resolve()).as_posix(), "actual" if mode == "freertos-browser" else "model")
 # For the application only: TinyCC does not support the port's GCC inline
@@ -96,28 +110,44 @@ for macro, function in [
 sources[port_header]=s
 def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
-(assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
-objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']
+base_objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
+objects=[*base_objects,'console.o']
 model_objects=['model_start.o','model_support.o','console.o']
-names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','pico2-kit.json','emulator.wasm',*dict.fromkeys(objects+model_objects)]
-profiles={
-    'freertos-browser': {
+profiles={}
+for token,(preemption,slicing,hz) in ACTUAL.items():
+    default = token == DEFAULT
+    prefix = '' if default else f'profiles/{token}/'
+    config_path = '/'+prefix+'FreeRTOSConfig.h'
+    config = config_root/token/'FreeRTOSConfig.h'
+    text = config.read_text(encoding='utf-8')
+    if text != config_text(sources['/FreeRTOSConfig.h'], token):
+        raise ValueError(f'Generated config mismatch: {token}')
+    sources[config_path] = text
+    profiles[token] = {
         'mode':'FreeRTOS (browser)',
+        'modeToken':DEFAULT,
         'timeDomain':'virtual FreeRTOS ticks / emulated steps',
-        'configPath':'/FreeRTOSConfig.h',
-        'configSha256':digest(runtime/'FreeRTOSConfig.h'),
-        'objects':objects,
-        'setupPaths':['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld','/console.c'],
-    },
-    'concept-model': {
-        'mode':'Concept model',
-        'timeDomain':'logical model slots (not emulator steps or kernel ticks)',
-        'configPath':'/model/lab_model.h',
-        'configSha256':digest(runtime/'model/lab_model.h'),
-        'objects':model_objects,
-        'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
-    },
+        'configPath':config_path,
+        'configSha256':digest(config),
+        'objects':[*(prefix+name for name in base_objects),'console.o'],
+        'setupPaths':[config_path,'/start.S','/support.c','/image.ld','/console.c'],
+        'preemption':preemption,'timeSlicing':slicing,
+        'tickRateHz':hz,'timerIncrementsPerTick':1000000//hz,
+    }
+profiles[MODEL] = {
+    'mode':'Concept model',
+    'modeToken':MODEL,
+    'timeDomain':'logical model slots (not emulator steps or kernel ticks)',
+    'configPath':'/model/lab_model.h',
+    'configSha256':digest(runtime/'model/lab_model.h'),
+    'objects':model_objects,
+    'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
+    'preemption':None,'timeSlicing':None,
+    'tickRateHz':None,'timerIncrementsPerTick':None,
 }
+(assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
+profile_objects = dict.fromkeys(name for profile in profiles.values() for name in profile['objects'])
+names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','pico2-kit.json','emulator.wasm',*profile_objects]
 # Every advertised board-target lesson must be present in the reproducible
 # firmware build matrix; no qualification-only or playground starter is exposed.
 matrix = json.loads(Path('tests/firmware/lesson-matrix.json').read_text())
@@ -169,6 +199,7 @@ manifest = {
     'configSha256': profiles['freertos-browser']['configSha256'],
     'profiles':profiles,
     'scenarios':scenario_modes,
+    'scenarioProfiles':scenario_profiles,
     'workerSha256':digest(Path('site/worker.js')),
     'objects':objects,
     'assets':{name:{'sha256':digest(assets/name),'bytes':(assets/name).stat().st_size} for name in names},

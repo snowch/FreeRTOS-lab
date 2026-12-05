@@ -9,5 +9,13 @@
   {"id":"task-entry-and-parameters", "source":"03/parameters.c", "profile":"actual", "edits":[["B_INITIAL", "100", "40"]]},
   {"id":"task-state-and-idle", "source":"03/task-states.c", "profile":"actual", "edits":[["WORKER_DELAY_TICKS", "4", "6"]]},
   {"id":"suspend-resume-delete", "source":"03/task-lifecycle.c", "profile":"actual", "edits":[["RESUME_TICK", "5", "7"]]},
-  {"id":"busy-wait-or-block", "source":"03/busy-wait.c", "profile":"actual", "edits":[["USE_BUSY_WAIT", "0", "1"]]}
+  {"id":"busy-wait-or-block", "source":"03/busy-wait.c", "profile":"actual", "edits":[["USE_BUSY_WAIT", "0", "1"]]},
+  {"id":"ready-priority-selection", "source":"04/ready-priority.c", "profile":"actual", "edits":[["B_PRIORITY", "1", "3"]]},
+  {"id":"preemption-at-a-release", "source":"04/preemption-release.c", "profile":"actual", "edits":[["LOW_WORK_TICKS", "3", "1"]]},
+  {"id":"equal-priority-time-slicing", "source":"04/time-slicing.c", "profile":"actual", "edits":[["B_PRIORITY", "2", "3"]]},
+  {"id":"tick-quantization", "source":"05/tick-quantization.c", "profile":"actual", "edits":[["REQUEST_MS", "25", "15"]]},
+  {"id":"relative-vs-periodic", "source":"05/relative-vs-periodic.c", "profile":"actual", "edits":[["USE_ABSOLUTE", "0", "1"]]},
+  {"id":"late-periodic-job", "source":"05/late-periodic-job.c", "profile":"actual", "edits":[["SECOND_WORK", "2", "5"]]},
+  {"id":"wrap-safe-elapsed", "source":"05/wrap-safe-elapsed.c", "profile":"model", "edits":[["WAIT_STEPS", "8", "4"]]},
+  {"id":"scheduling-time-milestone", "source":"05/scheduling-time-milestone.c", "profile":"actual", "edits":[["LOW_WORK_TICKS", "3", "1"]]}
 ]

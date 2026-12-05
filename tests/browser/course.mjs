@@ -8,6 +8,8 @@ const SHA = data => createHash('sha256').update(data).digest('hex');
 const LESSONS = ['first-run', 'two-task-timeline', 'meeting-deadlines'];
 const CH2 = ['polling-superloop','nonblocking-state-machine','cooperative-dispatch','waiting-with-tasks'];
 const CH3 = ['task-entry-and-parameters','task-state-and-idle','suspend-resume-delete','busy-wait-or-block'];
+const CH4 = ['ready-priority-selection','preemption-at-a-release','equal-priority-time-slicing'];
+const CH5 = ['tick-quantization','relative-vs-periodic','late-periodic-job','wrap-safe-elapsed','scheduling-time-milestone'];
 const scenarioOf = id => 'ch1-' + id;
 const rows = (result, kind) => result.events.filter(event => event[0] === kind);
 
@@ -117,10 +119,11 @@ export async function runCourseTests(browser, base) {
             assert.deepEqual(result.linkedObjects,manifest.profiles['freertos-browser'].objects);
             assert.equal(result.kernelRevision, '0adc196d4bd52a2d91102b525b0aafc1e14a2386');
             const identity = {
-                protocol:1, scenario, mode:'freertos-browser', sourceHash:SHA(source),
+                protocol:1, scenario, mode:'freertos-browser', profileId:'freertos-browser', sourceHash:SHA(source),
                 manifestHash:SHA(manifestBytes), configHash:SHA(bundle['/FreeRTOSConfig.h'])
             };
             assert.deepEqual(result.identity, identity);
+            assert.equal(result.profileId,identity.profileId);
             assert.equal(result.sourceHash, identity.sourceHash);
             assert.equal(result.configHash, identity.configHash);
             assert.equal(result.buildHash, SHA(JSON.stringify(identity)));
@@ -142,7 +145,7 @@ export async function runCourseTests(browser, base) {
         assert(hrefs.includes(local('playground/')), 'Landing has playground link');
         assert(hrefs.includes(local('experiment/')), 'Landing retains experiment link');
         const lessonHrefs = [...new Set(hrefs.filter(href => /^\d+\/[^/]+\/$/.test(href.slice(local('chapters/').length)) && href.startsWith(local('chapters/'))))].sort();
-        assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/'))].sort(), 'Exactly eleven implemented lesson routes');
+        assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/')),...CH4.map(id=>local('chapters/04/'+id+'/')),...CH5.map(id=>local('chapters/05/'+id+'/'))].sort(), 'Exactly nineteen implemented lesson routes');
         // Navigate through the actual inline course contents and its first
         // chapter, not a hidden anchor. Confirm the canonical href before click.
         await openDisclosure(page,'course-contents');

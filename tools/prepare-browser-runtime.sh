@@ -58,9 +58,23 @@ mkdir -p "$kernel" "$emulator"
 git -C "$cache/kernel" archive "$kernel_revision" | tar -xf - -C "$kernel"
 git -C "$cache/emulator" archive "$emulator_revision" | tar -xf - -C "$emulator"
 port="$kernel/portable/GCC/RISC-V"
-common=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -O2 -I"$runtime" -I"$runtime/headers" -I"$kernel/include" -I"$port" -I"$port/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions")
-for source in "$runtime/start.S" "$runtime/support.c" "$kernel/tasks.c" "$kernel/queue.c" "$kernel/list.c" "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/portASM.S"; do
-  "$CC" "${common[@]}" -c "$source" -o "$assets/$(basename "${source%.*}").o"
+common=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -O2 -I"$runtime/headers" -I"$kernel/include" -I"$port" -I"$port/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions")
+# A profile is an immutable actual kernel build, not a learner preprocessor
+# switch applied to a common object. Compile kernel, startup and port for
+# every selected fixed config. The compiler consumes the exact header
+# later bundled as read-only learner setup by prepare-browser-sources.py.
+configs="$build/configs"
+python3 tools/browser_profiles.py "$runtime/FreeRTOSConfig.h" "$configs"
+for config_dir in "$configs"/*; do
+  profile_id="$(basename "$config_dir")"
+  output_dir="$assets"
+  if [[ "$profile_id" != freertos-browser ]]; then
+    output_dir="$assets/profiles/$profile_id"
+  fi
+  mkdir -p "$output_dir"
+  for source in "$runtime/start.S" "$runtime/support.c" "$kernel/tasks.c" "$kernel/queue.c" "$kernel/list.c" "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/portASM.S"; do
+    "$CC" -I"$config_dir" "${common[@]}" -c "$source" -o "$output_dir/$(basename "${source%.*}").o"
+  done
 done
 # The standalone model links only these two objects. Do not give its
 # support build any FreeRTOS include paths, kernel sources, or port objects.
@@ -90,7 +104,7 @@ git -C "$cache/kernel" archive "$kernel_revision" | gzip -n > "$sources/FreeRTOS
 cp "$emulator/LICENSE" "$sources/mini-rv32ima-LICENSE"
 git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.h LICENSE | gzip -n > "$sources/mini-rv32ima-source.tar.gz"
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
-  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/prepare-browser-compiler.sh \
+  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/browser_profiles.py tools/prepare-browser-compiler.sh \
   tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md docs/authoring.md docs/architecture/browser-pico2-uf2-gate.md docs/architecture/pico2-rv32-native-preparation.md \
   firmware/pico2/lesson firmware/pico2/browser-rv32 firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
   tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh \
@@ -99,7 +113,7 @@ tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
-python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision"
+python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision" "$configs"
 python3 tools/generate-course.py
 python3 tools/generate-course.py --check
 python3 tools/check-site.py

@@ -1,13 +1,17 @@
 #ifndef LAB_NATIVE_FREERTOS_CONFIG_H
 #define LAB_NATIVE_FREERTOS_CONFIG_H
 #include <stdlib.h>
+#ifndef configUSE_PREEMPTION
 #define configUSE_PREEMPTION 1
+#endif
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
 #ifndef configUSE_TIME_SLICING
 #define configUSE_TIME_SLICING 1
 #endif
+#ifndef configTICK_RATE_HZ
 #define configTICK_RATE_HZ 100
+#endif
 #define configMAX_PRIORITIES 5
 #define configMINIMAL_STACK_SIZE 2048
 #define configMAX_TASK_NAME_LEN 16
@@ -18,6 +22,7 @@
 #define configUSE_COUNTING_SEMAPHORES 1
 #define configUSE_TASK_NOTIFICATIONS 1
 #define INCLUDE_vTaskDelay 1
+#define INCLUDE_xTaskDelayUntil 1
 #define INCLUDE_vTaskSuspend 1
 #define INCLUDE_vTaskDelete 1
 #define INCLUDE_eTaskGetState 1

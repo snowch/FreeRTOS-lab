@@ -60,7 +60,7 @@ library capabilities before relying on them.
 Each manifest records sequential chapter number, title, original
 provenance, and a nonempty ordered lessons array. Each lesson records
 unique stable `id` (lowercase hyphenated slug), title, estimated minutes,
-mode (`freertos-browser` or `concept-model`), earlier prerequisite lesson IDs
+mode (`freertos-browser` or `concept-model`), optional qualified `profiles` list of immutable browser build profile IDs (default first), earlier prerequisite lesson IDs
 (or `basic-c`), measurable objectives, context, definitions (term/meaning),
 a complete relative .c source, unique scenario `chN-<id>`, supported
 event convention, optional application task-label map, prediction, run, inspect, edit, interpretation,
@@ -74,8 +74,15 @@ in agreement; do not hardcode expected values in the result viewer.
 Keep exercises open to exploration and place revealable explanations
 apart from prediction prompts.
 
-The current example profile uses the actual FreeRTOS V11.2.0 kernel and
-upstream RISC-V port; the kernel configuration is visible but fixed.
+The browser example profiles use the actual FreeRTOS V11.2.0 kernel and
+upstream RISC-V port. Kernel configuration is visible and read-only; lessons
+can allow a small qualified selection of separately compiled fixed profiles.
+Default 100 Hz preemptive+slicing, no-slicing 100 Hz, cooperative 100 Hz, and
+preemptive+slicing 200 Hz are separate browser build identities. Include
+all allowed profile contrasts in the lesson tests. The physical-board UF2
+and advanced Arm source export use their fixed board profile, not the
+selected emulated profile. Same source does not imply identical config,
+clock, scheduler/interrupt timing or physical output.
 The generator assigns routes `chapters/NN/<id>/`, and the asset generator
 includes complete learner C at `/<scenario>.c` in the verified source
 bundle. Distinct scenarios can intentionally share an original C starter

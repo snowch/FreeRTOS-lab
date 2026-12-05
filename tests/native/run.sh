@@ -47,6 +47,15 @@ for busy in 0 1; do
   run_bounded 10s "$build/waiting" | grep -Fx "PASS: waiting busy=$busy; lower progress during wait=$((1-busy)); lower resumes after high blocks"
 done
 
+# Independent host scheduling partial-order and real API checks. Do not
+# compare numerical host ticks with the browser or physical Pico 2 timings.
+for entry in '1 1 100 3' '1 0 100 1' '0 0 100 1' '1 1 200 1'; do
+  read -r preemption slicing rate priority <<< "$entry"
+  compile scheduling-time schedule -DconfigUSE_PREEMPTION="$preemption" \
+    -DconfigUSE_TIME_SLICING="$slicing" -DconfigTICK_RATE_HZ="$rate" -DB_PRIORITY="$priority"
+  run_bounded 10s "$build/schedule" | grep -Fx "PASS: native scheduling preemption=$preemption; priority B=$priority; high saw low done=$((1-preemption)); tick rate=$rate; ms 25/15/5=$((25*rate/1000))/$((15*rate/1000))/$((5*rate/1000)); absolute delay positive/past/equal verified"
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"

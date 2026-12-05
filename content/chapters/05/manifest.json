@@ -1,0 +1,184 @@
+{
+  "chapter": 5,
+  "title": "Time and periodic work",
+  "provenance": "Original FreeRTOS Lab timing programs, model, exercises and milestone. Actual APIs refer to the pinned FreeRTOS V11.2.0 kernel at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/task.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/projdefs.h . Actual kernel ticks and task-selection hooks are emulated-browser observations, not wall-clock or board measurements. The 8-bit counter activity is a standalone original logical-slot model with no kernel. Planned releases, requested wake targets and deadline ticks are application scheduling goals, not observed releases or switches. Pico 2 firmware is built from the current source with separate fixed 100 Hz preemptive, slicing-enabled board profiles; browser configuration changes do not change that board configuration.",
+  "lessons": [
+    {
+      "id": "tick-quantization",
+      "title": "Convert milliseconds into kernel ticks",
+      "minutes": 7,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser", "freertos-preemptive-200hz"],
+      "prerequisites": ["equal-priority-time-slicing"],
+      "objectives": [
+        "Predict the integer tick conversion of the same millisecond request at two supported tick rates.",
+        "Inspect actual conversion and tick-count changes after a blocking delay, and identify the zero-tick case.",
+        "Explain why nominal tick duration is not a measured physical wait time."
+      ],
+      "context": "A monitor asks for a delay of 25 milliseconds. FreeRTOS expresses many timing operations as a count of kernel ticks rather than arbitrary millisecond intervals. The fixed emulated browser configuration controls how many ticks occur in each nominal second. The real kernel macro pdMS_TO_TICKS converts the request using that configured rate and integer division. Compare two separately built configurations running exactly the same C program. This helps you choose a realistic tick-based wait rather than assuming any millisecond request is representable exactly.",
+      "definitions": [
+        {"term": "Tick rate", "meaning": "The configured number of kernel tick updates per nominal second (configTICK_RATE_HZ). At 100 Hz the nominal interval is 10 ms; at 200 Hz it is 5 ms."},
+        {"term": "Quantization", "meaning": "Representing an interval on a discrete grid. For the bounded positive constant requests here, pdMS_TO_TICKS uses integer division, discarding any fractional tick."},
+        {"term": "Tick count", "meaning": "The kernel's tick counter, read by xTaskGetTickCount. Its change is measured in whole kernel ticks, not precise elapsed milliseconds."}
+      ],
+      "source": "tick-quantization.c",
+      "scenario": "ch5-tick-quantization",
+      "events": "timing",
+      "taskLabels": {"1": "Measure"},
+      "prediction": "Begin with the starter and choose the Browser configuration Preemptive · time slicing on · 100 Hz. For REQUEST_MS = 25, predict the whole number of ticks from 25 × 100 / 1000. What changes if the same program links to the 200 Hz configuration?",
+      "run": "In main.c find the actual pdMS_TO_TICKS(REQUEST_MS) expression, the branch which calls vTaskDelay only for positive ticks, and the calls that read xTaskGetTickCount at wait start and completion. Keep REQUEST_MS a bounded integer constant (1–60): the browser compiler supports these constant conversions, not arbitrary run-time 64-bit arithmetic. The program records the measured interval, then waits one more tick to end the capture. Only after sealing the timed trace does it print. Select Build & run, wait for Completed and read Console. Switch Browser configuration to Preemptive · time slicing on · 200 Hz without changing the code, build again and compare.",
+      "inspect": "Read Tick rate, Requested delay, Wait start, completion and elapsed in Console. Check that the tick conversion and observed elapsed count agree for this single application task at each rate. Capture ended at tick is the later reporting boundary, not the wait completion. Optional Trace, timeline and metrics shows kernel selections and the application start/completion checkpoints. Do not use elapsed browser execution time as the delay measurement.",
+      "edit": "Change only #define REQUEST_MS 25 to #define REQUEST_MS 15. Run once at 100 Hz and once at 200 Hz. Predict first, then compare both converted tick counts and observed waits. Changing Browser configuration recompiles and links your same draft with a different fixed kernel build.",
+      "interpret": "The starter converts 25 ms to 2 ticks at 100 Hz and 5 ticks at 200 Hz. The 15 ms edit converts to 1 and 3 ticks respectively. The actual single-task browser runs observe these elapsed tick counts. The conversion loses the fractional part at 100 Hz: it does not round up. Even a delay expressed in whole ticks can begin between tick updates, and task selection can add delay, so counting ticks does not establish a precise stopwatch duration. A positive millisecond constant can convert to zero ticks; the program deliberately does not call vTaskDelay in that case.",
+      "exercise": "Set REQUEST_MS to 5. Predict the conversion at both rates. Build & run at 100 Hz and inspect the zero ticks; no delay line. Build & run at 200 Hz and inspect the positive conversion and tick-count change. Explain why a zero conversion is not a positive blocking wait.",
+      "hint": "Compute floor(5 × 100 / 1000) and floor(5 × 200 / 1000). The source explicitly skips the delay for zero ticks; Capture ended at tick still includes the one-tick reporting delay.",
+      "assessment": {
+        "prompt": "A request of 15 ms is converted at 100 Hz. Does the macro round up? Does obtaining one tick mean a precise 10 ms physical sleep? What is the problem with assuming a positive millisecond request always blocks?",
+        "answer": "The bounded integer macro discards the fractional part, so the result is one tick. The nominal tick is 10 ms but calling phase relative to a tick update and later scheduling affect the real elapsed time; the experiment is not a physical measurement. A positive request smaller than one nominal tick can convert to zero. Check the result and the intended waiting semantics."
+      },
+      "transfer": "Choose the request 20 ms, predict at least two ticks at each supported rate and verify the exact conversion and elapsed count. The optional Pico 2 UF2 and Arm source builds use fixed 100 Hz board configurations, not the selected 200 Hz browser profile; compare observations on hardware only if you actually test it. Consider what additional measurements you would need for a sensor with a minimum physical settling time."
+    },
+    {
+      "id": "relative-vs-periodic",
+      "title": "Keep periodic work on a planned phase",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["tick-quantization"],
+      "objectives": [
+        "Compare actual start times for relative and absolute waits after varying work intervals.",
+        "Calculate observed inter-start intervals and lateness from a fixed nominal release plan.",
+        "Use the actual xTaskDelayUntil return and updated wake phase without confusing the wait target with the execution time."
+      ],
+      "context": "A sampling task should start every five ticks, even if preparing samples takes different amounts of time. A simple loop that finishes work and then delays five ticks spaces starts by work plus delay, so its starts drift away from the intended schedule. FreeRTOS exposes xTaskDelayUntil for periodic work based on a stored absolute tick reference. The task records both the plan and what actually happens. This example has one application task and no wrap during the finite capture. The work loop stays ready until a synthetic elapsed-tick target, not a measured physical sensor operation or CPU demand.",
+      "definitions": [
+        {"term": "Relative wait", "meaning": "vTaskDelay(period) requests a delay measured from its call. Time already spent on work is not subtracted."},
+        {"term": "Absolute wake phase", "meaning": "A sequence of tick targets separated by a fixed period. xTaskDelayUntil(&previous_wake, period) advances the stored tick phase even if a positive delay is not possible."},
+        {"term": "Start lateness", "meaning": "Actual job start minus its planned release tick in this bounded schedule."},
+        {"term": "Inter-start interval", "meaning": "Difference between successive observed job starts. Variation among these intervals is interval jitter; lateness relative to the plan is a separate quantity."}
+      ],
+      "source": "relative-vs-periodic.c",
+      "scenario": "ch5-relative-vs-periodic",
+      "events": "timing",
+      "taskLabels": {"1": "Periodic"},
+      "prediction": "Use the starter with USE_ABSOLUTE = 0. Four jobs have work intervals 1, 2, 3 and 1 ticks, nominal releases 0, 5, 10 and 15. Because the task calls vTaskDelay(5) after each of the first three jobs, calculate the actual starts and completions. Predict how the start intervals will change if USE_ABSOLUTE = 1.",
+      "run": "Locate previous_wake, initialized to the task's first tick count. Find the branch using xTaskDelayUntil(&previous_wake, PERIOD_TICKS) rather than vTaskDelay(PERIOD_TICKS). The requested wake target and actual return tick are separate observations; only the absolute API returns a success flag indicating whether a delay was performed. The task records the planned release and actual start/completion before each wait. Build & run and wait for Completed. All four observations are printed in application task context after sealing the trace.",
+      "inspect": "Read the Wait rule and each Job row in Console. Compare planned ticks, start ticks, completion and lateness. For the first three jobs check the Wait after job rows: call tick, target, returned tick and result. The fourth has no subsequent call. Read Start intervals to see variation directly. The optional trace distinguishes planned release points from actual application start/completion and kernel selection events; the planned tick is not itself an observed scheduling event.",
+      "edit": "Change only #define USE_ABSOLUTE 0 to #define USE_ABSOLUTE 1. Keep the work intervals and PERIOD_TICKS unchanged. Build & run. Compare actual starts, wait call/target/return ticks, result pdTRUE, start intervals and lateness.",
+      "interpret": "In the relative starter, starts are 0, 6, 13, 21 and completions 1, 8, 16, 22. Start intervals are 6, 7 and 8 ticks and lateness from the five-tick grid grows. Each requested wake target is the call tick plus five. In the absolute edit, starts are 0, 5, 10, 15 and completions 1, 7, 13, 16. The first three calls return pdTRUE: their next phase targets are in the future, so a delay is performed. Start intervals are all five; lateness is zero. Absolute waiting helps maintain the planned phase, but a ready task may execute late if another task has priority or the work overruns the target. The API requests a wake, not a guarantee of dispatch at that tick.",
+      "exercise": "Keep USE_ABSOLUTE = 1 and change #define SECOND_WORK 2 to #define SECOND_WORK 4. Predict job 2's completion and the next requested target. Build & run. Then change USE_ABSOLUTE back to 0 and compare drift and actual inter-start intervals with the same changed workload.",
+      "hint": "With absolute waits the target for job 3 is still tick 10. Relative waits begin at the actual completion, which is affected by the longer second job. Look at job 2's target, not just its duration.",
+      "assessment": {
+        "prompt": "Why does a five-tick delay after every job fail to keep job starts five ticks apart? In the absolute version, is previous_wake overwritten by the actual observed return tick? Does a pdTRUE result prove that the task dispatched exactly at its target?",
+        "answer": "The relative delay adds to the elapsed work interval, so over time starts drift from the plan. xTaskDelayUntil advances the stored phase to its next target; it is not the observed task return tick. pdTRUE means a delay was performed, not that execution began exactly when the task became eligible."
+      },
+      "transfer": "Keep SECOND_WORK = 4 and compare the actual job 4 lateness and intervals in both wait rules. Which design would you choose for a periodic data logger? Explain how overload or interference from a higher-priority task could still disturb its schedule. If building the optional board firmware, these are fixed board configurations; demonstrate actual physical behavior only with a separate hardware test."
+    },
+    {
+      "id": "late-periodic-job",
+      "title": "Detect an overrun and a missed deadline",
+      "minutes": 8,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["relative-vs-periodic"],
+      "objectives": [
+        "Record planned release, deadline, actual start, actual completion and response for three periodic jobs.",
+        "Distinguish deadline equality from a miss and distinguish a past or equal wake target from a deadline miss.",
+        "Explain how a late job affects the next job while the absolute phase remains unchanged."
+      ],
+      "context": "A periodic sampler has a three-tick relative deadline but a four-tick period. A slow second job can finish late enough that its next planned release has already passed. xTaskDelayUntil still maintains the original phase but may perform no positive delay. A missed deadline concerns completion versus its due tick; the delay API's Boolean result tests something different. Use actual observed start and completion times instead of assuming the periodic plan always executes as scheduled.",
+      "definitions": [
+        {"term": "Planned release", "meaning": "The intended tick for a job to start becoming due for service; stored here on a fixed grid. It is not an actual kernel wake record."},
+        {"term": "Due tick", "meaning": "Planned release plus the relative deadline. A job finishing exactly at the due tick counts as on time in this example."},
+        {"term": "Response time", "meaning": "Observed completion minus the planned release. Includes any start lateness as well as the elapsed work interval."},
+        {"term": "Overrun", "meaning": "Work extending beyond the interval allowed by the schedule. A call to xTaskDelayUntil at or after its target returns pdFALSE (no positive delay) and still advances its phase."}
+      ],
+      "source": "late-periodic-job.c",
+      "scenario": "ch5-late-periodic-job",
+      "events": "timing",
+      "taskLabels": {"1": "Sample"},
+      "prediction": "Start with SECOND_WORK = 2, PERIOD_TICKS = 4, DEADLINE_TICKS = 3. The three planned releases are 0, 4, 8. Work intervals are 1, 2 and 2 ticks. Calculate due ticks, start and completion ticks, and each response time. Would any completion exceed its due tick?",
+      "run": "Find the planned release and due expressions. The busy loop keeps the task ready until its configured elapsed tick target; these ticks are not physical CPU execution time. Read the assignments that record the actual start and completion. After jobs 1 and 2 the code stores the current call tick, the next target, the actual xTaskDelayUntil return value and the observed return tick. The final job has no wait call. Build & run; wait for Completed and read the recorded results.",
+      "inspect": "Read each Job row: planned, due, start, completion, response, lateness and on time/late. Read the wait rows for jobs 1 and 2 and the Completed jobs and misses summary. Optional Trace, timeline and metrics shows the planned release and deadline from application records alongside actual starts, completions, and wait calls/returns. A planned release point drawn before a recorded start is not a fabricated actual kernel event.",
+      "edit": "Change only #define SECOND_WORK 2 to #define SECOND_WORK 5. Build & run. Compare actual start and completion ticks, the number of misses, and result after job 2. Confirm whether job 3 starts at its planned release tick or later.",
+      "interpret": "The starter starts at 0, 4, 8 and completes at 1, 6, 10. All three meet their deadlines: 3, 7, 11. With the edit, actual starts are 0, 4, 9 and completions 1, 9, 11. Job 2 is late, with response five ticks; job 3 starts one tick late, but finishes exactly at its due tick and is on time (response three ticks). After job 2 the call tick 9 exceeds its target 8, so xTaskDelayUntil returns pdFALSE without a positive delay. The planned phase remains 0, 4, 8, even though actual execution has slipped. These are the observations of this bounded kernel run, not a proof that future jobs always meet deadlines.",
+      "exercise": "Reset to starter; set SECOND_WORK to 3. Job 2 should complete exactly at its due tick. Check the summary and wait result. Next set SECOND_WORK to 4 (leave deadline 3), and inspect the wait call tick and target: they should be equal. What is the API result? Which condition makes job 2 late?",
+      "hint": "Compare completion > due for misses, and independently compare the wait call with its target. They use different values and equality has different implications for the two tests.",
+      "assessment": {
+        "prompt": "If completion equals its due tick, has a job missed its deadline here? If xTaskDelayUntil returns pdFALSE, does that alone prove a deadline miss? Can job 3 be on time despite starting late?",
+        "answer": "Equality at the due tick is on time. pdFALSE only means no positive delay was performed (call at or after the target in this no-wrap run), not that a deadline test failed. A job can start late and still meet its due tick if its elapsed work fits the remaining interval; the edited third job demonstrates this."
+      },
+      "transfer": "Keep SECOND_WORK = 4 from the exercise and change #define DEADLINE_TICKS 3 to #define DEADLINE_TICKS 4. Predict job 2's due tick, completion, wait return, and miss count. Build & run and explain why an on-time job can still have a pdFALSE wait result at the equal target. Propose a separate overload response for a real monitor rather than assuming xTaskDelayUntil repairs missed deadlines."
+    },
+    {
+      "id": "wrap-safe-elapsed",
+      "title": "Measure elapsed time across counter wrap",
+      "minutes": 7,
+      "mode": "concept-model",
+      "profiles": ["concept-model"],
+      "prerequisites": ["late-periodic-job"],
+      "objectives": [
+        "Predict an unsigned 8-bit counter's values across wrap and compare two waiting conditions.",
+        "Verify modular subtraction with an explicit cast after integer promotion using actual compiled C output.",
+        "Explain the observation-window assumption and relate the lesson to wider counters without asserting untested kernel wrap behavior."
+      ],
+      "context": "Counters cannot increase forever with a fixed number of bits. A toy counter with eight unsigned bits runs from 0 to 255, then wraps to zero. Suppose a task wants to wait eight increments when the current counter is 250. Computing a target and testing whether current is greater than or equal to it fails when the target wraps below the start. A better test for this bounded observation interval is the unsigned modular difference. This standalone C model advances one logical slot per counter increment. No FreeRTOS kernel or kernel timing API is linked; the C program itself advances the logical model slots.",
+      "definitions": [
+        {"term": "Wrap", "meaning": "The next increment of a fixed-width unsigned counter after its maximum produces zero."},
+        {"term": "Modular arithmetic", "meaning": "Arithmetic with values modulo a fixed range. Casting a difference to uint8_t keeps its value modulo 256."},
+        {"term": "Integer promotion", "meaning": "C promotes uint8_t operands to int before this subtraction. The explicit (uint8_t) cast after the subtraction restores the unsigned eight-bit modular result."},
+        {"term": "Observation window", "meaning": "The interval in which actual elapsed increments must remain less than one full counter cycle; multiple wraps cannot be distinguished using only two counter samples."}
+      ],
+      "source": "wrap-safe-elapsed.c",
+      "scenario": "ch5-wrap-safe-elapsed",
+      "events": "wrap-model",
+      "prediction": "With START_COUNTER = 250 and WAIT_STEPS = 8, compute the wrapped target. Predict the counter at logical slots 0, 5, 6 and 8, then predict the first true value of the naive comparison now >= target and the modular test elapsed >= WAIT_STEPS.",
+      "run": "Locate uint8_t target = (uint8_t)(start + WAIT_STEPS), the cast on elapsed = (uint8_t)(now - start), and the two tests. Each loop iteration records the model slot and computed values before advancing the counter. The program prints every recorded slot after the loop. Build & run and wait for Completed. Compare the table-like Console rows, not elapsed browser time.",
+      "inspect": "Read Start counter, wait and target; then read Slot, counter, modular elapsed, naive and safe. The two test columns use 1 for true and 0 for false. Compare slots 5 and 6 to see the wrap and slot 8 to confirm the elapsed test. Find First naive true and first safe true. The optional trace draws recorded logical slots and counter/test checkpoints, not kernel ticks.",
+      "edit": "Change only #define WAIT_STEPS 8 to #define WAIT_STEPS 4. Predict the target and first true slots. Build & run and compare. Now the required wait ends before wrap, but the full observation continues across wrap.",
+      "interpret": "For the starter the target is 2, so the naive condition is already true at slot 0 when now = 250. The counter wraps from 255 to 0 between slots 5 and 6. Modular elapsed remains equal to the number of increments, so the safe test first becomes true at slot 8 (counter = 2). For the four-slot edit the target is 254 and both tests first become true at slot 4. The naive test can still change again after wrap; it is not a reliable elapsed-time test over arbitrary starts and observation intervals. This modular result works here because we observe fewer than 256 increments. It cannot count how many whole cycles occurred.",
+      "exercise": "Reset to starter; set START_COUNTER to 254 while leaving WAIT_STEPS at 8. Predict the wrapped target, first naive slot and first safe slot. Build & run. Explain why the explicit cast is necessary even though now and start are uint8_t.",
+      "hint": "In the C expression now - start after wrap, both operands are promoted. The result may be negative as an int; casting it to uint8_t gives the modulo-256 difference.",
+      "assessment": {
+        "prompt": "Does comparing current >= target work for any counter start? Can unsigned modular subtraction distinguish 8 elapsed increments from 264 elapsed increments in this eight-bit example? Is the logical slot the counter value?",
+        "answer": "No; the wrapped target may already be numerically smaller than the start. Both 8 and 264 give the same modulo-256 difference, so without the bounded elapsed interval assumption they cannot be distinguished. Logical slot is a separate monotonic model index; the toy counter wraps."
+      },
+      "transfer": "For an unsigned 32-bit counter starting at 0xfffffffd, suppose its current value is 3 and fewer than 2^32 increments have elapsed. Calculate the modular elapsed count and explain the assumption. FreeRTOS uses tick types and its own wrap-aware APIs; this model teaches the arithmetic but does not test real kernel behavior at wrap. Optional Pico 2 firmware for this model is also standalone C, with no actual kernel."
+    },
+    {
+      "id": "scheduling-time-milestone",
+      "title": "Milestone: keep a periodic sample on time",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser", "freertos-cooperative-100hz"],
+      "prerequisites": ["wrap-safe-elapsed", "preemption-at-a-release", "equal-priority-time-slicing"],
+      "objectives": [
+        "Explain different deadline outcomes for a periodic higher-priority task under preemptive and cooperative configurations.",
+        "Use actual start, completion, response and inter-start intervals to distinguish deadline misses from interval variation.",
+        "Select and justify a measured source change using the capture and identify what additional analysis would establish confidence on hardware."
+      ],
+      "context": "A monitor must collect a periodic sample while also performing lower-priority housekeeping. A sample should begin at ticks 1, 6 and 11 and complete within one tick of its planned release. High has priority 3. Low has priority 2 and starts synthetic batches on a five-tick grid beginning at tick 0; each remains ready until its elapsed-tick work target. You can choose a separately compiled browser scheduling configuration and change the work in source. The challenge brings together readiness, priorities, preemption, periodic phase, and response-time evidence. Two tasks record their own observations; High reports only after Low finishes and parks. This is an observed bounded emulated run, not a hardware timing guarantee.",
+      "definitions": [
+        {"term": "Response-time requirement", "meaning": "The maximum allowed time from planned release to completion. Here it is one tick; equality is on time."},
+        {"term": "Interference", "meaning": "Execution of other work that can prevent a task from running when desired. With cooperative scheduling a running task may delay a newly ready higher-priority task until it yields or blocks."},
+        {"term": "Elapsed-tick workload target", "meaning": "Here the synthetic busy intervals end when a chosen number of ticks has elapsed since the task started. Since other tasks may preempt it, the elapsed interval is not its CPU demand."}
+      ],
+      "source": "scheduling-time-milestone.c",
+      "scenario": "ch5-scheduling-time-milestone",
+      "events": "timing",
+      "taskLabels": {"1": "High", "2": "Low"},
+      "prediction": "Begin with the starter in Preemptive · time slicing on · 100 Hz. Low attempts batches at ticks 0, 5, 10 with LOW_WORK_TICKS = 3. High's planned releases and due ticks are 1/2, 6/7 and 11/12, with HIGH_WORK_TICKS = 1. Sketch which task can execute at ticks 1 and 3. Predict High's starts, completions, lateness, responses and miss count. Repeat that prediction for Cooperative · time slicing off · 100 Hz: when can High actually execute if Low has not yet blocked?",
+      "run": "Read both task functions. High establishes the shared origin and waits for its first planned release before Low runs. High subsequently uses xTaskDelayUntil to maintain its five-tick phase. Low remains ready during each work interval and waits for the next planned batch tick; it suspends itself only after recording its last completed batch. Both tasks store actual start and completion values. Build & run in the preemptive configuration, then switch to the cooperative configuration and rebuild without altering the draft.",
+      "inspect": "Read Low job start and completion rows, then each High job's planned release, due, start, completion, response, lateness and on time/late. Compare Wait after high job and High start intervals plus the Completed jobs/misses summary. Open the optional trace and confirm actual kernel switch-ins at High's start ticks and Low's recorded work checkpoints. Planned release points are application intentions, not switch-ins.",
+      "edit": "Keep Cooperative · time slicing off · 100 Hz selected. Change only #define LOW_WORK_TICKS 3 to #define LOW_WORK_TICKS 1. Predict when Low will relinquish the processor and whether High can meet its due ticks. Build & run and inspect the changed Low completions, High response/lateness and misses.",
+      "interpret": "The starter preemptive profile starts High at ticks 1, 6, 11 and completes it at 2, 7, 12, exactly at the due ticks, so there are no misses. Low's elapsed intervals cover ticks 0–3, 5–8, 10–13, but include intervals when High runs. In the cooperative starter High is ready at these planned releases yet cannot execute before Low blocks at 3, 8, 13. High then completes at 4, 9, 14: response three ticks, start lateness two and three misses. In both cases High's inter-start intervals are five ticks; equal intervals alone do not establish on-time response. Reducing the Low work target to one tick lets Low relinquish the processor at the planned High release, so the edited cooperative run meets the deadlines here. These task-selection and application observations explain the experiment, not all possible loads or physical timing.",
+      "exercise": "Reset to starter and select Preemptive · time slicing on · 100 Hz. Set HIGH_WORK_TICKS to 2, leaving LOW_WORK_TICKS at 3. Predict each High start, completion, response and miss. Build & run. Use the trace to explain why priority alone cannot fix a job whose work interval is too long for its deadline.",
+      "hint": "Response = completion − planned release, and deadline miss = completion > due. In a preemptive profile, High can be selected at its release yet still miss if its own observed response exceeds one tick.",
+      "assessment": {
+        "prompt": "Before revealing the explanation, summarize the two starter schedules with observations of when High is ready versus actually running. Explain why equal start intervals and an absolute wake phase do not establish a deadline guarantee. Which one source edit fixes this cooperative run? At 100 Hz what does a 5 ms request convert to, and why is a kernel waiting call different from a busy wait? For the prior 8-bit model, why is a comparison to the wrapped target unreliable? What physical test or timing analysis would you need before promising deadlines on a board?",
+        "answer": "Evidence checklist: both actual-profile starter runs have five-tick inter-start intervals. Preemption allows High to start at 1/6/11 and complete exactly at due; cooperative execution defers it until 3/8/13, completing at 4/9/14 and missing three times. A fixed absolute phase does not prove dispatch or completion times. Reducing Low work to one tick allows the demonstrated cooperative run to meet the deadline; altering priority alone is not a universal fix. The actual 100 Hz macro converts 5 ms to zero ticks, and the prior exercise explicitly skipped a zero delay. Positive blocking waits make a task ineligible until its condition; a busy loop remains eligible. In the model, comparing with a wrapped target can be true too early; modular elapsed works only with the bounded observation interval. To make a hardware claim you need a tested physical board profile, measured execution/interrupt/dispatch and I/O costs, bounded interference and workload assumptions, and a justified worst-case response-time analysis. A finite emulated trace is not a guarantee."
+      },
+      "transfer": "Return HIGH_WORK_TICKS to 1 and set LOW_WORK_TICKS to 2. Predict the cooperative and preemptive outcomes, verify both, and justify a scheduling choice. For the optional Pico 2 build the board remains on its fixed preemptive 100 Hz configuration with board-specific SDK tasks and I/O; selecting the cooperative browser configuration does not change the exported firmware's configuration. Do not claim a physical deadline result without separate measurements."
+    }
+  ]
+}
