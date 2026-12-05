@@ -192,6 +192,10 @@ export async function runCourseTests(browser, base) {
         await periodic(unseenResult,1937,6,unseen,scenarioOf('first-run'));
         assert.notEqual(unseenResult.elfHash,firstChanged.elfHash);
         assert.notEqual(unseenResult.buildHash,firstChanged.buildHash);
+        // Inspect a real plotted checkpoint using its accessible selector.
+        const readingRecord=unseenResult.events.findIndex(e=>e[0]===20&&e[2]===4)+1;
+        await page.locator('#timeline-marker-select').selectOption({label:'Sensor app checkpoints · Tick 4 · R'});
+        assert.match(await page.locator('#timeline-selected-records').innerText(),new RegExp('Record '+readingRecord+' — Sensor reading 2: 1938'));
 
         const [traceDownload] = await Promise.all([
             page.waitForEvent('download'),
@@ -275,6 +279,7 @@ export async function runCourseTests(browser, base) {
             assert.equal(await summary.getAttribute('data-horizon'),String(horizon));
             assert.equal(await summary.getAttribute('data-successful-capture'),'true');
             assert.equal(Number(await summary.getAttribute('data-throughput')),4/horizon);
+            assert((await summary.innerText()).includes('4/'+horizon+' = '),'Visible throughput arithmetic');
             assert.equal(await page.locator('#deadline-table tbody tr').count(),4);
             for (const j of jobRows) {
                 const row=page.locator('#deadline-table [data-job-id="'+j.id+'"]');
@@ -282,12 +287,15 @@ export async function runCourseTests(browser, base) {
                     'release-tick':j.release,'due-tick':j.due,'start-tick':j.start,
                     'completion-tick':j.completion,'response-ticks':j.response,'missed':j.missed,'state':'complete'
                 })) assert.equal(await row.getAttribute('data-'+attr),String(value),attr+' for job '+j.id);
-                // Full response and miss classifications are exposed as text as well as data.
-                assert((await row.innerText()).length>0);
+                // Use actual textual outcome; color alone is not sufficient.
+                assert.equal(await row.locator('td').last().innerText(),j.missed?'Missed':'On time');
             }
         }
         const deadlineBase = await run();
         await deadlines(deadlineBase,2,deadlineSource);
+        const releaseRecord=deadlineBase.events.findIndex(e=>e[0]===30&&e[1]===1)+1;
+        await page.locator('#timeline-marker-select').selectOption({label:'Sensor app checkpoints · Tick 3 · D'});
+        assert.match(await page.locator('#timeline-selected-records').innerText(),new RegExp('Due from record '+releaseRecord+' — Job 1 due tick'));
         const late = replace(deadlineSource,'WORK_TICKS 2','WORK_TICKS 5');
         await edit(late);
         const lateResult = await run();
@@ -351,11 +359,22 @@ export async function runCourseTests(browser, base) {
         assert(syntax.diagnostics.some(d=>d.includes('chapter1_invalid_source')));
         assert.match(await status.innerText(),/failed/i);
         await reset(deadlineSource);
+        let interception;
+        const intercepted=new Promise(resolve=>{interception=resolve;});
         await page.route('**/assets/tcc-rv32.wasm',async route=>{
+            interception();
             await new Promise(resolve=>setTimeout(resolve,600));
             try { await route.continue(); } catch {}
         });
         await page.click('#run');
+        // Do not race against a not-yet-started worker: wait for the actual
+        // compiler asset request to be delayed, then invalidate in-flight work.
+        let interceptionTimer;
+        try {
+            await Promise.race([intercepted,new Promise((_,reject)=>{
+                interceptionTimer=setTimeout(()=>reject(Error('Compiler asset request not observed')),10000);
+            })]);
+        } finally { clearTimeout(interceptionTimer); }
         await edit(equality); // terminate the active run, never render its eventual response
         await page.waitForTimeout(800);
         assert.equal(await page.evaluate(()=>window.output),null);
@@ -425,6 +444,7 @@ export async function runCourseTests(browser, base) {
             }));
             await mobile.goto(lessonURL('first-run'));
             await mobile.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
+            assert.match(await mobile.locator('#draft-status').innerText(),/storage is unavailable/i);
             await mobile.locator('#code').fill(firstEdit);
             await mobile.locator('#run').tap();
             await mobile.waitForFunction(()=>window.output!==null,{}, {timeout:35000});
