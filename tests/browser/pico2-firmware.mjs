@@ -254,19 +254,42 @@ export async function runPico2FirmwareTests(browser,base){
         // Direct real board worker: invalid qualification identity fails
         // closed even if the UI guard is bypassed by a malformed request.
         const invalid=await page.evaluate(async ({root,manifestHash,source})=>{
-            async function invoke(input){return new Promise((resolve,reject)=>{
-                const worker=new Worker(new URL('pico2-worker.js?v='+manifestHash,root),{type:'module'});
+            const scriptUrl=new URL('pico2-worker.js?v='+manifestHash,root);
+            async function invoke(input,url=scriptUrl){return new Promise((resolve,reject)=>{
+                const worker=new Worker(url,{type:'module'});
                 const timer=setTimeout(()=>{worker.terminate();reject(new Error('worker timeout'));},15000);
                 worker.onmessage=({data})=>{if(data.done){clearTimeout(timer);worker.terminate();resolve(data);}};
                 worker.onerror=error=>{clearTimeout(timer);worker.terminate();reject(new Error(error.message));};
                 worker.postMessage(input);
             });}
-            const request={protocol:1,runId:1,scenario:'ch1-first-run',mode:'freertos-browser',source,expectedManifestHash:manifestHash};
-            return Promise.all([invoke({...request,mode:'concept-model'}),invoke({...request,scenario:'ch1-unknown-lesson'}),
-                invoke({...request,source:''}),invoke({...request,source:' '.repeat(65537)+'x'}),invoke({...request,protocol:999}),
-                invoke({...request,baseUrl:'https://unavailable.invalid/'})]);
+            const request={protocol:1,runId:1,scenario:'ch1-first-run',mode:'freertos-browser',source,
+                expectedManifestHash:manifestHash,baseUrl:root};
+            const cases=[['mode',{...request,mode:'concept-model'}],['scenario',{...request,scenario:'ch1-unknown-lesson'}],
+                ['empty',{...request,source:''}],['oversize',{...request,source:' '.repeat(65537)+'x'}],
+                ['protocol',{...request,protocol:999}],['manifest',{...request,expectedManifestHash:'0'.repeat(64)}],
+                ['external-base',{...request,baseUrl:'https://unavailable.invalid/'}]];
+            const results=Object.fromEntries(await Promise.all(cases.map(async ([name,input])=>[name,await invoke(input)])));
+            // The deployed UI uses a verified Blob worker, so separately test
+            // that its explicit base URL is mandatory and same-origin.
+            const reply=await fetch(scriptUrl);if(!reply.ok)throw Error('Could not access board worker');
+            const blob=URL.createObjectURL(new Blob([await reply.arrayBuffer()],{type:'text/javascript'}));
+            try{
+                results['blob-missing-base']=await invoke({...request,baseUrl:undefined},blob);
+                results['blob-external-base']=await invoke({...request,baseUrl:'https://unavailable.invalid/'},blob);
+            }finally{URL.revokeObjectURL(blob);}
+            return results;
         },{root:base.href,manifestHash,source});
-        for(const result of invalid){assert(result.done&&typeof result.error==='string');assert(!result.uf2&&!result.elf);}
+        const reasons={mode:/Unqualified Pico 2 lesson or mode mismatch/,scenario:/Unqualified Pico 2 lesson or mode mismatch/,
+            empty:/Enter 1 to 65536 UTF-8 bytes/,oversize:/Enter 1 to 65536 UTF-8 bytes/,
+            protocol:/Unsupported Pico 2 worker protocol/,manifest:/Asset manifest changed since editor load/,
+            'external-base':/Invalid Pico 2 project base URL/,'blob-missing-base':/Blob worker requires a project base URL/,
+            'blob-external-base':/Invalid Pico 2 project base URL/};
+        assert.deepEqual(Object.keys(invalid).sort(),Object.keys(reasons).sort());
+        for(const [name,result] of Object.entries(invalid)){
+            assert(result.done&&typeof result.error==='string');assert(!result.uf2&&!result.elf);
+            assert.match(result.error,reasons[name],name+' rejected for intended reason');
+        }
+        assert.equal(invalid.manifest.errorCode,'MANIFEST_MISMATCH');
         assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
         console.log('PASS Pico 2 board worker integrity/mode/size/diagnostics, Stop/edit stale prevention, Console preservation, 320/390/820/1440, no external compile requests; physical hardware NOT TESTED');
     }finally{await page.close();}
