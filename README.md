@@ -2,7 +2,7 @@
 
 An original browser-first course in active development, using the actual FreeRTOS kernel and an optional Raspberry Pi Pico 2 hardware track.
 
-**Status:** runtime feasibility qualification. The [browser experiment](https://snowch.github.io/FreeRTOS-lab/) is intended as an experimental vertical slice, not a completed chapter. No physical hardware measurements are claimed. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2) for the current deployment and acceptance record.
+**Status:** scoped browser runtime qualified on the public [feasibility experiment](https://snowch.github.io/FreeRTOS-lab/) ([qualification evidence](https://github.com/snowch/FreeRTOS-lab/issues/2)). Chapter 1 is in development; the experiment is not a completed chapter. No physical hardware measurements are claimed. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2) for the current deployment and acceptance record.
 
 ## Architecture and course plan
 
@@ -11,6 +11,7 @@ An original browser-first course in active development, using the actual FreeRTO
 - [Reference lab findings, staged curriculum and authoring criteria](docs/architecture/reference-and-delivery-plan.md)
 - [Selected RV32 runtime, trace schema and reproducibility](docs/browser-rv32-runtime.md)
 - [Browser compiler/linker third-party provenance](docs/third-party-browser.md)
+- [Optional Pico 2 native build candidate (physical unverified)](docs/architecture/pico2-feasibility.md)
 - [Independent native tests and limitations](docs/architecture/native-reference.md)
 - [Alternative direct WASM investigation (source-only)](research/direct-wasm/README.md)
 
@@ -37,3 +38,5 @@ Use the browser experiment to edit `main.c`, compile and link it locally in a di
 ## Licensing
 
 Original course licence is not yet selected. Pinned MIT-licensed FreeRTOS Kernel and mini-rv32ima notices and source, the applicable TinyCC and GNU binutils corresponding source and licences, and original build recipes are included in generated site downloads. See [provenance](docs/third-party-browser.md).
+
+The optional Pico 2 candidate has a separate pinned Arm Secure build and independent ELF/UF2 checks. On a supported Linux host, run `tests/firmware/run.sh` (see [firmware setup and validation](firmware/pico2/README.md)); compiling firmware is not proof that it ran on a board.
