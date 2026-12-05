@@ -307,6 +307,7 @@ async function makeSecondRelease(server,manifest){
         await cp(canonicalSourceRoot,input,{recursive:true});
         const path=join(input,'assets/manifest.json');await writeFile(path,(await readFile(path,'utf8'))+'\n');
         const commit=manifest.commit==='1'.repeat(40)?'2'.repeat(40):'1'.repeat(40);
+        await writeFile(join(input,'build-info.json'),JSON.stringify({commit})+'\n');
         await execute('node',['tools/build-offline.mjs',input,output,'--commit',commit],{maxBuffer:4*1024*1024});
         await execute('node',['tools/retain-offline-releases.mjs',output,server.base.href],{maxBuffer:4*1024*1024});
         await execute('node',['tools/build-offline.mjs','--verify',output],{maxBuffer:4*1024*1024});
@@ -383,7 +384,7 @@ async function primary(browser,base,manifest,server){
     try{
         await loaded(page,base);
         await openOffline(page);await statusText(page,/not saved offline/i);
-        assert.match(await page.locator('#offline-scope').textContent(),/size|MB|download|copy|offline/i);
+        assert.match(await page.locator('#offline-scope').textContent(),/published course.*local C\/UF2 builds.*Large compliance archives.*internet/i);
         await openDisclosure(page,'offline-details');assert.match(await page.locator('#offline-details').textContent(),/Large source-compliance archives.*internet connection/i);
         await waitUntil(async()=>/[0-9]+(?:\.[0-9]+)?\s*Mi?B/i.test(await page.locator('#offline-size').textContent()),'Advertised exact release size is available');
         await page.locator('#offline-details > summary').click();
