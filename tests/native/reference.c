@@ -1,6 +1,6 @@
 /* Independent native reference: assertions on the actual kernel APIs.
  * No concurrent stdout calls from scheduled tasks. The high task
- * writes the results only after every other application task has blocked.
+ * writes the results only after all required checkpoints complete.
  */
 #include "FreeRTOS.h"
 #include "task.h"
