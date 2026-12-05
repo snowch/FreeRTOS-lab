@@ -3,6 +3,7 @@
  * complement (not replace) the broader online chapter-specific test variants.
  * New lesson routes MUST add an explicit oracle here and in firmware matrix. */
 import assert from 'node:assert/strict';
+import {lockOracle,retryOracle,snapshotOracle} from './ch14.mjs';
 import {wakeIsrOracle,isrQueueOracle,timerRepeatOracle,timerLoadOracle,timerQueueOracle} from './ch1213.mjs';
 import {inversionOracle,holdOracle,countNotifyOracle,bitNotifyOracle,eventAnyOracle,sharedFlagsOracle} from './ch1011.mjs';
 import {modelOracle,updateOracle,protectionOracle,ownerOracle,binaryOracle,countingOracle,mutexOracle} from './ch89.mjs';
@@ -96,4 +97,7 @@ export const OFFLINE_ORACLES={
  'one-shot-and-periodic-timers':(r,e,p)=>timerRepeatOracle(e?0:1,2,p)(r),
  'timer-callback-under-load':(r,e,p)=>timerLoadOracle(e?2:6,p)(r),
  'timer-command-queue':(r,e,p)=>timerQueueOracle(e?2:0,5,p)(r),
+ 'bounded-lock-cycle':(r,e)=>lockOracle(e?1:0,3,5)(r),
+ 'retry-with-backoff':(r,e)=>retryOracle(e?1:0,1)(r),
+ 'recover-from-queue-overload':(r,e)=>snapshotOracle(e?1:0,1,100)(r),
 };

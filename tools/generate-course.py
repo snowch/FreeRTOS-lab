@@ -28,7 +28,7 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers", "liveness-locks", "liveness-retry", "snapshot-overload"},
     "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model"},
 }
 TIMER_SCENARIO_PROFILES = {

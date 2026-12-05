@@ -373,6 +373,8 @@ footer p + p { margin-top: .5rem; }
 #notifications-table, #event-group-table { min-width: 50rem; }
 #isr-hook-table, #isr-offer-table, #isr-state-table, #timer-callback-table, #timer-active-table, #timer-deferred-table { min-width: 34rem; }
 #isr-worker-table, #timer-command-table { min-width: 50rem; }
+#lock-operation-table, #retry-summary-table, #snapshot-receive-table { min-width: 50rem; }
+#lock-state-table, #lock-availability-table, #lock-job-table, #retry-signal-table, #retry-state-table, #snapshot-offer-table, #snapshot-count-table { min-width: 34rem; }
 
 /* Compact course-family layout, adapted to an editable C workbench. Fonts are
    local OFL subsets, shared by ordinary reading, input, and offline copies. */

@@ -242,6 +242,36 @@
       if(kind===158)return ['Application notification return',time+a,tagName(item,id)+' · '+(id===2?'Give status ':'Returned count ')+b];
       if(kind===159)return ['Bounded diagnostic loop record','Not logged','Iterations '+a+' · target reached '+b];
     }
+    if(item.events==='liveness-locks'){
+      if(kind===160)return ['Lock-order fixture setup','Not logged',(id===0?'Opposite':'Common')+' · A second wait '+a+' · B second wait '+b];
+      if(kind===161){const c=decodeQueueCall(b);return ['Resource API argument record','Not logged',operationName(item,id)+' · R'+a+' · '+(c.operation===1?'Take':c.operation===2?'Give':'Unknown API')+' · wait '+c.wait];}
+      if(kind===162)return ['Resource API call checkpoint',time+a,operationName(item,id)];
+      if(kind===163)return ['Resource API return checkpoint',time+a,operationName(item,id)+' · '+recordedStatus(b,'Success','Failure')];
+      if(kind===164)return ['Actual availability sample',time+a,'R'+id+' · count '+b];
+      if(kind===165)return ['Job-result checkpoint',time+a,tagName(item,id)+' · '+recordedStatus(b,'Both resources acquired','Abandoned')];
+    }
+    if(item.events==='liveness-retry'){
+      if(kind===170)return ['Retry policy setup','Not logged','Mode '+id+' · retry gap '+a+' · window '+b];
+      if(kind===171)return ['Aggregate actual retry calls','First / last tick '+a+' / '+b,tagName(item,id)];
+      if(kind===172)return ['Aggregate actual retry returns',time+a,tagName(item,id)+' · attempts '+b];
+      if(kind===173)return ['Aggregate retry outcome','Not logged','Consumed '+a+' · completed window '+b];
+      if(kind===174)return ['Signal producer checkpoint',time+a,tagName(item,id)+' · '+(b===1?'Start':b===2?'Give call':'Unknown phase')];
+      if(kind===175)return ['Signal Give return',time+a,recordedStatus(b,'Success','Failure')];
+      if(kind===176)return ['Actual signal count sample',time+a,'Count '+b];
+      if(kind===177)return ['Retry exit checkpoint',time+a,'Attempt ceiling '+b];
+    }
+    if(item.events==='snapshot-overload'){
+      if(kind===180)return ['Snapshot fixture setup','Not logged',(id===0?'Drop newest':'Overwrite latest')+' · producer gap '+a+' · reading base '+b];
+      if(kind===181)return ['Snapshot offer call',time+a,'Sequence '+id+' · offered value '+b];
+      if(kind===182)return ['Snapshot offer return',time+a,'Sequence '+id+' · '+recordedStatus(b,'Accepted','Rejected')];
+      if(kind===183)return ['Snapshot receive call',time+a,'Attempt '+id+' · wait '+b];
+      if(kind===184)return ['Snapshot receive return',time+a,'Attempt '+id+' · '+recordedStatus(b,'Success','No item')];
+      if(kind===185)return ['Successful received payload','Not logged','Attempt '+id+' · sequence '+a+' · value '+b];
+      if(kind===186)return ['Display update checkpoint',time+a,'Attempt '+id+' · missing before '+b];
+      if(kind===187)return ['Actual queue count sample',time+a,'Count '+b];
+      if(kind===188)return ['Known fixture gap total','Not logged','Offered '+a+' · missing '+b];
+      if(kind===189)return ['Final displayed snapshot','Not logged','Sequence '+a+' · value '+b];
+    }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
       case 2: return ['Application receive', 'Not logged', 'Tag ' + id + ' · count ' + a + ' · value ' + b];
@@ -1730,6 +1760,156 @@
     if(guard)section.append(el('p','Background diagnostic loop: '+guard.row[2]+' iterations; recorded elapsed-tick target '+(guard.row[3]===1?'reached':guard.row[3]===0?'not reached':'unknown')+'. No CPU-demand or physical timing measurement.','hint'));
   }
 
+  // Chapter 14: validate bounded application conventions against actual
+  // recorded returns, state/count samples and immutable task selections.
+  // These checks are not a hidden scheduler, ownership or occupancy model.
+  function livenessCapture(rows,data,item,trace,skipped,allowed){
+    const horizon=sealedHorizon(rows,data,skipped);
+    const base=[1,40,41,42,90,100];
+    return horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&data.profileId==='freertos-browser'&&!trace.inconsistent&&
+      rows.every(row=>base.includes(row[0])||allowed.includes(row[0]))&&[1,2,3].every(tag=>uniqueTaskTag(item,trace,tag))?horizon:null;
+  }
+  function groupedRecords(entries,kinds,first){
+    const map=new Map();for(const e of entries){const list=map.get(e.row[1])||[];list.push(e);map.set(e.row[1],list);}
+    return [...map].map(([id,list])=>({id,list,...Object.fromEntries(kinds.map(([kind,key])=>[key,observeOne(list,kind)]))})).sort((a,b)=>(a[first]?.index??Infinity)-(b[first]?.index??Infinity));
+  }
+  function selectedSample(switches,trace,e,tag,time){return selectedTagBefore(switches,trace,e.index)===tag&&selectionCompatible(switches,trace,tag,e.index,time);}
+  function renderLivenessStates(section,id,states,trace,caption){
+    const table=makeTable(id,caption,['Record','Task','Tick','Sampled state'],'Scrollable task-state samples');
+    for(const {row,index} of states)appendRow(table.body,[index+1,lifeLabel(trace.contexts[index],row[1]),row[2],STATE_NAMES[row[3]]||'Unknown'],{sequence:index+1,taskTag:trace.contexts[index]?.tag,tick:row[2],stateCode:row[3]});section.append(table.wrap);
+  }
+  function lockCycleObservations(rows,data,item,trace,skipped){
+    const horizon=livenessCapture(rows,data,item,trace,skipped,[61,160,161,162,163,164,165]),marker=rows.at(-1),app=observedRows(rows,[160,161,162,163,164,165]),states=observedRows(rows,[61]),switches=observedRows(rows,[1]);
+    const setup=observeOne(app,160),samples=app.filter(e=>e.row[0]===164),jobs=app.filter(e=>e.row[0]===165);
+    const ops=groupedRecords(app.filter(e=>[161,162,163].includes(e.row[0])),[[161,'args'],[162,'call'],[163,'ret']],'call');
+    for(const op of ops){op.tag=Math.floor(op.id/100);op.ordinal=op.id%100;op.resource=op.args?.row[2];if(op.args)Object.assign(op,decodeQueueCall(op.args.row[3]));}
+    const mode=setup?.row[1],initial=samples.slice(0,2),final=samples.slice(2),origin=initial[0]?.row[2],a=ops.filter(o=>o.tag===1),b=ops.filter(o=>o.tag===2);
+    const releases=ops.filter(o=>o.operation===2&&o.ret?.row[3]===1),completed=jobs.filter(e=>e.row[3]===1).length;
+    let cycle=false;
+    let valid=horizon!==null&&setup&&[0,1].includes(mode)&&setup.row[2]>=2&&setup.row[2]<=4&&setup.row[3]>=2&&setup.row[3]<=5&&samples.length===4&&origin!==undefined&&horizon-origin>=12&&
+      samples.every((e,i)=>e.row[1]===i%2+1&&e.row[3]===1&&e.row[2]<=horizon&&setup.index<e.index&&selectedSample(switches,trace,e,3,e.row[2]))&&
+      ops.length>=6&&ops.length<=8&&ops.every(op=>op.list.length===3&&op.args&&op.call&&op.ret&&[1,2].includes(op.tag)&&[1,2].includes(op.resource)&&op.queue===0&&[1,2].includes(op.operation)&&op.ordinal>=1&&op.ordinal<=4&&
+        op.args.index<op.call.index&&op.call.index<op.ret.index&&op.call.row[3]===0&&op.call.row[2]>=origin&&op.call.row[2]<=op.ret.row[2]&&op.ret.row[2]<=horizon&&[0,1].includes(op.ret.row[3])&&
+        (op.operation===1?op.wait>0&&(op.ret.row[3]===1||op.ret.row[2]-op.call.row[2]>=op.wait):op.wait===0&&op.ret.row[3]===1)&&
+        selectedTagBefore(switches,trace,op.args.index)===op.tag&&selectedSample(switches,trace,op.call,op.tag,op.call.row[2])&&selectedSample(switches,trace,op.ret,op.tag,op.ret.row[2]))&&
+      initial.every(e=>e.index<ops[0].call.index)&&final.every(e=>e.row[2]>=origin+12&&e.index>Math.max(...ops.map(o=>o.ret.index),...jobs.map(e=>e.index)))&&
+      jobs.length===2&&jobs.every(e=>[1,2].includes(e.row[1])&&[0,1].includes(e.row[3])&&e.row[2]<=horizon&&selectedSample(switches,trace,e,e.row[1],e.row[2]))&&
+      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===i+1&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&[1,2,3].includes(e.row[3])&&e.row[2]>=origin+3&&e.row[2]<=horizon&&e.row[2]===states[0].row[2]&&selectedSample(switches,trace,e,3,e.row[2]))&&
+      marker[1]===completed&&marker[2]===releases.length;
+    const holds=[];
+    if(valid){
+      for(const group of [a,b]){
+        const tag=group[0]?.tag,first=tag===1||mode===1?1:2,second=3-first;
+        const expectedWait=tag===1?setup.row[2]:setup.row[3],job=observeOne(jobs,165,tag);
+        if(group.length<3||group.length>4||!group.every((o,i)=>o.ordinal===i+1&&(!i||group[i-1].ret.index<o.args.index))||
+          group[0].operation!==1||group[0].resource!==first||group[0].wait!==8||group[0].ret.row[3]!==1||group[0].call.row[2]<origin+(tag===2?1:0)||
+          group[1].operation!==1||group[1].resource!==second||group[1].wait!==expectedWait||group[1].call.row[2]<origin+2||!job||job.index<=group.at(-1).ret.index||job.row[2]<group.at(-1).ret.row[2]){valid=false;break;}
+        const both=group[1].ret.row[3]===1;
+        if(group.length!==(both?4:3)||job.row[3]!==Number(both)||group.slice(2).some(o=>o.operation!==2)||group.at(-1).resource!==first||(both&&group[2].resource!==second)){valid=false;break;}
+        holds.push({tag,resource:first,start:group[0].ret,end:group.at(-1).call});
+        if(both)holds.push({tag,resource:second,start:group[1].ret,end:group[2].call});
+      }
+    }
+    if(valid){
+      // Successful Take returns and subsequent Give calls bound confirmed
+      // ownership; one worker can acquire before the other Give returns.
+      for(const resource of [1,2]){
+        const intervals=holds.filter(h=>h.resource===resource).sort((x,y)=>x.start.index-y.start.index);
+        if(intervals.some((h,i)=>i&&intervals[i-1].end.index>=h.start.index))valid=false;
+      }
+      cycle=mode===0&&a[0].resource!==b[0].resource&&a[1].resource===b[0].resource&&b[1].resource===a[0].resource&&
+         Math.max(a[0].ret.index,b[0].ret.index,a[1].call.index,b[1].call.index)<states[0].index&&
+         states[1].index<Math.min(a[1].ret.index,b[1].ret.index)&&states.every(e=>e.row[3]===2);
+      if(mode===0&&!cycle)valid=false;
+      if(mode===1&&!(a[0].ret.index<b[0].call.index&&a.at(-1).call.index<b[0].ret.index))valid=false;
+    }
+    return {horizon,valid:Boolean(valid),mode,cycle,completed,releases,ops,samples,jobs,states};
+  }
+  function renderLockCycle(container,rows,data,item,trace,skipped){
+    const {horizon,valid,mode,cycle,completed,releases,ops,samples,jobs,states}=lockCycleObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'liveness-locks-summary','Observed lock operations and recovery','The actual first successful Take returns, later second Take calls and sampled states establish the temporary dependency only where consistent. Give calls can release a resource before the giver records return. This is not a private wait-list or continuous ownership history, and a Blocked sample alone does not establish deadlock.',horizon,valid,{mode:valid?mode:null,cycle:valid?cycle:null,completedJobs:valid?completed:null,successfulReleases:valid?releases.length:null});
+    if(valid){metrics(section,[['Recorded order',mode===0?'Opposite':'Common R1 then R2'],['Circular dependency at sampled checkpoint',cycle?'Evidenced by both second waits':'No opposing first-lock order'],['Jobs completed with both resources',completed+' / 2'],['Successful Give returns',releases.length],['Final availability samples','R1: '+samples[2].row[3]+' · R2: '+samples[3].row[3]]]);if(cycle)section.append(el('p','A held R1 and requested R2; B held R2 and requested R1, and both were sampled Blocked before either second return. This captured cycle was temporary: the finite wait and release records show recovery.','hint'));}
+    const table=makeTable('lock-operation-table','Actual resource API brackets in call-record order.',['Operation','Task','Resource','API','Requested wait (ticks)','Call tick','Return tick','Result'],'Scrollable lock operation records');
+    for(const o of ops)appendRow(table.body,[o.id,tagName(item,o.tag),o.resource===undefined?null:'R'+o.resource,({1:'Take',2:'Give'})[o.operation]||'Unknown',o.wait,o.call?.row[2],o.ret?.row[2],recordedStatus(o.ret?.row[3],'Success','Failure')],{operationId:o.id,taskTag:o.tag,resource:o.resource,operation:o.operation,requestedWait:o.wait,callTick:o.call?.row[2],returnTick:o.ret?.row[2],result:o.ret?.row[3]});section.append(table.wrap);
+    renderLivenessStates(section,'lock-state-table',states,trace,'Actual task-state samples at the observer checkpoint.');
+    const available=makeTable('lock-availability-table','Actual available counts sampled initially and after workers finish.',['Record','Resource','Tick','Available count'],'Scrollable lock availability samples');for(const {row,index} of samples)appendRow(available.body,[index+1,'R'+row[1],row[2],row[3]],{sequence:index+1,resource:row[1],tick:row[2],count:row[3]});section.append(available.wrap);
+    const done=makeTable('lock-job-table','Application job-result checkpoints.',['Record','Task','Tick','Both resources acquired'],'Scrollable completed job records');for(const {row,index} of jobs)appendRow(done.body,[index+1,tagName(item,row[1]),row[2],recordedStatus(row[3],'Yes','No')],{sequence:index+1,taskTag:row[1],tick:row[2],completed:row[3]});section.append(done.wrap);
+  }
+
+  function retryObservations(rows,data,item,trace,skipped){
+    const horizon=livenessCapture(rows,data,item,trace,skipped,[61,170,171,172,173,174,175,176,177]),marker=rows.at(-1),app=observedRows(rows,[170,171,172,173,174,175,176,177]),states=observedRows(rows,[61]),switches=observedRows(rows,[1]);
+    const setup=observeOne(app,170),calls=observeOne(app,171,1),count=observeOne(app,172,1),status=observeOne(app,173,1),exit=observeOne(app,177,1),give=observeOne(app,175,2),low=app.filter(e=>e.row[0]===174),samples=app.filter(e=>e.row[0]===176);
+    const mode=setup?.row[1],gap=setup?.row[2],window=setup?.row[3],origin=samples[0]?.row[2],attempts=count?.row[3],success=status?.row[2],completedWindow=status?.row[3],exitTick=exit?.row[2];
+    let valid=horizon!==null&&app.length===10&&setup&&calls&&count&&status&&exit&&give&&[0,1,2].includes(mode)&&gap>=1&&gap<=2&&window===6&&origin!==undefined&&horizon-origin>=9&&
+      samples.length===2&&samples.every(e=>e.row[1]===0&&selectedSample(switches,trace,e,3,e.row[2]))&&samples[0].row[3]===0&&samples[1].row[2]===horizon&&samples[1].row[3]===1-success&&
+      setup.index<samples[0].index&&samples[0].index<Math.min(low[0]?.index??-1,calls.index)&&samples[1].index>Math.max(exit.index,give.index)&&
+      calls.index<count.index&&count.index<status.index&&status.index<exit.index&&[0,1].includes(success)&&[0,1].includes(completedWindow)&&success+completedWindow===1&&
+      attempts>0&&attempts<20000&&(attempts!==1||calls.row[2]===calls.row[3])&&exit.row[3]===20000&&calls.row[2]>=origin&&calls.row[2]<=calls.row[3]&&calls.row[3]<=origin+window&&calls.row[3]<=count.row[2]&&count.row[2]<=exitTick&&exitTick<=horizon&&
+      (!completedWindow||exitTick>=origin+window)&&[calls,count,status,exit].every(e=>selectedTagBefore(switches,trace,e.index)===1)&&
+      [calls.row[2],calls.row[3],count.row[2],exitTick].every(t=>selectionCompatible(switches,trace,1,exit.index,t))&&
+      low.length===2&&low.every((e,i)=>e.row[1]===2&&e.row[3]===i+1&&e.row[2]<=horizon&&selectedSample(switches,trace,e,2,e.row[2]))&&low[1].row[2]>=Math.max(origin+2,low[0].row[2])&&give.index>low[1].index&&give.row[2]>=low[1].row[2]&&give.row[2]<=horizon&&give.row[3]===1&&selectedSample(switches,trace,give,2,give.row[2])&&
+      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===2&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&[1,2,3].includes(e.row[3])&&e.row[2]>=origin+(i?3:1)&&e.row[2]<=horizon&&selectedSample(switches,trace,e,3,e.row[2]))&&
+      marker[1]===attempts&&marker[2]===success;
+    if(valid){
+      if(mode===0&&(success||low[0].index<=exit.index||low[0].row[2]<exitTick||states.some(e=>e.row[3]!==1)||switches.some(e=>e.index<exit.index&&trace.contexts[e.index]?.tag===2)))valid=false;
+      if(mode===1&&(attempts>1+Math.floor((calls.row[3]-calls.row[2])/gap)||!switches.some(e=>e.index<exit.index&&trace.contexts[e.index]?.tag===2)))valid=false;
+      if(mode===2&&(attempts!==1||calls.row[2]!==calls.row[3]||!success&&count.row[2]-calls.row[2]<window))valid=false;
+      if(success&&(low[1].index>=count.index||low[1].row[2]>count.row[2]||!selectionCompatible(switches,trace,1,count.index,count.row[2],low[1].index)))valid=false;
+    }
+    return {horizon,valid:Boolean(valid),mode,gap,window,calls,count,status,exit,give,low,samples,states,attempts,success,completedWindow,exitTick};
+  }
+  function renderRetry(container,rows,data,item,trace,skipped){
+    const {horizon,valid,mode,gap,window,calls,count,status,exit,give,low,samples,states,attempts,success,completedWindow,exitTick}=retryObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'liveness-retry-summary','Observed retry and signal checkpoints','High records aggregate actual call endpoints and attempt count, not one event per retry. An unsuccessful zero-wait Take does not imply a blocked task. Low’s actual selection and sampled state provide separate evidence; this finite interval does not prove permanent starvation or physical CPU demand.',horizon,valid,{mode:valid?mode:null,attemptCount:valid?attempts:null,success:valid?success:null,completedWindow:valid?completedWindow:null,exitTick:valid?exitTick:null,finalCount:valid?samples[1].row[3]:null});
+    if(valid)metrics(section,[['Retry policy',({0:'Tight retry',1:'Delay between retries',2:'Bounded blocking Take'})[mode]],['Actual Take attempts',attempts],['High consumed signal',success?'Yes':'No'],['Low observed start / Give call',low[0].row[2]+' / '+low[1].row[2]],['High observed exit',exitTick],['Final signal count sample',samples[1].row[3]]]);
+    const aggregate=makeTable('retry-summary-table','Actual High aggregate, not a record of each attempt.',['First call','Last call','Last return','Attempts','Consumed','Window completed','Exit tick','Attempt ceiling'],'Scrollable aggregate retry record');
+    if(calls||count||status||exit)appendRow(aggregate.body,[calls?.row[2],calls?.row[3],count?.row[2],attempts,recordedStatus(success,'Yes','No'),recordedStatus(completedWindow,'Yes','No'),exitTick,exit?.row[3]],{firstCallTick:calls?.row[2],lastCallTick:calls?.row[3],lastReturnTick:count?.row[2],attemptCount:attempts,success,completedWindow,exitTick,attemptLimit:exit?.row[3]});section.append(aggregate.wrap);
+    const signal=makeTable('retry-signal-table','Actual Low signal checkpoints and observed token counts.',['Record','Tick','Checkpoint','Value'],'Scrollable signal checkpoints');
+    for(const {row,index} of [...low,...(give?[give]:[]),...samples].sort((a,b)=>a.index-b.index))appendRow(signal.body,[index+1,row[2],row[0]===174?(row[3]===1?'Low start':'Give call'):row[0]===175?'Give return':'Observer count sample',row[0]===175?recordedStatus(row[3],'Success','Failure'):row[0]===176?row[3]:null],{sequence:index+1,kind:row[0],tick:row[2],value:row[3]});section.append(signal.wrap);
+    renderLivenessStates(section,'retry-state-table',states,trace,'Actual Low state samples, not continuous readiness.');
+  }
+
+  function snapshotOverloadObservations(rows,data,item,trace,skipped){
+    const horizon=livenessCapture(rows,data,item,trace,skipped,[180,181,182,183,184,185,186,187,188,189]),marker=rows.at(-1),app=observedRows(rows,[180,181,182,183,184,185,186,187,188,189]),switches=observedRows(rows,[1]);
+    const setup=observeOne(app,180),samples=app.filter(e=>e.row[0]===187),missing=observeOne(app,188,0),display=observeOne(app,189,0),policy=setup?.row[1],gap=setup?.row[2],base=setup?.row[3],origin=samples[0]?.row[2];
+    const offers=groupedRecords(app.filter(e=>[181,182].includes(e.row[0])),[[181,'call'],[182,'ret']],'call'),attempts=groupedRecords(app.filter(e=>[183,184,185,186].includes(e.row[0])),[[183,'call'],[184,'ret'],[185,'payload'],[186,'processed']],'call');
+    const accepted=offers.filter(o=>o.ret?.row[3]===1),received=attempts.filter(o=>o.ret?.row[3]===1),all=[...offers.map(o=>({...o,offer:true})),...attempts.map(o=>({...o,offer:false}))].sort((a,b)=>(a.call?.index??Infinity)-(b.call?.index??Infinity));
+    let valid=horizon!==null&&setup&&[0,1].includes(policy)&&gap>=1&&gap<=3&&base<=1000&&samples.length===2&&origin!==undefined&&horizon-origin>=17&&missing&&display&&
+      samples.every(e=>e.row[1]===0&&e.row[3]===0&&selectedSample(switches,trace,e,3,e.row[2]))&&samples[1].row[2]===horizon&&setup.index<samples[0].index&&
+      app.filter(e=>[180,187,188,189].includes(e.row[0])).length===5&&offers.length===5&&attempts.length===6&&
+      offers.every((o,i)=>o.id===i+1&&o.list.length===2&&o.call&&o.ret&&o.call.row[2]>=origin+i*gap&&o.call.row[3]===base+o.id&&o.call.index<o.ret.index&&o.call.row[2]<=o.ret.row[2]&&o.ret.row[2]<=horizon&&[0,1].includes(o.ret.row[3])&&
+        (policy===0||o.ret.row[3]===1)&&selectedSample(switches,trace,o.call,1,o.call.row[2])&&selectedSample(switches,trace,o.ret,1,o.ret.row[2]))&&
+      attempts.every((o,i)=>{
+        const {call,ret,payload,processed,list}=o;
+        if(o.id!==i+1||!call||!ret||call.row[2]<origin+i*3||call.row[3]!==0||call.index>=ret.index||call.row[2]>ret.row[2]||ret.row[2]>horizon||![0,1].includes(ret.row[3])||
+          !selectedSample(switches,trace,call,2,call.row[2])||!selectedSample(switches,trace,ret,2,ret.row[2])||(!i?false:Math.max(attempts[i-1].ret.index,attempts[i-1].processed?.index??-1)>=call.index))return false;
+        return ret.row[3]===1?list.length===4&&payload&&processed&&payload.index>ret.index&&processed.index>payload.index&&processed.row[2]>=ret.row[2]&&processed.row[2]<=horizon&&selectedTagBefore(switches,trace,payload.index)===2&&selectedSample(switches,trace,processed,2,processed.row[2]):list.length===2&&!payload&&!processed;
+      })&&all.every((o,i)=>!i||all[i-1].ret.index<o.call.index)&&samples[0].index<all[0].call.index&&samples[1].index>Math.max(...all.map(o=>Math.max(o.ret.index,o.processed?.index??-1)))&&
+      samples[1].index<missing.index&&missing.index<display.index&&selectedTagBefore(switches,trace,missing.index)===3&&selectedTagBefore(switches,trace,display.index)===3&&marker[1]===accepted.length&&marker[2]===received.length;
+    if(valid){
+      // This source convention has length one and non-overlapping recorded
+      // API brackets. Validate the observed statuses and payloads for that
+      // bounded protocol; do not display inferred internal occupancy or a
+      // guessed replaced identity as observed evidence.
+      let pending=null,lastSequence=0,lastValue=0,observedGaps=0;
+      for(const o of all){
+        if(o.offer){const canAccept=policy===1||pending===null;if(o.ret.row[3]!==Number(canAccept)){valid=false;break;}if(canAccept)pending=o;}
+        else if(o.ret.row[3]!==Number(pending!==null)){valid=false;break;}
+        else if(pending){const seq=o.payload.row[2],value=o.payload.row[3],delta=seq-lastSequence-1;if(seq!==pending.id||value!==pending.call.row[3]||delta<0||o.processed.row[3]!==delta){valid=false;break;}observedGaps+=delta;lastSequence=seq;lastValue=value;pending=null;}
+      }
+      if(pending!==null||received.length===0||missing.row[2]!==5||missing.row[3]!==observedGaps+5-lastSequence||missing.row[3]!==5-received.length||display.row[2]!==lastSequence||display.row[3]!==lastValue)valid=false;
+    }
+    return {horizon,valid:Boolean(valid),policy,gap,base,offers,attempts,accepted,received,samples,missing,display};
+  }
+  function renderSnapshotOverload(container,rows,data,item,trace,skipped){
+    const {horizon,valid,policy,gap,base,offers,attempts,accepted,received,samples,missing,display}=snapshotOverloadObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'snapshot-overload-summary','Observed snapshot offers, receipts and sequence gaps','A successful write is not proof of delivery: an accepted length-one overwrite can replace a pending snapshot. Actual received sequence/value records determine observed gaps and display updates. The finite offered total is known here; trailing gaps are not generally detectable in an unknown live stream. No continuous queue occupancy or guessed overwritten identity is displayed.',horizon,valid,{policy:valid?policy:null,offeredCount:valid?offers.length:null,acceptedCount:valid?accepted.length:null,receivedCount:valid?received.length:null,missingCount:valid?missing.row[3]:null,finalSequence:valid?display.row[2]:null,finalValue:valid?display.row[3]:null});
+    if(valid)metrics(section,[['Recorded policy',policy===0?'Drop newest':'Overwrite latest snapshot'],['Offered / accepted / rejected',offers.length+' / '+accepted.length+' / '+(offers.length-accepted.length)],['Distinct received snapshots',received.length],['Known fixture sequences missing',missing.row[3]],['Last displayed sequence / absolute value',display.row[2]+' / '+display.row[3]],['Final queue count sample',samples[1].row[3]]]);
+    const table=makeTable('snapshot-offer-table','Actual complete-item offers and return status.',['Offer','Value','Call tick','Return tick','Result'],'Scrollable snapshot offers');for(const o of offers)appendRow(table.body,[o.id,o.call?.row[3],o.call?.row[2],o.ret?.row[2],recordedStatus(o.ret?.row[3],'Accepted','Rejected')],{offerId:o.id,callTick:o.call?.row[2],returnTick:o.ret?.row[2],value:o.call?.row[3],accepted:o.ret?.row[3]});section.append(table.wrap);
+    const receive=makeTable('snapshot-receive-table','Actual successful received payloads and recorded display updates; failed receives have no payload.',['Attempt','Call tick','Return tick','Result','Sequence / value','Processing tick','Missing before'],'Scrollable snapshot receives');for(const o of attempts)appendRow(receive.body,[o.id,o.call?.row[2],o.ret?.row[2],recordedStatus(o.ret?.row[3],'Success','No item'),o.payload?o.payload.row[2]+' / '+o.payload.row[3]:null,o.processed?.row[2],o.processed?.row[3]],{attemptId:o.id,callTick:o.call?.row[2],returnTick:o.ret?.row[2],result:o.ret?.row[3],itemId:o.payload?.row[2],value:o.payload?.row[3],processingTick:o.processed?.row[2],missingBefore:o.processed?.row[3]});section.append(receive.wrap);
+    const counts=makeTable('snapshot-count-table','Actual queue count samples, not reconstructed occupancy.',['Record','Tick','Count'],'Scrollable queue count samples');for(const {row,index} of samples)appendRow(counts.body,[index+1,row[2],row[3]],{sequence:index+1,tick:row[2],count:row[3]});section.append(counts.wrap);
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -1749,7 +1929,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -1878,6 +2058,30 @@
         point('timer-work:'+id,'Work: '+tagName(item,id),a,'W',timerWorkPhase(id,b),seq);
       else if(schema==='software-timers'&&kind===158)
         point('timer-work:'+id,'Work: '+tagName(item,id),a,'R',id===2?'Callback give returned '+b:'Worker take returned count '+b,seq);
+      else if(schema==='liveness-locks'&&kind===161)queueCalls.set(id,{resource:a,...decodeQueueCall(b)});
+      else if(schema==='liveness-locks'&&[162,163].includes(kind)){
+        const call=queueCalls.get(id),tag=Math.floor(id/100);point('lock:'+tag,'Resource APIs: '+tagName(item,tag),a,kind===162?'C':'R',operationName(item,id)+' · '+(call?((call.operation===1?'Take':'Give')+' R'+call.resource):'Unknown API')+' · '+(kind===162?'Call':recordedStatus(b,'Success','Failure')),seq);
+      }else if(schema==='liveness-locks'&&kind===164)
+        point('lock-availability','Sampled availability',a,'Q','R'+id+' available count '+b,seq);
+      else if(schema==='liveness-locks'&&kind===165)
+        point('lock:'+id,'Resource APIs: '+tagName(item,id),a,'W','Job result · '+recordedStatus(b,'Completed','Abandoned'),seq);
+      else if(schema==='liveness-retry'&&kind===171){
+        point('retry-aggregate','High aggregate endpoints',a,'C','First actual Take call (from aggregate)',seq);
+        point('retry-aggregate','High aggregate endpoints',b,'C','Last actual Take call (from aggregate)',seq);
+      }else if(schema==='liveness-retry'&&kind===172)
+        point('retry-aggregate','High aggregate endpoints',a,'R','Last Take return · total attempts '+b,seq);
+      else if(schema==='liveness-retry'&&kind===177)
+        point('retry-aggregate','High aggregate endpoints',a,'W','Retry exit checkpoint · ceiling '+b,seq);
+      else if(schema==='liveness-retry'&&[174,175].includes(kind))
+        point('retry-low','Low signal checkpoints',a,kind===175?'R':b===1?'W':'C',kind===175?'Give returned · '+recordedStatus(b,'Success','Failure'):b===1?'Low start':'Give call',seq);
+      else if(schema==='liveness-retry'&&kind===176)
+        point('retry-count','Signal count samples',a,'Q','Observed count '+b,seq);
+      else if(schema==='snapshot-overload'&&[181,182].includes(kind))
+        point('snapshot-producer','Snapshot offers',a,kind===181?'C':'R','Sequence '+id+' · '+(kind===181?'Offered value '+b:recordedStatus(b,'Accepted','Rejected')),seq);
+      else if(schema==='snapshot-overload'&&[183,184,186].includes(kind))
+        point('snapshot-consumer','Receive and display checkpoints',a,kind===183?'C':kind===184?'R':'W','Attempt '+id+' · '+(kind===183?'Receive call':kind===184?recordedStatus(b,'Success','No item'):'Display updated, missing before '+b),seq);
+      else if(schema==='snapshot-overload'&&kind===187)
+        point('snapshot-count','Queue count samples',a,'Q','Observed count '+b,seq);
       else if (schema === 'wrap-model' && kind === 73)
         point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
@@ -1907,7 +2111,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group','isr-deferred','software-timers'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
@@ -1937,7 +2141,10 @@
       notifications:'C API call · R API return · V successful notification value · Q task-state sample · K kernel switch-in · + kernel create · − kernel delete',
       'event-group':'C API call · R API return · Q current bits or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
       'isr-deferred':'I synthetic input checkpoints · O ISR-safe offer · F actual woken flag · C task wait call · R API return · W work checkpoint · Q state or count sample · K kernel switch-in · + kernel create · − kernel delete',
-      'software-timers':'C command call · R API return · P nominal first target (not observed expiry) · V actual callback · Q active-state sample · W work checkpoint · K kernel switch-in · + kernel create · − kernel delete'
+      'software-timers':'C command call · R API return · P nominal first target (not observed expiry) · V actual callback · Q active-state sample · W work checkpoint · K kernel switch-in · + kernel create · − kernel delete',
+      'liveness-locks':'C resource API call · R API return · W job result · Q availability or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
+      'liveness-retry':'C first/last aggregate call or Give call · R last aggregate return or Give return · W start/exit checkpoint · Q count or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
+      'snapshot-overload':'C API call · R API return · W display update · Q sampled count · K kernel switch-in · + kernel create · − kernel delete'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -2025,6 +2232,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, lockCycleObservations, renderLockCycle, retryObservations, renderRetry, snapshotOverloadObservations, renderSnapshotOverload, renderTimeline
   });
 })();
