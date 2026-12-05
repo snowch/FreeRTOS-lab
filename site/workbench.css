@@ -258,3 +258,10 @@ footer p + p { margin-top: .5rem; }
 .run-feedback #inspect-results { min-height: 44px; display: inline-flex; align-items: center; font-weight: 650; padding-inline: .25rem; }
 .results-status { font-weight: 700; margin: .65rem 0; }
 #results-heading { scroll-margin-top: 1rem; }
+
+/* Explicitly distinguish mode from time-domain claims; color is supplemental. */
+.mode[data-mode="concept-model"] { border-style: dashed; background: var(--panel); border-color: var(--accent); }
+.mode[data-mode="concept-model"] #mode-label { display: inline-block; border: 1px dashed var(--accent); border-radius: .3rem; padding: .1rem .45rem; }
+.observation-table { margin-top: .5rem; }
+#state-table, #lifecycle-actions { min-width: 33rem; }
+#accumulator-table { min-width: 15rem; }

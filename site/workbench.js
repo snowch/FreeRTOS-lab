@@ -6,7 +6,8 @@ const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
-  'scenario-description', 'config-files'
+  'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
+  'setup-heading', 'setup-description'
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
@@ -17,6 +18,25 @@ const starters = Object.fromEntries(workbenchConfig.scenarios.map(item =>
 let sources;
 let expectedManifestHash;
 let verifiedManifestBytes;
+let verifiedManifest;
+const MODES = Object.freeze({
+  'freertos-browser': {
+    mode: 'FreeRTOS (browser)', label: 'FreeRTOS (browser) · RV32 emulated CPU',
+    timeDomain: 'virtual FreeRTOS ticks / emulated steps', configPath: '/FreeRTOSConfig.h',
+    setupPaths: ['/FreeRTOSConfig.h', '/start.S', '/support.c', '/image.ld'],
+    description: 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. A tick corresponds to 10,000 modeled timer increments in this fixed profile. Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.',
+    setupHeading: 'Target setup (read-only)',
+    setup: 'Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only main.c is editable.'
+  },
+  'concept-model': {
+    mode: 'Concept model', label: 'Concept model',
+    timeDomain: 'logical model slots (not emulator steps or kernel ticks)', configPath: '/model/lab_model.h',
+    setupPaths: ['/model/lab_model.h', '/model/start.S', '/model/support.c', '/image.ld'],
+    description: 'Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.',
+    setupHeading: 'Model setup (read-only)',
+    setup: 'The original C model runs on the same emulated CPU, with a different startup and support profile and no kernel objects. The C program itself controls logical slots. Only main.c is editable.'
+  }
+});
 let worker;
 let deadline;
 let runId = 0;
@@ -132,12 +152,34 @@ async function digestBytes(bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function showProfile() {
+  const token = starters[selected].mode;
+  const mode = MODES[token];
+  ui['execution-mode'].dataset.mode = token;
+  ui['mode-label'].textContent = mode.label;
+  ui['mode-description'].textContent = mode.description +
+    (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
+  ui['setup-heading'].textContent = mode.setupHeading;
+  ui['setup-description'].textContent = mode.setup;
+  ui['config-files'].replaceChildren();
+  if (!sources || !verifiedManifest) return;
+  const verified = element('p', 'Verified runtime manifest SHA-256: ' + expectedManifestHash, 'hint');
+  ui['config-files'].append(verified);
+  for (const path of verifiedManifest.profiles[token].setupPaths) {
+    const section = element('details', '');
+    section.append(element('summary', path.slice(1)), element('pre', sources[path]));
+    ui['config-files'].append(section);
+  }
+}
+
 async function load() {
   if (sources && ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   ui.retry.hidden = true;
   sources = undefined;
   expectedManifestHash = undefined;
   verifiedManifestBytes = undefined;
+  verifiedManifest = undefined;
+  showProfile();
   cancel('Loading source', 'Verifying the local source bundle and target configuration.');
   try {
     const [manifestBytes, sourceBytes] = await Promise.all([
@@ -146,36 +188,40 @@ async function load() {
     ]);
     const decoder = new TextDecoder('utf-8', {fatal: true});
     const manifest = JSON.parse(decoder.decode(manifestBytes));
-    if (manifest?.version !== 1) throw new Error('Unsupported runtime manifest');
+    if (manifest?.version !== 2) throw new Error('Unsupported runtime manifest');
     const expected = manifest.assets?.['sources.json'];
     if (!expected || sourceBytes.byteLength !== expected.bytes ||
         await digestBytes(sourceBytes) !== expected.sha256) {
       throw new Error('Source bundle integrity check failed. The runtime files may be from different releases.');
     }
     const data = JSON.parse(decoder.decode(sourceBytes));
-    for (const {file} of Object.values(starters)) {
-      if (typeof data[file] !== 'string') throw new Error('Missing starter: ' + file);
+    const encoder = new TextEncoder();
+    const tokens = new Set();
+    for (const item of Object.values(starters)) {
+      if (typeof data[item.file] !== 'string') throw new Error('Missing starter: ' + item.file);
+      if (manifest.scenarios?.[item.scenario] !== item.mode || !MODES[item.mode])
+        throw new Error('Starter execution mode disagrees with the runtime manifest: ' + item.scenario);
+      tokens.add(item.mode);
     }
-    if (typeof data['/FreeRTOSConfig.h'] !== 'string') throw new Error('Missing FreeRTOSConfig.h');
-    const configHash = await digestBytes(new TextEncoder().encode(data['/FreeRTOSConfig.h']));
-    if (configHash !== manifest.configSha256) throw new Error('Fixed configuration integrity check failed.');
+    for (const token of tokens) {
+      const profile = manifest.profiles?.[token];
+      const expectedProfile = MODES[token];
+      if (!profile || profile.mode !== expectedProfile.mode || profile.timeDomain !== expectedProfile.timeDomain ||
+          profile.configPath !== expectedProfile.configPath ||
+          !Array.isArray(profile.objects) || profile.objects.length === 0 ||
+          JSON.stringify(profile.setupPaths) !== JSON.stringify(expectedProfile.setupPaths) ||
+          profile.setupPaths.some(path => typeof data[path] !== 'string'))
+        throw new Error('Unsupported or missing runtime profile: ' + token);
+      const configHash = await digestBytes(encoder.encode(data[profile.configPath]));
+      if (configHash !== profile.configSha256 ||
+          (token === 'freertos-browser' && configHash !== manifest.configSha256))
+        throw new Error('Fixed configuration integrity check failed: ' + token);
+    }
     expectedManifestHash = await digestBytes(manifestBytes);
     verifiedManifestBytes = manifestBytes;
+    verifiedManifest = manifest;
     sources = data;
-    ui['config-files'].replaceChildren();
-    const verified = element('p', 'Verified runtime manifest SHA-256: ' + expectedManifestHash, 'hint');
-    ui['config-files'].append(verified);
-    for (const [path, name] of [
-      ['/FreeRTOSConfig.h', 'FreeRTOSConfig.h'],
-      ['/start.S', 'start.S'],
-      ['/support.c', 'support.c'],
-      ['/image.ld', 'image.ld']
-    ]) {
-      if (typeof data[path] !== 'string') continue;
-      const section = element('details', '');
-      section.append(element('summary', name), element('pre', data[path]));
-      ui['config-files'].append(section);
-    }
+    showProfile();
     cancel('Ready');
     setEditor(readDraft(selected) ?? sources[starters[selected].file]);
     ui['scenario-description'].textContent = starters[selected].description;
@@ -183,6 +229,7 @@ async function load() {
   } catch (error) {
     expectedManifestHash = undefined;
     verifiedManifestBytes = undefined;
+    verifiedManifest = undefined;
     sources = undefined;
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
@@ -209,15 +256,21 @@ function hex(value, digits = 8) {
 }
 
 function sourceBundle() {
-  if (!sources || !verifiedManifestBytes) return;
+  if (!sources || !verifiedManifestBytes || !verifiedManifest) return;
+  const token = starters[selected].mode;
+  const profile = verifiedManifest.profiles[token];
+  const description = token === 'concept-model'
+    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. Logical slots are explicit C model rules and not measurements.'
+    : 'This archive contains the current editable main.c, fixed target setup and headers. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.';
   const entries = [
     ['main.c', ui.code.value],
     ['runtime-manifest.json', verifiedManifestBytes],
-    ['README.txt', 'FreeRTOS Lab browser source export\n\nThis archive contains the current editable main.c, fixed target setup and headers, and the verified runtime manifest. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.\n\nCorresponding kernel/compiler/emulator sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
+    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nTime domain: ' + profile.timeDomain + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
   ];
   for (const [path, value] of Object.entries(sources)) {
     if (typeof value !== 'string') continue;
-    if (['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld'].includes(path) || path.endsWith('.h')) {
+    if (profile.setupPaths.includes(path) || (path.endsWith('.h') &&
+        (path.startsWith('/headers/') || (token === 'freertos-browser' && path.startsWith('/kernel'))))) {
       entries.push([path.replace(/^\//, ''), value]);
     }
   }
@@ -234,12 +287,15 @@ function detailList(data, localSourceHash) {
     list.append(element('dt', label), dd);
   }
   field('Run ID', data.runId);
+  field('Execution mode', data.mode);
+  field('Time domain', data.timeDomain);
+  field('Kernel linked', data.kernelLinked === undefined ? undefined : data.kernelLinked ? 'Yes' : 'No');
   field('Submitted C SHA-256', data.sourceHash || localSourceHash, true);
   field('Compiled ELF SHA-256', data.elfHash, true);
   field('Build identity SHA-256', data.buildHash, true);
   field('Runtime manifest SHA-256', data.identity?.manifestHash, true);
   field('Config SHA-256', data.configHash, true);
-  field('Emulated steps', data.stepCount === undefined ? undefined : data.stepCount + ' / ' + data.stepLimit);
+  field('Emulated instruction steps (budget, not modeled time)', data.stepCount === undefined ? undefined : data.stepCount + ' / ' + data.stepLimit);
   field('Trace event limit', data.eventLimit);
   field('Image size', data.stats?.binaryBytes === undefined ? undefined : data.stats.binaryBytes + ' bytes');
   field('Asset loading (browser elapsed)', data.stats?.assetMs === undefined ? undefined : Math.round(data.stats.assetMs) + ' ms');
@@ -251,7 +307,7 @@ function detailList(data, localSourceHash) {
 function render(data, source, scenario, localSourceHash) {
   ui.result.replaceChildren();
   const rows = Array.isArray(data.events) ? data.events.filter(row =>
-    Array.isArray(row) && row.length === 4 && row.every(Number.isFinite)
+    Array.isArray(row) && row.length === 4 && row.every(value => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff)
   ) : [];
   const skipped = Array.isArray(data.events) ? data.events.length - rows.length : 0;
   let description;
@@ -281,8 +337,10 @@ function render(data, source, scenario, localSourceHash) {
     if (irq) ui.result.append(element('p', 'Timer-hook checkpoint at tick ' + irq[2] + ' (mcause ' + hex(irq[3]) + ').'));
     if (woken) ui.result.append(element('p', 'Recorded higher-priority-task-woken flag: ' + woken[2] + '.'));
   }
-  const schema = starters[scenario].events;
-  const roles = CourseObservations.roleMap(rows);
+  const item = starters[scenario];
+  const schema = item.events;
+  const model = item.mode === 'concept-model';
+  const trace = CourseObservations.traceContext(rows, item);
   const end = rows.findLast?.(row => row[0] === 100) || [...rows].reverse().find(row => row[0] === 100);
   if (schema === 'experiment' && data.status === 1 && end) {
     const labels = scenario === 'reference'
@@ -294,23 +352,31 @@ function render(data, source, scenario, localSourceHash) {
   }
   if (schema === 'periodic') CourseObservations.renderPeriodic(ui.result, rows, data, skipped);
   if (schema === 'deadlines') CourseObservations.renderDeadlines(ui.result, rows, data, skipped);
-  if (schema === 'periodic' || schema === 'deadlines')
-    CourseObservations.renderTimeline(ui.result, rows, data, schema, roles, skipped);
+  if (schema === 'comparison') CourseObservations.renderComparison(ui.result, rows, data, item, skipped);
+  if (schema === 'accumulators') CourseObservations.renderAccumulators(ui.result, rows, data, item, skipped);
+  if (schema === 'lifecycle') CourseObservations.renderLifecycle(ui.result, rows, data, trace, skipped);
+  if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
-    ui.result.append(element('p',
-      'TCB means task control block, the kernel record for a task; the hexadecimal value is its address. Effective priority is the priority currently used by the scheduler. Other switch-ins have no sensor/status mapping; they may include the kernel’s idle task, which can run when no application task is ready.',
-      'hint'));
-    ui.result.append(element('p',
-      'These rows follow the order recorded by the emulator. A switch-in row comes from a kernel hook; other known tags are application checkpoints under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded.',
-      'hint'));
+    if (model) {
+      ui.result.append(element('p',
+        'These are original C model records in capture order. Logical slots follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
+        'hint'));
+    } else {
+      ui.result.append(element('p',
+        'TCB means task control block, the kernel record for a task; the hexadecimal value is its address. Effective priority is the priority currently used by the scheduler. Other switch-ins have no application task-handle mapping; they may include the kernel’s idle task, which can run when no application task is ready. An address can be reused: lifetime numbers follow observed kernel creation/deletion records.',
+        'hint'));
+      ui.result.append(element('p',
+        'These rows follow the order recorded by the emulator. Kernel switch/create/delete hooks are distinct from application checkpoints, state samples and action requests under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded.',
+        'hint'));
+    }
     const wrap = element('div', '', 'table-scroll');
     wrap.tabIndex = 0;
     wrap.setAttribute('role', 'region');
     wrap.setAttribute('aria-label', 'Scrollable event trace');
     const table = element('table', '');
     table.id = 'trace-table';
-    table.append(element('caption', 'Recorded events in capture order; emulated ticks when available.'));
+    table.append(element('caption', 'Recorded events in capture order; ' + (model ? 'logical slots' : 'emulated ticks') + ' when available.'));
     const header = element('thead', '');
     const headerRow = element('tr', '');
     for (const title of ['#', 'Event', 'Time', 'Recorded fields']) {
@@ -324,7 +390,7 @@ function render(data, source, scenario, localSourceHash) {
     rows.forEach((row, index) => {
       const tr = element('tr', '');
       tr.dataset.sequence = String(index + 1);
-      for (const value of [index + 1, ...CourseObservations.formatEvent(row, roles)]) tr.append(element('td', String(value)));
+      for (const value of [index + 1, ...CourseObservations.formatEvent(row, trace, index, item)]) tr.append(element('td', String(value)));
       body.append(tr);
     });
     table.append(body);
@@ -350,14 +416,14 @@ function render(data, source, scenario, localSourceHash) {
     exportButton.onclick = () => download('freertos-trace.json', JSON.stringify({
       schema: 'freertos-lab-feasibility-export-v1',
       eventSchema: schema,
-      mode: 'FreeRTOS (browser)',
-      timeDomain: 'emulated ticks, not hardware measurements',
+      mode: data.mode,
+      modeToken: item.mode,
+      timeDomain: data.timeDomain,
       scenario,
       submittedSource: source,
       submittedSourceSha256: data.sourceHash || localSourceHash,
-      kernel: 'FreeRTOS V11.2.0',
-      fixedSetup: Object.fromEntries(['/FreeRTOSConfig.h', '/start.S', '/support.c', '/image.ld']
-        .filter(path => typeof sources[path] === 'string').map(path => [path, sources[path]])),
+      kernel: model ? null : 'FreeRTOS V11.2.0',
+      fixedSetup: Object.fromEntries(verifiedManifest.profiles[item.mode].setupPaths.map(path => [path, sources[path]])),
       result: data
     }, null, 2), 'application/json');
     const bar = element('div', '', 'action-bar');
@@ -375,6 +441,8 @@ function run() {
   const source = ui.code.value;
   const scenario = selected;
   const requestedManifestHash = expectedManifestHash;
+  const requestedMode = starters[scenario].mode;
+  const profile = verifiedManifest.profiles[requestedMode];
   ui.retry.hidden = true;
   cancel('Building…', 'Building the submitted C program locally. Stop can cancel the worker.');
   const thisRun = runId;
@@ -412,7 +480,14 @@ function run() {
       const localSourceHash = await hash;
       if (thisRun !== runId) return;
       if (typeof data.error !== 'string' &&
-          (data.sourceHash !== localSourceHash || data.identity?.manifestHash !== requestedManifestHash)) {
+          (!localSourceHash || data.sourceHash !== localSourceHash ||
+           data.identity?.sourceHash !== localSourceHash || data.identity?.manifestHash !== requestedManifestHash ||
+           data.identity?.scenario !== scenario || data.identity?.mode !== requestedMode ||
+           data.identity?.configHash !== profile.configSha256 || data.configHash !== profile.configSha256 ||
+           data.modeToken !== requestedMode || data.mode !== profile.mode || data.timeDomain !== profile.timeDomain ||
+           data.kernelLinked !== (requestedMode === 'freertos-browser') ||
+           (requestedMode === 'concept-model' ? data.kernelRevision !== null : data.kernelRevision !== verifiedManifest.kernelRevision) ||
+           JSON.stringify(data.linkedObjects) !== JSON.stringify(profile.objects))) {
         cancel('Worker identity mismatch', 'The result did not match the submitted source and verified runtime manifest.', true);
         ui.retry.hidden = false;
         return;
@@ -424,13 +499,13 @@ function run() {
         : data.status === 0 ? 'Emulator step bound reached'
         : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
-      const summary = byId('periodic-summary') || byId('deadline-summary');
+      const summary = byId('periodic-summary') || byId('deadline-summary') || byId('comparison-summary') || byId('accumulator-summary') || byId('lifecycle-summary');
       if (data.status === 1 && summary && summary.dataset.successfulCapture !== 'true')
         setStatus('Capture incomplete');
       ui['inspect-results'].hidden = false;
       if (data.errorCode === 'MANIFEST_MISMATCH') ui.retry.hidden = false;
     };
-    worker.postMessage({protocol: 1, runId: thisRun, source, scenario, expectedManifestHash: requestedManifestHash});
+    worker.postMessage({protocol: 1, runId: thisRun, source, scenario, mode: requestedMode, expectedManifestHash: requestedManifestHash});
   } catch (error) {
     cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error), true);
   }
@@ -440,6 +515,7 @@ ui.scenario.addEventListener('change', () => {
   if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
   cancel('Ready');
+  showProfile();
   setEditor(readDraft(selected) ?? sources[starters[selected].file]);
   ui['scenario-description'].textContent = starters[selected].description;
   updateDraftStatus();
