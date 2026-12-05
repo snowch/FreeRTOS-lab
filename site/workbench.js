@@ -7,7 +7,9 @@ const ui = Object.fromEntries([
   'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
-  'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools'
+  'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools',
+  'firmware-unavailable', 'firmware-port-note', 'firmware-controls', 'build-pico2', 'stop-pico2', 'download-uf2', 'download-elf',
+  'firmware-status', 'firmware-diagnostics', 'firmware-diagnostics-output', 'firmware-artifacts', 'firmware-identity'
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
@@ -40,6 +42,15 @@ const MODES = Object.freeze({
 let worker;
 let deadline;
 let runId = 0;
+// Pico 2 builds are a separate physical-target worker, not browser executions.
+// There is at most one active build/run. Keep its result separate from stdout.
+let firmwareWorker;
+let firmwareWorkerUrl;
+let firmwareDeadline;
+let firmwarePreparation;
+let firmwareRunId = 0;
+let firmwareBusy = false;
+let firmwareResult;
 let selected = ui.scenario.value;
 const drafts = new Map();
 const previousDrafts = new Map();
@@ -93,11 +104,11 @@ function element(tag, text, className) {
   return e;
 }
 
-function controls(running = false) {
+function controls(running = Boolean(worker)) {
   const ready = Boolean(sources);
   ui.scenario.disabled = !ready;
   ui.code.disabled = !ready;
-  ui.run.disabled = !ready || running;
+  ui.run.disabled = !ready || running || firmwareBusy;
   ui.reset.disabled = !ready;
   ui.stop.disabled = !running;
   ui['download-source'].disabled = !ready;
@@ -108,13 +119,28 @@ function controls(running = false) {
     ui['hardware-status'].textContent = 'The verified Pico 2 kit is unavailable with this release.';
   }
   ui['restore-draft'].disabled = !ready;
+  const firmwareProfile = firmwareProfileDescriptor();
+  ui['firmware-controls'].hidden = !firmwareProfile;
+  ui['firmware-unavailable'].hidden = !ready || Boolean(firmwareProfile);
+  ui['build-pico2'].disabled = !ready || !firmwareProfile || running || firmwareBusy;
+  ui['stop-pico2'].disabled = !firmwareBusy;
+  ui['stop-pico2'].hidden = !firmwareBusy;
+  const currentBuild = Boolean(firmwareProfile && currentFirmware() && !firmwareBusy);
+  ui['download-uf2'].disabled = !currentBuild;
+  ui['download-elf'].disabled = !currentBuild;
 }
 
 function setStatus(message) {
   ui.status.textContent = message;
   ui['results-status'].textContent = message;
+  updateRunnerState();
+}
+
+function updateRunnerState() {
   const shell = window.LabShell;
-  if (message === 'Loading source') shell.setRunnerState('loading', 'Verifying the source bundle and target setup; no worker is running.');
+  const message = ui.status.textContent;
+  if (firmwareBusy) shell.setRunnerState('busy', 'Preparing or building RP2350 RISC-V firmware in the browser; this does not run it on the board.');
+  else if (message === 'Loading source') shell.setRunnerState('loading', 'Verifying the source bundle and target setup; no worker is running.');
   else if (message === 'Building…' || message.startsWith('Compiled ')) shell.setRunnerState('busy', 'A browser worker is building or executing the current C program.');
   else if (['Source loading failed','Worker failed','Worker protocol mismatch','Worker identity mismatch'].includes(message))
     shell.setRunnerState('unavailable', 'Runtime infrastructure could not be verified or started. Review the workbench status and retry.');
@@ -149,6 +175,8 @@ function setEditor(value) {
 
 function reset() {
   if (!sources) return;
+  ui['hardware-status'].textContent = '';
+  invalidateFirmware('Reset — build the current draft to enable Download UF2.');
   cancel('Ready');
   const value = sources[starters[selected].file];
   if (ui.code.value !== value) previousDrafts.set(selected, ui.code.value);
@@ -177,8 +205,11 @@ function showProfile() {
   ui['mode-description'].textContent = mode.description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
-    ? 'A standalone conceptual model on Pico 2: no FreeRTOS kernel is linked. Logical slots are still the model’s rules, not physical time measurements.'
-    : 'Build the same edited C application for Pico 2 with a hardware adapter and the FreeRTOS kernel. Board configuration and timing differ from the browser target.';
+    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. Logical slots are still conceptual, not physical time. No desktop tools needed.'
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. No desktop tools needed.';
+  ui['firmware-port-note'].textContent = token === 'concept-model'
+    ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
+    : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling.';
   ui['hardware-status'].textContent = '';
   ui['setup-heading'].textContent = mode.setupHeading;
   ui['setup-description'].textContent = mode.setup;
@@ -195,6 +226,8 @@ function showProfile() {
 
 async function load() {
   if (sources && ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
+  ui['hardware-status'].textContent = '';
+  invalidateFirmware('Build the current draft to enable Download UF2.');
   ui.retry.hidden = true;
   sources = undefined;
   expectedManifestHash = undefined;
@@ -299,6 +332,249 @@ function sourceBundle() {
   download('freertos-source.zip', CourseZip.store(entries), 'application/zip');
 }
 
+const FIRMWARE_TARGET = 'rp2350-riscv';
+const MAX_FIRMWARE_ELF_BYTES = 2 * 1024 * 1024;
+const MAX_FIRMWARE_UF2_BYTES = 8 * 1024 * 1024 + 512;
+const FIRMWARE_TIME_LIMIT_MS = 30000;
+
+function validSha256(hash) {
+  return typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
+}
+
+function validAssetDescriptor(name, maxBytes = Number.MAX_SAFE_INTEGER) {
+  const descriptor = verifiedManifest?.assets?.[name];
+  return descriptor && Number.isSafeInteger(descriptor.bytes) && descriptor.bytes > 0 && descriptor.bytes <= maxBytes && validSha256(descriptor.sha256);
+}
+
+function firmwareProfileDescriptor() {
+  if (!sources || !expectedManifestHash || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
+  const mode = starters[selected].mode;
+  const profile = mode === 'concept-model' ? 'model' : 'actual';
+  const board = verifiedManifest?.pico2;
+  const config = board?.profiles?.[profile];
+  const prefix = 'pico2-rv32/' + profile + '/';
+  if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
+      !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
+      !config || !validSha256(config.configSha256) || config.kernelLinked !== (profile === 'actual') ||
+      config.configPath !== (profile === 'actual' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
+      config.headers !== prefix + 'headers.json' || config.runtime !== prefix + 'runtime.o' || config.script !== prefix + 'runtime.ld' ||
+      !validAssetDescriptor(config.headers,4194304) || !validAssetDescriptor(config.runtime,4194304) ||
+      !validAssetDescriptor(config.script,1048576) || !validAssetDescriptor('tcc-rv32.mjs',262144) ||
+      !validAssetDescriptor('tcc-rv32.wasm',4194304) || !validAssetDescriptor('ld.mjs',262144) ||
+      !validAssetDescriptor('ld-new.wasm',16777216)) return undefined;
+  return {mode, profile, config, workerHash: board.workerSha256};
+}
+
+async function fetchFirmwareWorkerBytes(path, signal) {
+  const response = await fetch(new URL(path, assetBase), {cache:'no-store', redirect:'error', signal});
+  if (!response.ok) throw new Error(path + ' (HTTP ' + response.status + ')');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Missing firmware worker response body.');
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > 131072) throw new Error('Firmware worker exceeds the size limit.');
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+function currentFirmware() {
+  return firmwareResult && firmwareResult.source === ui.code.value &&
+    firmwareResult.identity.scenario === selected && firmwareResult.identity.mode === starters[selected].mode &&
+    firmwareResult.identity.manifestHash === expectedManifestHash;
+}
+
+function stopFirmwareTask() {
+  if (firmwarePreparation) firmwarePreparation.abort();
+  firmwarePreparation = undefined;
+  if (firmwareWorker) firmwareWorker.terminate();
+  firmwareWorker = undefined;
+  if (firmwareWorkerUrl) URL.revokeObjectURL(firmwareWorkerUrl);
+  firmwareWorkerUrl = undefined;
+  clearTimeout(firmwareDeadline);
+  firmwareDeadline = undefined;
+  firmwareBusy = false;
+}
+
+function clearFirmwareResult() {
+  firmwareResult = undefined;
+  ui['firmware-diagnostics'].hidden = true;
+  ui['firmware-diagnostics'].open = false;
+  ui['firmware-diagnostics-output'].textContent = '';
+  ui['firmware-artifacts'].hidden = true;
+  ui['firmware-artifacts'].open = false;
+  ui['firmware-identity'].replaceChildren();
+}
+
+function invalidateFirmware(message) {
+  firmwareRunId++;
+  stopFirmwareTask();
+  clearFirmwareResult();
+  ui['firmware-status'].textContent = message;
+  updateRunnerState();
+  controls();
+}
+
+function showFirmwareDiagnostics(diagnostics, failed = false) {
+  const lines = Array.isArray(diagnostics) ? diagnostics.filter(line => typeof line === 'string') : [];
+  const text = lines.join('\n');
+  ui['firmware-diagnostics-output'].textContent = text;
+  ui['firmware-diagnostics'].hidden = !text;
+  ui['firmware-diagnostics'].open = failed && Boolean(text);
+}
+
+function firmwareFailure(message, diagnostics) {
+  invalidateFirmware(message + ' No UF2 is available.');
+  showFirmwareDiagnostics(diagnostics, true);
+}
+
+function showFirmwareDetails(receipt) {
+  const {identity} = receipt;
+  for (const [label, value] of [
+    ['Target', 'Pico 2 / RP2350 RISC-V'],
+    ['Kernel linked', identity.profile === 'actual' ? 'Yes' : 'No — standalone concept model'],
+    ['Submitted C SHA-256', identity.sourceHash],
+    ['Runtime manifest SHA-256', identity.manifestHash],
+    ['Board configuration SHA-256', identity.configHash],
+    ['Build identity SHA-256', receipt.buildHash],
+    ['ELF SHA-256', receipt.elfSha256],
+    ['UF2 SHA-256', receipt.uf2Sha256],
+    ['UF2 size', receipt.uf2.byteLength + ' bytes'],
+    ['Physical execution', 'Not verified']
+  ]) {
+    const dd = element('dd', '');
+    if (validSha256(value)) dd.append(element('code', value));
+    else dd.textContent = value;
+    ui['firmware-identity'].append(element('dt', label), dd);
+  }
+  ui['firmware-artifacts'].hidden = false;
+}
+
+async function buildFirmware() {
+  const descriptor = firmwareProfileDescriptor();
+  if (!descriptor || worker || firmwareBusy) return;
+  const scenario = selected;
+  const source = ui.code.value;
+  const manifestHash = expectedManifestHash;
+  const {mode, profile, config, workerHash} = descriptor;
+  invalidateFirmware('Verifying the local firmware build worker…');
+  const id = firmwareRunId;
+  firmwareBusy = true;
+  updateRunnerState();
+  controls();
+  firmwareDeadline = setTimeout(() => {
+    if (id === firmwareRunId) firmwareFailure('Firmware build time limit exceeded.');
+  }, FIRMWARE_TIME_LIMIT_MS);
+  try {
+    const sourceBytes = new TextEncoder().encode(source);
+    if (!source.trim() || sourceBytes.byteLength > 65536) throw new Error('Enter between 1 and 65536 UTF-8 bytes of C.');
+    const sourceHash = await digestBytes(sourceBytes);
+    if (id !== firmwareRunId) return;
+    const workerPath = 'pico2-worker.js?v=' + manifestHash;
+    firmwarePreparation = new AbortController();
+    const workerBytes = await fetchFirmwareWorkerBytes(workerPath, firmwarePreparation.signal);
+    if (id !== firmwareRunId) return;
+    if (await digestBytes(workerBytes) !== workerHash) throw new Error('Firmware worker integrity check failed. Reload the matching course release.');
+    if (id !== firmwareRunId) return;
+    firmwarePreparation = undefined;
+    const identity = {protocol:1,target:FIRMWARE_TARGET,scenario,mode,profile,sourceHash,manifestHash,configHash:config.configSha256};
+    const buildHash = await sha256(JSON.stringify(identity));
+    if (id !== firmwareRunId) return;
+    // Launch the exact bytes checked above, not a second request to the
+    // mutable publication URL. The worker resolves its assets to assetBase.
+    firmwareWorkerUrl = URL.createObjectURL(new Blob([workerBytes], {type:'text/javascript'}));
+    firmwareWorker = new Worker(firmwareWorkerUrl, {type:'module'});
+    firmwareWorker.onerror = event => {
+      if (id === firmwareRunId) firmwareFailure('Firmware worker failed: ' + event.message);
+    };
+    firmwareWorker.onmessageerror = () => {
+      if (id === firmwareRunId) firmwareFailure('Firmware worker returned an unreadable message.');
+    };
+    let lastSequence = -1;
+    let terminalReceived = false;
+    firmwareWorker.onmessage = async ({data}) => {
+      if (id !== firmwareRunId || !firmwareBusy) return;
+      if (terminalReceived) return firmwareFailure('Unexpected extra firmware worker response.');
+      if (data?.protocol !== 1 || data.runId !== id || !Number.isSafeInteger(data.sequence) || data.sequence !== lastSequence + 1) {
+        firmwareFailure('Firmware worker protocol mismatch. Reload the matching course release.');
+        return;
+      }
+      lastSequence = data.sequence;
+      if (data.progress && !data.done) {
+        const progress = {compiling:'Compiling the current C draft…',linking:'Linking the Pico 2 board firmware…',packaging:'Packaging the UF2 from the linked ELF…'};
+        if (!Object.hasOwn(progress, data.progress)) return firmwareFailure('Unexpected firmware build progress.');
+        ui['firmware-status'].textContent = progress[data.progress];
+        return;
+      }
+      if (data.done !== true) return firmwareFailure('Unexpected firmware worker response.');
+      terminalReceived = true;
+      firmwareWorker.terminate();
+      firmwareWorker = undefined;
+      if (typeof data.error === 'string') {
+        const explanation = data.errorCode === 'MANIFEST_MISMATCH' ? ' Reload this page, then build again.' : '';
+        firmwareFailure('Firmware build failed: ' + data.error + explanation, data.diagnostics);
+        return;
+      }
+      ui['firmware-status'].textContent = 'Verifying the generated ELF and UF2…';
+      try {
+        const {elf, uf2} = data;
+        const receiptIdentity = data.identity;
+        const sameIdentity = receiptIdentity && Object.keys(receiptIdentity).length === Object.keys(identity).length &&
+          Object.entries(identity).every(([key, value]) => receiptIdentity[key] === value);
+        if (!sameIdentity || data.buildHash !== buildHash || data.target !== FIRMWARE_TARGET || data.profile !== profile ||
+            data.sourceHash !== sourceHash || data.configHash !== config.configSha256 || data.manifestHash !== manifestHash ||
+            data.kernelLinked !== (profile === 'actual') || data.physicalExecutionVerified !== false ||
+            !Number.isSafeInteger(data.entry) || data.entry % 2 !== 0 || data.entry < 0x10000000 || data.entry >= 0x10400000 ||
+            !Number.isSafeInteger(data.loadedBytes) || data.loadedBytes <= 0 || data.loadedBytes > 4 * 1024 * 1024 ||
+            !(elf instanceof Uint8Array) || elf.length === 0 || elf.length > MAX_FIRMWARE_ELF_BYTES ||
+            !(uf2 instanceof Uint8Array) || uf2.length <= 512 || uf2.length % 512 !== 0 || uf2.length > MAX_FIRMWARE_UF2_BYTES ||
+            !validSha256(data.elfSha256) || !validSha256(data.uf2Sha256)) throw new Error('Firmware receipt does not match the submitted source and verified board profile.');
+        const [elfHash, uf2Hash] = await Promise.all([digestBytes(elf), digestBytes(uf2)]);
+        if (id !== firmwareRunId) return;
+        if (elfHash !== data.elfSha256 || uf2Hash !== data.uf2Sha256) throw new Error('Firmware artifact integrity check failed.');
+        if (source !== ui.code.value || scenario !== selected || manifestHash !== expectedManifestHash || mode !== starters[selected].mode) {
+          return firmwareFailure('The source or manifest changed during the firmware build.');
+        }
+        stopFirmwareTask();
+        firmwareResult = {...data, source, identity};
+        ui['firmware-status'].textContent = 'Firmware built for the current draft. Download the UF2 and copy it to Pico 2. Physical execution is not verified.';
+        showFirmwareDiagnostics(data.diagnostics);
+        showFirmwareDetails(firmwareResult);
+        updateRunnerState();
+        controls();
+      } catch (error) {
+        if (id === firmwareRunId) firmwareFailure(error.message, data.diagnostics);
+      }
+    };
+    ui['firmware-status'].textContent = 'Loading the verified compiler and board runtime…';
+    firmwareWorker.postMessage({protocol:1,runId:id,scenario,mode,source,expectedManifestHash:manifestHash,baseUrl:assetBase.href});
+  } catch (error) {
+    if (id === firmwareRunId) firmwareFailure('Could not build firmware: ' + error.message);
+  }
+}
+
+function downloadFirmware(kind) {
+  if (!firmwareResult || firmwareBusy) return;
+  if (!firmwareProfileDescriptor() || !currentFirmware()) {
+    invalidateFirmware('The source or manifest changed — build again to enable Download UF2.');
+    return;
+  }
+  const name = 'freertos-pico2-' + selected + '-' + firmwareResult.identity.sourceHash.slice(0,12) + '.' + kind;
+  download(name, firmwareResult[kind], 'application/octet-stream');
+}
+
 function picoKitDescriptor() {
   const kit = verifiedManifest?.assets?.['pico2-kit.json'];
   if (!kit || !Number.isSafeInteger(kit.bytes) || kit.bytes <= 0 || !/^[a-f0-9]{64}$/.test(kit.sha256)) return undefined;
@@ -310,6 +586,8 @@ async function picoBundle() {
   const descriptor = picoKitDescriptor();
   if (!descriptor) return;
   const draft = ui.code.value;
+  const projectScenario = selected;
+  const projectManifestHash = expectedManifestHash;
   const token = starters[selected].mode;
   const profile = token === 'concept-model' ? 'model' : 'actual';
   ui['hardware-status'].textContent = 'Loading Pico 2 project kit…';
@@ -325,6 +603,10 @@ async function picoBundle() {
         name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))
       throw new Error('Invalid Pico 2 kit file');
     entries.push(['lesson.c', draft], ['profile.txt', profile + '\n']);
+    if (draft !== ui.code.value || projectScenario !== selected || projectManifestHash !== expectedManifestHash) {
+      ui['hardware-status'].textContent = 'The draft or release changed. Download the source project again.';
+      return;
+    }
     download('freertos-pico2-' + profile + '.zip', CourseZip.store(entries), 'application/zip');
     ui['hardware-status'].textContent = 'Project downloaded with the draft selected when you clicked Download.';
   } catch (error) {
@@ -509,7 +791,7 @@ async function sha256(source) {
 }
 
 function run() {
-  if (!sources || !expectedManifestHash || worker) return;
+  if (!sources || !expectedManifestHash || worker || firmwareBusy) return;
   const source = ui.code.value;
   const scenario = selected;
   const requestedManifestHash = expectedManifestHash;
@@ -587,6 +869,7 @@ function run() {
 ui.scenario.addEventListener('change', () => {
   if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
+  invalidateFirmware('New program — build the current draft to enable Download UF2.');
   cancel('Ready');
   showProfile();
   setEditor(readDraft(selected) ?? sources[starters[selected].file]);
@@ -595,6 +878,8 @@ ui.scenario.addEventListener('change', () => {
 });
 ui.code.addEventListener('input', () => {
   persistDraft(selected, ui.code.value);
+  ui['hardware-status'].textContent = '';
+  invalidateFirmware('Edited — build again to enable Download UF2.');
   cancel('Edited — no current result');
 });
 ui.reset.addEventListener('click', reset);
@@ -604,6 +889,8 @@ ui['restore-draft'].addEventListener('click', () => {
   previousDrafts.delete(selected);
   persistDraft(selected, restored);
   setEditor(restored);
+  ui['hardware-status'].textContent = '';
+  invalidateFirmware('Restored draft — build again to enable Download UF2.');
   cancel('Edited — no current result');
 });
 ui.stop.addEventListener('click', () => cancel('Stopped'));
@@ -615,6 +902,12 @@ ui['download-bundle'].addEventListener('click', () => {
   catch (error) { ui['draft-status'].textContent = 'Could not create source archive: ' + error.message; }
 });
 ui['download-pico2'].addEventListener('click', picoBundle);
+ui['build-pico2'].addEventListener('click', buildFirmware);
+ui['stop-pico2'].addEventListener('click', () => {
+  if (firmwareBusy) invalidateFirmware('Firmware build stopped. No UF2 is available.');
+});
+ui['download-uf2'].addEventListener('click', () => downloadFirmware('uf2'));
+ui['download-elf'].addEventListener('click', () => downloadFirmware('elf'));
 ui['inspect-results'].addEventListener('click', () => {
   ui['trace-details'].open = true;
   byId('results-heading').focus();

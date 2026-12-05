@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "profile": "rp2350-riscv",
+  "compiler": {
+    "url": "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/riscv-toolchain-16-x86_64-lin.tar.gz",
+    "file": "riscv-toolchain-16-x86_64-lin.tar.gz",
+    "sha256": "fc36f1b37f99de54a358115443638023de34e15fe199e718e50cca4d212e7e9f",
+    "version": "GCC 16.1.0 (g40a0c160a)"
+  },
+  "port": "GCC/RP2350_RISC-V",
+  "toolsRecipe": "2b60dc3b1d315325ad5620776f89d0982bfc82eb",
+  "gccBase": "72df3690ad153538c1934974f1c91a325248dd47",
+  "binutilsBase": "c002e5a57f2bcc3c5e83c8fa18cbbd1eeb49ff27",
+  "riscvGnuToolchain": "d118e5335a33d4dc77fdc64e5a5223931ab422a0",
+  "newlib": "8ba4275b83ec27529f67e0d477611fa6d8d6e6bd",
+  "sourceArchives": {
+    "gcc": {
+      "url": "https://codeload.github.com/Wren6991/gcc/tar.gz/72df3690ad153538c1934974f1c91a325248dd47",
+      "name": "pico-rv32-gcc-base-source.tar.gz",
+      "sha256": "5bdc9b96d438eb35a9e3f1284d1a4563375fd91aa2985fed3f954ddfc3cb736b"
+    },
+    "newlib": {
+      "url": "https://codeload.github.com/mirror/newlib-cygwin/tar.gz/8ba4275b83ec27529f67e0d477611fa6d8d6e6bd",
+      "name": "pico-rv32-newlib-source.tar.gz",
+      "sha256": "56212b46732d3af1051f5f540e0cd4723c63542462f2a73b66b72c699927cf3d"
+    },
+    "recipe": {
+      "url": "https://codeload.github.com/raspberrypi/pico-sdk-tools/tar.gz/2b60dc3b1d315325ad5620776f89d0982bfc82eb",
+      "name": "pico-rv32-toolchain-recipe-source.tar.gz",
+      "sha256": "c94474276503cc85dbea316892d3cf248371c639a91198c83aa89611770b8c2a"
+    }
+  }
+}

@@ -46,7 +46,11 @@ library capabilities before relying on them.
   Use standard C output and qualified support interfaces, not emulator-only
   I/O addresses in learner code. Build both the starter and a meaningful
   edit of each applicable program for the pinned board profile and validate
-  the resulting firmware artefacts. A build is not a physical measurement.
+  the resulting firmware artefacts. The browser board-target UF2 is a separate
+  WASM C build and SDK link; verify exact downloaded UF2 against its own
+  ELF with pinned native picotool and retain a native board comparator.
+  Never convert the emulator ELF or require the learner to install an SDK.
+  A firmware build is not a physical measurement.
 - Review the desktop and mobile browser controls against the reference
   guide; verify draft restoration, execution mode/status, keyboard access,
   both themes, and readable Console output. No new workbench per lesson.

@@ -219,15 +219,15 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 <dialog id="runner-dialog" aria-labelledby="runner-heading">
   <div class="dialog-heading"><h2 id="runner-heading">Code runner</h2><button id="close-runner-dialog" type="button">Close</button></div>
   <p><strong id="runner-state">Not initialized</strong></p>
-  <p id="runner-detail">Choose a lesson or playground program. The local worker starts only when you run C.</p>
-  <p class="hint">C builds and execution take place in a disposable browser worker; it is released after each run. An internet connection is needed to load the course and runtime assets.</p>
+  <p id="runner-detail">Choose a lesson or playground program. A local worker starts only when you build or run C.</p>
+  <p class="hint">C builds and execution, including available Pico 2 firmware builds, take place in a disposable browser worker; it is released after each build or run. An internet connection is needed to load the course and runtime assets.</p>
   <section class="secondary"><h3>Theme settings</h3>
     <label for="theme-select">Theme preference</label><select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
   </section>
 </dialog>
 <main id="main" class="shell">{body}
 <footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. Pico 2 projects are optional; physical board measurements are not verified.</p>
-<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a></p>
+<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}sources/pico-rv32-PROVENANCE.md">Pico 2 firmware sources and provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a></p>
 </footer>
 </main>
 {config}
@@ -355,7 +355,7 @@ def landing(chapters: list[dict], total: int) -> str:
 <p class="eyebrow">{total} lessons · {len(chapters)} chapters · Active development</p>
 <h1>FreeRTOS Lab</h1>
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
-<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 projects build locally.</p>
+<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser.</p>
 <div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a><span class="hint" id="landing-progress">0 of {total} lessons marked complete</span></div>
 <div class="chapter-jumps">{"".join(jumps)}</div>
 </section>
@@ -370,7 +370,7 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional Pico 2 project export is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional browser-built Pico 2 UF2 firmware is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 

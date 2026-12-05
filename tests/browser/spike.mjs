@@ -4,6 +4,7 @@ import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,relative} from 'node:path';
 import {chromium} from 'playwright';
 import {runCourseTests} from './course.mjs';
+import {runPico2FirmwareTests} from './pico2-firmware.mjs';
 import {runCh23Tests} from './ch23.mjs';
 import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools,assertSealedOutput} from './console.mjs';
 
@@ -242,6 +243,7 @@ try{
     await runCourseTests(browser,url);
     await runCh23Tests(browser,url);
     await runConsoleTests(browser,url);
+    await runPico2FirmwareTests(browser,url);
 }finally{
     if(browser)await browser.close();
     if(server)await new Promise(resolve=>server.close(resolve));
