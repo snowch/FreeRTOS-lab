@@ -61,6 +61,12 @@ export async function runCh23Tests(browser,base) {
     async function modeSetup(mode) {
         const label=await page.locator('#mode-label').innerText();
         const description=await page.locator('#mode-description').innerText();
+        await editorTools(page);
+        const setupSummary=page.locator('#setup-heading');
+        assert(await setupSummary.isVisible(),'Fixed setup is reachable in editor tools');
+        const setupDetails=setupSummary.locator('xpath=..');
+        if(!await setupDetails.evaluate(e=>e.open)) await setupSummary.click();
+        assert(await page.locator('#config-files').isVisible(),'Selected fixed setup is visible');
         const setup=await page.locator('#config-files').textContent();
         if(mode===MODEL) {
             assert.match(label,/Concept model/i);
