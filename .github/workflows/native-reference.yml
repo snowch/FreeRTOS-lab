@@ -18,6 +18,8 @@ jobs:
         run: gcc --version
       - name: Compile and run actual pinned FreeRTOS
         run: tests/native/run.sh
+      - name: Validate captured alternative investigation records (not a live run)
+        run: python3 research/direct-wasm/verify.py --recorded
 
   static-browser:
     runs-on: ubuntu-24.04
