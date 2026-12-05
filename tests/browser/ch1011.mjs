@@ -215,7 +215,7 @@ export async function runCh1011Tests(browser,base){
         await variants([[{},1,4],[{WORK_INSIDE_LOCK:0},0,4],[{PREPARE_TICKS:2},1,2],[{PREPARE_TICKS:5},1,5],[{PREPARE_TICKS:5,WORK_INSIDE_LOCK:0},0,5],[{PREPARE_TICKS:3,WORK_INSIDE_LOCK:0},0,3]],holdOracle);
         await incomplete(source.replace('lab_event(127, 0, final.count, final.checksum);','lab_event(127, 0, final.count, final.checksum + 1);'));
         await incomplete(source.replace('lab_event(124, 1, tick, phase);','lab_event(124, 1, phase == 2 ? tick + 20 : tick, phase);'));
-        await incomplete(source.replace('lab_event(126, 2, complete, jobs[1].acquired && complete <= origin + 3);','lab_event(126, 2, complete - 1, jobs[1].acquired && complete <= origin + 3);'));
+        await incomplete(source.replace('lab_event(126, 2, complete, jobs[1].acquired && complete <= origin + 3);','lab_event(126, 2, complete + 1, jobs[1].acquired && complete <= origin + 3);'));
         await check({},holdOracle(1,4));await widths();
         console.log('PASS Chapter 10 actual binary/mutex/no-lock interference, priority inheritance/disinherit samples, delayed Give return, and protected record/hold/deadline variants');
         await open(11,ch11[0],'notifications-summary');
@@ -238,7 +238,7 @@ export async function runCh1011Tests(browser,base){
         await set(source+'\n#error ch1011_intentional_compile_failure\n');
         await page.locator('#run').click();await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});
         const syntax=await page.evaluate(()=>window.output);assert.equal(typeof syntax.error,'string');assert(syntax.diagnostics.some(d=>d.includes('ch1011_intentional_compile_failure')));await assertConsoleCleared(page);assert(await page.locator('#compiler-diagnostics').isVisible());
-        await incomplete(source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, r->returned, id == 201 ? 0 : snapshot);'));
+        await incomplete(source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, id == 201 ? 5 : r->returned, id == 201 ? 0 : snapshot);').replace('lab_event(100, set_count + 3, matched, horizon);','lab_event(100, set_count + 3, matched - 1, horizon);'));
         const unknown=source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, r->returned, snapshot); lab_event(199, id, r->returned, snapshot);');
         await incomplete(unknown);
         // A unique actual C stdout edit is not one of the authored exercises;
