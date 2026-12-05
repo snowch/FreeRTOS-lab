@@ -7,7 +7,7 @@
       "id": "binary-semaphore-signal",
       "title": "Signal an event with a binary semaphore",
       "goal": "Use a one-token signal between tasks. Move `LAST_GIVE_TICK` from 4 to 7.",
-      "firstRun": "Build & run. Find the rejected third Give and failed third Take in the Console. Move the final signal later to make both succeed.",
+      "firstRun": "Build & run. Find the failed third Give (signal) and Take (consume) in the Console. Move the final signal later to make both succeed.",
       "minutes": 11,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
@@ -17,7 +17,7 @@
         "Use a finite take wait to distinguish success on a signal from failure on timeout.",
         "Explain why a binary semaphore is a one-token event signal, not a reliable count of all occurrences."
       ],
-      "context": "Suppose a reader task needs to know that work is available, but the signalling task has no data to send with the alert. A one-token signal can let the reader sleep until notified. In this experiment the higher-priority Receiver waits for the first signal, then deliberately delays until tick 6. The lower-priority Signaller offers three signals. A third, higher-priority Observer asks the kernel for Receiver's state and the semaphore's count at ticks 1, 5 and 7. The tasks are parked after their bounded work and the observer reports the results at tick 10. All tick offsets are planned around the start of this experiment.",
+      "context": "Suppose a reader task needs to know that work is available, but the signalling task has no data to send with the alert. A one-token signal can let the reader block until signalled. In this experiment the higher-priority Receiver waits for the first signal, then deliberately delays until tick 6. The lower-priority Signaller offers three signals. A third, higher-priority Observer asks the kernel for Receiver's state and the semaphore's count at ticks 1, 5 and 7. The tasks are parked after their bounded work and the observer reports the results at tick 10. All tick offsets are planned around the start of this experiment.",
       "definitions": [
         {"term": "Binary semaphore", "meaning": "A kernel synchronization object with a maximum count of one. xSemaphoreCreateBinary starts with count zero. This use carries no application data or ownership."},
         {"term": "Give and take", "meaning": "xSemaphoreGive makes a token available if there is space. xSemaphoreTake consumes one token if available. The giver of a binary signal need not be the taker. Check each return value: pdPASS means the operation succeeded."},
@@ -44,7 +44,7 @@
     {
       "id": "counting-semaphore-permits",
       "title": "Share a limited number of permits",
-      "goal": "Use a counting semaphore to limit concurrent resource use. Increase `TAKE_WAIT_TICKS` from 3 to 5.",
+      "goal": "Limit resource use with permits (permission to use a resource). Increase `TAKE_WAIT_TICKS` from 3 to 5.",
       "firstRun": "Build & run. See which workers obtained a permit and whether every used permit was returned.",
       "minutes": 10,
       "mode": "freertos-browser",
@@ -83,7 +83,7 @@
       "id": "mutex-ownership-and-timeout",
       "title": "Protect shared data with an owned mutex",
       "goal": "Use a mutex (an owned lock) around a shared update. Increase `B_WAIT_TICKS` from 2 to 5.",
-      "firstRun": "Build & run. Find the final count and checksum, then allow the second task enough time to acquire the lock.",
+      "firstRun": "Build & run. Find the final count and checksum (a simple check: twice count). Give the second task more time to acquire the lock.",
       "minutes": 11,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
