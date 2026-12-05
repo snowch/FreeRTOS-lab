@@ -8,6 +8,7 @@ import {runPico2FirmwareTests} from './pico2-firmware.mjs';
 import {runCh23Tests} from './ch23.mjs';
 import {runCh45Tests} from './ch45.mjs';
 import {runCh67Tests} from './ch67.mjs';
+import {runCh89Tests} from './ch89.mjs';
 import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools,assertSealedOutput} from './console.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
@@ -248,6 +249,7 @@ try{
     await runCh23Tests(browser,url);
     await runCh45Tests(browser,url);
     await runCh67Tests(browser,url);
+    await runCh89Tests(browser,url);
     await runConsoleTests(browser,url);
     await runPico2FirmwareTests(browser,url);
 }finally{

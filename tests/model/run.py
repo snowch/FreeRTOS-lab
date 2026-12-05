@@ -129,3 +129,36 @@ with tempfile.TemporaryDirectory(prefix="freertos-ready-model-") as directory:
         expected += f"PASS: native independent ready-list model A={priorities[0]} B={priorities[1]} H={priorities[2]}\n"
         assert result.stdout == expected, repr(result.stdout)
         print(result.stdout, end="")
+
+# Deterministic split-read/store schedules: independent host C event oracle,
+# and Python checks of learner-visible output. No host thread race or kernel.
+with tempfile.TemporaryDirectory(prefix="freertos-interleaving-model-") as directory:
+    temp = Path(directory)
+    model = (ROOT / "content/chapters/08/lost-update-interleaving.c").read_text(encoding="utf-8")
+    for start, mode in [(0, 0), (0, 1), (0, 2), (0, 3), (7, 0), (7, 1), (19, 2), (31, 3)]:
+        source = define(define(model, "START_COUNT", start), "UPDATE_MODE", mode)
+        (temp / "model.c").write_text(source, encoding="utf-8")
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-Dmain=model_main",
+             "-I", HEADER, "-c", temp / "model.c", "-o", temp / "model.o"])
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+             ORACLE.with_name("interleaving-reference.c"), temp / "model.o", "-o", temp / "check"])
+        result = subprocess.run([str(temp / "check"), str(start), str(mode)], text=True,
+                                check=True, timeout=15, capture_output=True)
+        final = start + (1 if mode == 0 else 2)
+        schedules = [
+            [(11, start, start), (21, start, start), (12, start+1, start), (22, start+1, start)],
+            [(13, start+1, start+1), (23, start+2, start+2)],
+            [(14, start, 1), (24, start, 1), (5, start+2, 2)],
+            [(11, start, start), (12, start+1, start), (21, start+1, start+1), (22, start+2, start+1)],
+        ]
+        names = ("Aggregator", "A", "B")
+        operations = (None, "read", "store", "indivisible model increment", "private increment", "aggregate")
+        expected = ("Concept model (logical operations, not kernel ticks)\n"
+                    f"Initial count: {start}; mode {mode}\n")
+        for i, (operation, shared, local) in enumerate(schedules[mode], 1):
+            expected += f"Step {i}: {names[operation//10]} {operations[operation%10]}; local {local}; shared {shared}\n"
+        expected += (f"Intended increments: 2; observed increase: {final-start}\n"
+                     f"Final count: {final}\n"
+                     f"PASS: native independent interleaving model start={start} mode={mode} final={final}\n")
+        assert result.stdout == expected, repr(result.stdout)
+        print(result.stdout, end="")

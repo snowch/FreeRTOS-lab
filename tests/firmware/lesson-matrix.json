@@ -24,5 +24,12 @@
   {"id":"queue-copy-and-capacity", "source":"07/queue-copy-and-capacity.c", "profile":"actual", "edits":[["QUEUE_DEPTH", "2", "3"]]},
   {"id":"queue-block-wake-and-timeout", "source":"07/queue-block-wake-and-timeout.c", "profile":"actual", "edits":[["SEND_WAIT_TICKS", "5", "2"]]},
   {"id":"queue-backpressure-and-loss", "source":"07/queue-backpressure-and-loss.c", "profile":"actual", "edits":[["SEND_WAIT_TICKS", "0", "4"]]},
-  {"id":"pointer-queue-ownership", "source":"07/pointer-queue-ownership.c", "profile":"actual", "edits":[["POOL_SIZE", "2", "1"]]}
+  {"id":"pointer-queue-ownership", "source":"07/pointer-queue-ownership.c", "profile":"actual", "edits":[["POOL_SIZE", "2", "1"]]},
+  {"id":"lost-update-interleaving", "source":"08/lost-update-interleaving.c", "profile":"model", "edits":[["UPDATE_MODE", "0", "1"]]},
+  {"id":"protect-shared-update", "source":"08/protect-shared-update.c", "profile":"actual", "edits":[["PROTECT_UPDATE", "0", "1"]]},
+  {"id":"scheduler-lock-vs-interrupts", "source":"08/scheduler-lock-vs-interrupts.c", "profile":"actual", "edits":[["PROTECTION_MODE", "0", "1"]]},
+  {"id":"single-owner-shared-total", "source":"08/single-owner-shared-total.c", "profile":"actual", "edits":[["B_INCREMENT", "3", "5"]]},
+  {"id":"binary-semaphore-signal", "source":"09/binary-semaphore-signal.c", "profile":"actual", "edits":[["LAST_GIVE_TICK", "4", "7"]]},
+  {"id":"counting-semaphore-permits", "source":"09/counting-semaphore-permits.c", "profile":"actual", "edits":[["TAKE_WAIT_TICKS", "3", "5"]]},
+  {"id":"mutex-ownership-and-timeout", "source":"09/mutex-ownership-and-timeout.c", "profile":"actual", "edits":[["B_WAIT_TICKS", "2", "5"]]}
 ]

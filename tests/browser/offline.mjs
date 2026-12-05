@@ -134,7 +134,7 @@ async function run(page,source,manifestHash,oracle){
 }
 async function readyEditor(page){await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready',{},{timeout:35000});}
 async function download(page,id){const [result]=await Promise.all([page.waitForEvent('download'),page.locator('#'+id).click()]);assert.equal(await result.failure(),null);return {name:result.suggestedFilename(),bytes:await readFile(await result.path())};}
-async function buildBoard(page,source){
+async function buildBoard(page,source,scenario='ch5-tick-quantization'){
     await openDisclosure(page,'hardware-tools');
     await page.locator('#build-pico2').click();
     await page.waitForFunction(()=>document.querySelector('#firmware-status')?.textContent.startsWith('Firmware built for the current draft.'),{},{timeout:65000});
@@ -142,7 +142,7 @@ async function buildBoard(page,source){
     const fields=await page.locator('#firmware-identity > dt').evaluateAll(terms=>Object.fromEntries(terms.map(term=>[term.textContent,term.nextElementSibling.textContent])));
     assert.equal(fields['Submitted C SHA-256'],sha(source));
     assert.equal(fields.Target,'Pico 2 / RP2350 RISC-V');assert.equal(fields['Kernel linked'],'Yes');
-    const identity={protocol:1,target:'rp2350-riscv',scenario:'ch5-tick-quantization',mode:'freertos-browser',profile:'actual',sourceHash:sha(source),manifestHash:fields['Runtime manifest SHA-256'],configHash:fields['Board configuration SHA-256']};
+    const identity={protocol:1,target:'rp2350-riscv',scenario,mode:'freertos-browser',profile:'actual',sourceHash:sha(source),manifestHash:fields['Runtime manifest SHA-256'],configHash:fields['Board configuration SHA-256']};
     assert.equal(fields['Build identity SHA-256'],sha(JSON.stringify(identity)));
     assert.equal(fields['Physical execution'],'Not verified');
     const uf2=await download(page,'download-uf2'),elf=await download(page,'download-elf');
@@ -155,11 +155,12 @@ async function buildBoard(page,source){
     for(let n=0;n<uf2.bytes.length;n+=512){assert.equal(uf2.bytes.readUInt32LE(n),0x0a324655);assert.equal(uf2.bytes.readUInt32LE(n+4),0x9e5d5157);assert.equal(uf2.bytes.readUInt32LE(n+508),0x0ab16f30);}
     return {source,fields,uf2,elf};
 }
-async function recordBoard(artifact,manifest,persistent=false){
+async function recordBoard(artifact,manifest,persistent=false,subdir=null){
     const explicit=persistent&&process.env.PICO2_OFFLINE_EVIDENCE_DIR;
-    const dest=explicit?resolve(explicit):await mkdtemp(join(tmpdir(),'freertos-offline-uf2-'));
+    assert(subdir===null||subdir==='ch89','Fixed evidence subdirectory only');
+    const dest=explicit?resolve(explicit,...(subdir?[subdir]:[])):await mkdtemp(join(tmpdir(),'freertos-offline-uf2-'));
     if(explicit){await mkdir(dest,{recursive:true});const {readdir}=await import('node:fs/promises');const names=await readdir(dest);
-        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json'];
+        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json',...(!subdir?['ch89']:[])];
         assert(names.length===0||(names.includes(owned[0])&&names.every(n=>owned.includes(n))),'Offline evidence destination empty or prior test-owned');
         await writeFile(join(dest,owned[0]),'Generated offline browser QA artifacts; never flashed.\n');}
     try{
@@ -213,6 +214,21 @@ async function verifyFreshRun(page,base,manifest,{local}={}){
     const model=await edit(page,[['#define A_PRIORITY 2','#define A_PRIORITY 3'],['#define H_PRIORITY 3','#define H_PRIORITY 1']]);
     await run(page,model,manifestHash,r=>{assert.equal(r.kernelLinked,false);assert.match(r.stdout,/Decision 0 selected: A p3/);assert(!r.events.some(e=>[1,41,42].includes(e[0])));});
     console.log('PASS offline new-tab/unvisited navigation + reload, actual edited 200Hz kernel, standalone model and current-source board UF2');
+    // Exercise the newly published synchronization routes without network,
+    // retaining, rather than replacing, all earlier offline proof.
+    await loaded(page,base,'chapters/08/lost-update-interleaving/');await readyEditor(page);
+    const update=await edit(page,[['#define START_COUNT 0','#define START_COUNT 9'],['#define UPDATE_MODE 0','#define UPDATE_MODE 1']]);
+    await run(page,update,manifestHash,r=>{assert.equal(r.kernelLinked,false);assert(!r.events.some(e=>[1,41,42].includes(e[0])));assert.match(r.stdout,/Final count: 11\n/);assert.deepEqual(r.events.at(-1),[100,2,11,2]);});
+    await loaded(page,base,'chapters/09/mutex-ownership-and-timeout/');await readyEditor(page);
+    const mutex=await edit(page,[['#define B_WAIT_TICKS 2','#define B_WAIT_TICKS 4']]);
+    const mutexResult=await run(page,mutex,manifestHash,r=>{
+        assert.equal(r.kernelLinked,true);assert.deepEqual(r.events.filter(e=>e[0]===95&&e[1]===0),[[95,0,5,10]]);
+        assert(r.events.some(e=>e[0]===83&&e[1]===201&&e[2]===4&&e[3]===1));
+    });
+    const mutexBoard=await buildBoard(page,mutex,'ch9-mutex-ownership-and-timeout');
+    await assertConsole(page,mutexResult);assert.equal(await page.evaluate(()=>window.output?.buildHash),mutexResult.buildHash);
+    await recordBoard(mutexBoard,manifestHash,local,'ch89');
+    console.log('PASS offline Ch8 edited interleaving model and genuine Ch9 edited mutex ownership/timeout plus same-source board UF2');
     return {quant,model};
 }
 async function visual(browser,base,inventory){
