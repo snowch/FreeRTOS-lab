@@ -236,11 +236,11 @@ function setEditor(value) {
   ui.code.scrollLeft = 0;
 }
 
-function clearSourceImport(message = '') {
+function clearSourceImport(message = '', clearFile = true) {
   importGeneration++;
   importReading = false;
   pendingSourceImport = undefined;
-  ui['source-import-file'].value = '';
+  if (clearFile) ui['source-import-file'].value = '';
   ui['source-import-preview'].textContent = '';
   ui['source-import-review'].hidden = true;
   ui['source-import-apply'].disabled = true;
@@ -259,13 +259,15 @@ async function chooseSourceImport() {
   const input = ui['source-import-file'];
   const file = input.files?.[0];
   const count = input.files?.length;
-  clearSourceImport();
+  // Preserve the native chooser's filename while the new file is being
+  // read/reviewed. All finish/cancel/context invalidation paths clear it.
+  clearSourceImport('', false);
   if (!sources || !count) {
-    ui['source-import-status'].textContent = 'No file selected. Your draft is unchanged.';
+    clearSourceImport('No file selected. Your draft is unchanged.');
     return;
   }
   if (count !== 1) {
-    ui['source-import-status'].textContent = 'Choose one C file. Your draft is unchanged.';
+    clearSourceImport('Choose one C file. Your draft is unchanged.');
     return;
   }
   const generation = importGeneration;
