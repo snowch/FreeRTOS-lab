@@ -90,6 +90,31 @@ for case in 0 1 2 3 4 5; do
   done
 done
 
+# Actual timer tick hook injection and real software-timer service checks.
+# Native host tick values intentionally not compared to learner emulator ticks.
+for case in 0 1; do
+  for edit in 0 1; do
+    compile isr-timers isr-timers -DCASE="$case" -DEDIT="$edit" -DconfigUSE_TICK_HOOK=1
+    if [[ "$case" == 0 ]]; then expected="PASS: native tick notify worker=$((3-2*edit)) woken=$((1-edit)) background-before-worker=$edit"
+    else expected="PASS: native tick queue capacity=$((2+edit)) accepted/received=$((2+edit)) FIFO/full and aggregate wake=1"; fi
+    run_bounded 10s "$build/isr-timers" | grep -Fx "$expected"
+  done
+done
+for case in 2 3 4; do
+  for edit in 0 1; do
+    prio=1
+    if [[ "$case" == 3 && "$edit" == 1 ]]; then prio=3; fi
+    compile isr-timers isr-timers -DCASE="$case" -DEDIT="$edit" -DconfigUSE_TIMERS=1 \
+      -DconfigTIMER_TASK_PRIORITY="$prio" -DconfigTIMER_QUEUE_LENGTH=3 -DconfigTIMER_TASK_STACK_DEPTH=2048 "$kernel/timers.c"
+    case "$case" in
+      2) expected="PASS: native timer repeat=$edit one-shot once, callback daemon identity, repeat count predicate and processed inactivity" ;;
+      3) expected="PASS: native timer load daemon=$prio callback after background=$((1-edit)) worker after background=1" ;;
+      4) expected="PASS: native timer commands wait=$((2*edit)) accepted=$((3+2*edit)) actual unique callbacks and inactive" ;;
+    esac
+    run_bounded 10s "$build/isr-timers" | grep -Fx "$expected"
+  done
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"

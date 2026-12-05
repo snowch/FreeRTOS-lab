@@ -14,17 +14,29 @@ const actualProfiles={
     'freertos-noslice-100hz':[true,false,100],
     'freertos-cooperative-100hz':[false,false,100],
     'freertos-preemptive-200hz':[true,true,200],
+    'freertos-timers-daemon-1-100hz':[true,true,100],
+    'freertos-timers-daemon-3-100hz':[true,true,100],
 };
+const TIMER_PROFILES=Object.freeze({'freertos-timers-daemon-1-100hz':1,'freertos-timers-daemon-3-100hz':3});
+const TIMER_SCENARIOS=Object.freeze({
+    timer_probe:Object.keys(TIMER_PROFILES),
+    'ch13-one-shot-and-periodic-timers':['freertos-timers-daemon-3-100hz'],
+    'ch13-timer-callback-under-load':Object.keys(TIMER_PROFILES),
+    'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
+});
 const PROFILES=Object.freeze({
     ...Object.fromEntries(Object.entries(actualProfiles).map(([id,[preemption,timeSlicing,tickRateHz]])=>{
         const prefix=id===DEFAULT?'':`profiles/${id}/`;
         const configPath='/'+prefix+'FreeRTOSConfig.h';
+        const timer=TIMER_PROFILES[id]??null;
+        const objects=timer===null?BASE_OBJECTS:[...BASE_OBJECTS.slice(0,5),'timers.o',...BASE_OBJECTS.slice(5)];
         return [id,{
             mode:'FreeRTOS (browser)', modeToken:DEFAULT,
             timeDomain:'virtual FreeRTOS ticks / emulated steps',
-            configPath, objects:[...BASE_OBJECTS.map(name=>prefix+name),'console.o'],
+            configPath, objects:[...objects.map(name=>prefix+name),'console.o'],
             setupPaths:[configPath,'/start.S','/support.c','/image.ld','/console.c'],
             preemption,timeSlicing,tickRateHz,timerIncrementsPerTick:1000000/tickRateHz,
+            timersEnabled:timer!==null,timerDaemonPriority:timer,timerQueueLength:timer===null?null:3,timerStackDepthWords:timer===null?null:256,
         }];
     })),
     [MODEL]:{
@@ -34,6 +46,7 @@ const PROFILES=Object.freeze({
         objects:['model_start.o','model_support.o','console.o'],
         setupPaths:['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
         preemption:null,timeSlicing:null,tickRateHz:null,timerIncrementsPerTick:null,
+        timersEnabled:null,timerDaemonPriority:null,timerQueueLength:null,timerStackDepthWords:null,
     }
 });
 function selectProfile(manifest,data) {
@@ -44,12 +57,15 @@ function selectProfile(manifest,data) {
     const scenario=typeof data.scenario==='string'?data.scenario:'';
     if(!Object.hasOwn(manifest.scenarios||{},scenario)||manifest.scenarios[scenario]!==modeToken)
         throw Error('Scenario/mode mismatch: select a scenario in the requested execution mode');
-    const profileId=data.profileId===undefined?modeToken:data.profileId;
     const allowed=manifest.scenarioProfiles?.[scenario];
-    if(!Array.isArray(allowed)||!allowed.length||allowed[0]!==modeToken||
-        new Set(allowed).size!==allowed.length||
-        allowed.some(id=>typeof id!=='string'||!Object.hasOwn(PROFILES,id)||PROFILES[id].modeToken!==modeToken))
+    const timerChoices=Object.hasOwn(TIMER_SCENARIOS,scenario)?TIMER_SCENARIOS[scenario]:null;
+    if(!Array.isArray(allowed)||!allowed.length||new Set(allowed).size!==allowed.length||
+        allowed.some(id=>typeof id!=='string'||!Object.hasOwn(PROFILES,id)||PROFILES[id].modeToken!==modeToken)||
+        (timerChoices?modeToken!==DEFAULT||JSON.stringify(allowed)!==JSON.stringify(timerChoices):
+            allowed[0]!==modeToken||allowed.some(id=>Object.hasOwn(TIMER_PROFILES,id))))
         throw Error('Invalid fixed-profile availability in asset manifest');
+    // The first scenario profile is its fixed default; mode remains separate.
+    const profileId=data.profileId===undefined?allowed[0]:data.profileId;
     if(typeof profileId!=='string'||!allowed.includes(profileId))
         throw Error('Scenario/profile mismatch: select an allowed fixed configuration');
     const profile=manifest.profiles?.[profileId];

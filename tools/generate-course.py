@@ -31,6 +31,11 @@ SCHEMAS = {
     "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers"},
     "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model"},
 }
+TIMER_SCENARIO_PROFILES = {
+    "ch13-one-shot-and-periodic-timers": ["freertos-timers-daemon-3-100hz"],
+    "ch13-timer-callback-under-load": ["freertos-timers-daemon-1-100hz", "freertos-timers-daemon-3-100hz"],
+    "ch13-timer-command-queue": ["freertos-timers-daemon-1-100hz"],
+}
 PROFILE_IDS = {
     "freertos-browser": {"freertos-browser", "freertos-noslice-100hz", "freertos-cooperative-100hz", "freertos-preemptive-200hz"},
     "concept-model": {"concept-model"},
@@ -124,8 +129,13 @@ def load_chapters() -> list[dict]:
             need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
             need(isinstance(lesson.get("events"), str) and lesson["events"] in SCHEMAS[mode], loc, "unsupported event schema for this mode")
             profiles = string_list(lesson.get("profiles", [mode]), f"{loc}.profiles", nonempty=True)
-            need(profiles[0] == mode and set(profiles) <= PROFILE_IDS[mode], loc,
-                 "profiles must start with the default and list only qualified fixed configurations for this mode")
+            timer_choices = TIMER_SCENARIO_PROFILES.get(scenario)
+            if timer_choices is not None:
+                need(mode == "freertos-browser" and profiles == timer_choices, loc,
+                     "software timer lesson requires its exact qualified timer-enabled profiles")
+            else:
+                need(profiles[0] == mode and set(profiles) <= PROFILE_IDS[mode], loc,
+                     "profiles must start with the default and list only qualified fixed configurations for this mode")
             lesson["profiles"] = profiles
             if "comparisonKind" in lesson:
                 need(lesson["events"] == "comparison" and lesson["comparisonKind"] in {"button", "waiting"},

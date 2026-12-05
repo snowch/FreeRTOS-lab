@@ -45,11 +45,18 @@ const MODES = Object.freeze({
 // Exact values are verified against the generated runtime manifest and C header
 // digest before a scenario can run. The mode is independent of this choice.
 const PROFILE_SETTINGS = Object.freeze({
-  'freertos-browser': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 100 Hz', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000},
-  'freertos-noslice-100hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing off · 100 Hz', preemption:true, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000},
-  'freertos-cooperative-100hz': {modeToken:'freertos-browser', label:'Cooperative · time slicing off · 100 Hz', preemption:false, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000},
-  'freertos-preemptive-200hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 200 Hz', preemption:true, timeSlicing:true, tickRateHz:200, timerIncrementsPerTick:5000},
-  'concept-model': {modeToken:'concept-model', label:'Standalone C concept model', preemption:null, timeSlicing:null, tickRateHz:null, timerIncrementsPerTick:null}
+  'freertos-browser': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 100 Hz', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
+  'freertos-noslice-100hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing off · 100 Hz', preemption:true, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
+  'freertos-cooperative-100hz': {modeToken:'freertos-browser', label:'Cooperative · time slicing off · 100 Hz', preemption:false, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
+  'freertos-preemptive-200hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 200 Hz', preemption:true, timeSlicing:true, tickRateHz:200, timerIncrementsPerTick:5000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
+  'freertos-timers-daemon-1-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 1 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:1, timerQueueLength:3, timerStackDepthWords:256},
+  'freertos-timers-daemon-3-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 3 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:3, timerQueueLength:3, timerStackDepthWords:256},
+  'concept-model': {modeToken:'concept-model', label:'Standalone C concept model', preemption:null, timeSlicing:null, tickRateHz:null, timerIncrementsPerTick:null, timersEnabled:null, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null}
+});
+const TIMER_SCENARIO_PROFILES = Object.freeze({
+  'ch13-one-shot-and-periodic-timers':['freertos-timers-daemon-3-100hz'],
+  'ch13-timer-callback-under-load':['freertos-timers-daemon-1-100hz','freertos-timers-daemon-3-100hz'],
+  'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
 });
 const profileChoices = new Map();
 function selectedProfileId() {
@@ -254,13 +261,13 @@ function showProfile() {
   ui['execution-mode'].dataset.profile = profileId;
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
-    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
+    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + (settings.timersEnabled ? ' · preemptive · time slicing on' : ' · software timers off') + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
     : modelIndexDomain(item) ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. '+modelIndexLabel(item)+' follow the program’s explicit rules; they are not elapsed time, kernel ticks or physical measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
     ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(modelIndexLabel(item))+' are still conceptual, not physical time. No desktop tools needed.'
-    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, independent of the selected browser configuration. No desktop tools needed.';
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, timer service priority 4 and command queue 8, independent of the selected browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
     : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling. Browser configuration-only contrasts do not transfer to the fixed board builds.';
@@ -311,9 +318,12 @@ async function load() {
       if (manifest.scenarios?.[item.scenario] !== item.mode || !MODES[item.mode])
         throw new Error('Starter execution mode disagrees with the runtime manifest: ' + item.scenario);
       const allowed = manifest.scenarioProfiles?.[item.scenario];
+      const timerChoices = Object.hasOwn(TIMER_SCENARIO_PROFILES,item.scenario) ? TIMER_SCENARIO_PROFILES[item.scenario] : null;
       if (!Array.isArray(allowed) || JSON.stringify(allowed) !== JSON.stringify(item.profiles) ||
-          allowed[0] !== item.mode || new Set(allowed).size !== allowed.length ||
-          allowed.some(id => PROFILE_SETTINGS[id]?.modeToken !== item.mode))
+          !allowed.length || new Set(allowed).size !== allowed.length ||
+          allowed.some(id => PROFILE_SETTINGS[id]?.modeToken !== item.mode) ||
+          (timerChoices ? item.mode !== 'freertos-browser' || JSON.stringify(allowed) !== JSON.stringify(timerChoices) :
+            allowed[0] !== item.mode || allowed.some(id => PROFILE_SETTINGS[id]?.timersEnabled)))
         throw new Error('Starter configuration choices disagree with the runtime manifest: ' + item.scenario);
       allowed.forEach(id => profileIds.add(id));
     }
@@ -322,7 +332,7 @@ async function load() {
       const settings = PROFILE_SETTINGS[id];
       const {mode, path, paths} = fixedProfileSetup(id);
       if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
-          profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick'].every(field => profile[field] === settings[field]) ||
+          profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick','timersEnabled','timerDaemonPriority','timerQueueLength','timerStackDepthWords'].every(field => profile[field] === settings[field]) ||
           !Array.isArray(profile.objects) || profile.objects.length === 0 ||
           JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
