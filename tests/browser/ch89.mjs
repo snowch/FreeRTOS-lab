@@ -174,6 +174,8 @@ export async function runCh89Tests(browser,base){
         const updateResults=[];for(const [edits,start,protect,work] of updates)updateResults.push(await check(8,ch8[1],edits,updateOracle(start,protect,work),'shared-update-summary'));assert.notEqual(updateResults[0].elfHash,updateResults[1].elfHash);
         const update=baseline(8,ch8[1]);await incomplete(editDefines(update,{WORK_ITERATIONS:6001}),'shared-update-summary',{assertion:true});
         const absentStore=update.replace('lab_event(92, tag, 2, next);','if (tag != 1) lab_event(92, tag, 2, next);');assert.notEqual(absentStore,update);await incomplete(absentStore,'shared-update-summary');
+        const wrongReads=update.replace('lab_event(92, tag, 1, local);','lab_event(92, tag, 1, local + 1);');assert.notEqual(wrongReads,update);await incomplete(wrongReads,'shared-update-summary');
+        const wrongFinal=update.replace('lab_event(100, 2, final_count, horizon);','lab_event(100, 2, final_count + 1, horizon);');assert.notEqual(wrongFinal,update);await incomplete(wrongFinal,'shared-update-summary');
         await open(8,ch8[2]);
         const regions=[[{},0,3000],[{PROTECTION_MODE:1},1,3000],[{PROTECTION_MODE:2},2,3000],[{WORK_ITERATIONS:10},0,10],[{WORK_ITERATIONS:10,PROTECTION_MODE:1},1,10],[{WORK_ITERATIONS:10,PROTECTION_MODE:2},2,10],[{WORK_ITERATIONS:6000},0,6000],[{WORK_ITERATIONS:6000,PROTECTION_MODE:1},1,6000],[{WORK_ITERATIONS:4000},0,4000],[{WORK_ITERATIONS:4000,PROTECTION_MODE:2},2,4000]];
         const regionResults=[];for(const [edits,mode,work] of regions)regionResults.push(await check(8,ch8[2],edits,protectionOracle(mode,work),'protection-summary'));assert.notEqual(regionResults[0].elfHash,regionResults[1].elfHash);
@@ -182,12 +184,15 @@ export async function runCh89Tests(browser,base){
         const owners=[[{},3,3,2,3],[{B_INCREMENT:5},3,3,2,5],[{A_INCREMENT:4,B_INCREMENT:5},3,3,4,5],[{A_COUNT:2},2,3,2,3],[{A_COUNT:1,B_COUNT:2,A_INCREMENT:4,B_INCREMENT:7},1,2,4,7]];
         const ownerResults=[];for(const [edits,na,nb,a,b] of owners)ownerResults.push(await check(8,ch8[3],edits,ownerOracle(na,nb,a,b),'single-owner-summary'));assert.notEqual(ownerResults[0].elfHash,ownerResults[1].elfHash);
         const owner=baseline(8,ch8[3]);const wrongReceipt=owner.replace('lab_event(93, id, tick, item.amount);','lab_event(93, id, tick, item.amount + 1);');assert.notEqual(wrongReceipt,owner);await incomplete(wrongReceipt,'single-owner-summary');
+        const wrongOwnerHorizon=owner.replace('lab_event(97, 0, horizon, remaining);','lab_event(97, 0, horizon - 1, remaining);');assert.notEqual(wrongOwnerHorizon,owner);await incomplete(wrongOwnerHorizon,'single-owner-summary');
         await widths();console.log('PASS Chapter 8 standalone model schedules, real shared lost/protected update, actual scheduler suspension vs tick-hook and critical region, single-owner copied aggregation with changed C');
         await open(9,ch9[0]);
         const binaryCases=[[{},4,2],[{LAST_GIVE_TICK:7},7,2],[{LAST_GIVE_TICK:5},5,2],[{LAST_TAKE_WAIT:1},4,1],[{LAST_GIVE_TICK:6},6,2]];
         const bResults=[];for(const [edits,last,wait] of binaryCases)bResults.push(await check(9,ch9[0],edits,binaryOracle(last,wait),'synchronization-summary'));assert.notEqual(bResults[0].elfHash,bResults[1].elfHash);
         const binary=baseline(9,ch9[0]);await incomplete(editDefines(binary,{LAST_GIVE_TICK:8}),'synchronization-summary',{assertion:true});
         const badCount=binary.replace('lab_event(85, id, r->sampled_tick, r->count);','lab_event(85, id, r->sampled_tick, id == 101 ? 3 : r->count);');assert.notEqual(badCount,binary);await incomplete(badCount,'synchronization-summary');
+        const wrongSemHorizon=binary.replace('lab_event(88, 0, horizon, final);','lab_event(88, 0, horizon - 1, final);');assert.notEqual(wrongSemHorizon,binary);await incomplete(wrongSemHorizon,'synchronization-summary');
+        const missingFailed=binary.replace('lab_event(82, id, r->call, (give ? 100 : 200) + wait);','if (id != 103) lab_event(82, id, r->call, (give ? 100 : 200) + wait);').replace('lab_event(83, id, r->returned, r->success);','if (id != 103) lab_event(83, id, r->returned, r->success);').replace('lab_event(85, id, r->sampled_tick, r->count);','if (id != 103) lab_event(85, id, r->sampled_tick, r->count);').replace('lab_event(100, 6, accepted + received, horizon);','lab_event(100, 5, accepted + received, horizon);');assert.notEqual(missingFailed,binary);await incomplete(missingFailed,'synchronization-summary');
         await open(9,ch9[1]);
         const countCases=[[{},2,3,4,6,2],[{TAKE_WAIT_TICKS:5},2,5,4,6,2],[{POOL_CAPACITY:3},3,3,4,6,2],[{SERVICE_A:2},2,3,2,6,2],[{SERVICE_A:2,SERVICE_B:4,SERVICE_C:3},2,3,2,4,3]];
         const cResults=[];for(const [edits,cap,wait,a,b,c] of countCases)cResults.push(await check(9,ch9[1],edits,countingOracle(cap,wait,a,b,c),'synchronization-summary'));assert.notEqual(cResults[0].elfHash,cResults[1].elfHash);
