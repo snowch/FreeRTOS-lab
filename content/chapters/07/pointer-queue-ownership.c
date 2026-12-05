@@ -121,6 +121,31 @@ static void consumer(void *parameter)
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 
+/*
+ * After both workers have parked, the reporter temporarily owns the free
+ * tokens. Check the actual identities without reading any packet payload,
+ * then restore the queue. This untimed check is outside the sealed trace.
+ */
+static unsigned verify_free_slots(void)
+{
+    Packet *tokens[POOL_SIZE];
+    unsigned seen = 0, distinct = 0;
+    for (unsigned i = 0; i < POOL_SIZE; ++i) {
+        configASSERT(xQueueReceive(free_queue, &tokens[i], 0) == pdPASS);
+        unsigned bit = 1u << slot_of(tokens[i]);
+        configASSERT((seen & bit) == 0); /* No duplicate slot token. */
+        seen |= bit;
+        ++distinct;
+    }
+    configASSERT(seen == (1u << POOL_SIZE) - 1u);
+    configASSERT(uxQueueMessagesWaiting(free_queue) == 0);
+    for (unsigned i = 0; i < POOL_SIZE; ++i)
+        configASSERT(xQueueSend(free_queue, &tokens[i], 0) == pdPASS);
+    configASSERT(uxQueueMessagesWaiting(free_queue) == POOL_SIZE);
+    configASSERT(uxQueueMessagesWaiting(ready_queue) == 0);
+    return distinct;
+}
+
 static void observer(void *parameter)
 {
     (void)parameter;
@@ -139,6 +164,7 @@ static void observer(void *parameter)
     lab_event(88, FREE_QUEUE, horizon, free_count);
     lab_event(88, READY_QUEUE, horizon, ready_count);
     lab_trace_seal(horizon);
+    unsigned distinct = verify_free_slots();
 
     printf("Pool size: %u; service: %u ticks\n",
            (unsigned)POOL_SIZE, (unsigned)SERVICE_TICKS);
@@ -153,6 +179,7 @@ static void observer(void *parameter)
                retained_sequence[i], retained_value[i], released[i].returned);
     }
     printf("Final samples: free %u, ready %u\n", free_count, ready_count);
+    printf("Verified distinct free slots: %u (all restored)\n", distinct);
     printf("Delivered %u packets\n", (unsigned)PACKETS);
     lab_event(100, PACKETS * 4, PACKETS * 4, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
