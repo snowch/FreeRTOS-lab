@@ -1426,7 +1426,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Recorded model operations':['comparison','wrap-model','queue','synchronization','single-owner'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
@@ -1475,7 +1475,7 @@
     let selectedMarker;
     const selector = el('select');
     selector.id = 'timeline-marker-select';
-    const prompt = el('option', 'Choose a ' + unit + ' and lane');
+    const prompt = el('option', 'Choose ' + (unit === 'operation' ? 'an ' : 'a ') + unit + ' and lane');
     prompt.value = '';
     selector.append(prompt);
     const selectedRecords = el('p', 'Select a marker to inspect its recorded fields.', 'hint selected-records');
