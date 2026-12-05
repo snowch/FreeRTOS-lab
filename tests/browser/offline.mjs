@@ -286,14 +286,14 @@ async function preserveSentinel(page){
     return page.evaluate(async()=>{
         localStorage.setItem('independent-qa-work','keep');
         const cache=await caches.open('unrelated-lab:offline:v1:qa');await cache.put(new URL('unrelated-qa-sentinel',location.href),new Response('keep'));
-        const sibling=await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:qa');await sibling.put(new URL('sibling-qa-sentinel',location.href),new Response('keep'));
+        const sibling=await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');await sibling.put(new URL('sibling-qa-sentinel',location.href),new Response('keep'));
         return Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work'));
     });
 }
 async function removeSaved(page,base,expected){
     await openOffline(page);await openDisclosure(page,'offline-details');await page.locator('#offline-remove').click();await page.locator('#offline-confirm-remove').click();
     await statusText(page,/not saved offline/i);const status=await directStatus(page);assert.equal(status.active,null);assert.equal(status.activeReady,false);
-    const after=await page.evaluate(async()=>({stored:Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work')),names:await caches.keys(),other:await (await (await caches.open('unrelated-lab:offline:v1:qa')).match(new URL('unrelated-qa-sentinel',location.href))).text(),sibling:await (await (await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:qa')).match(new URL('sibling-qa-sentinel',location.href))).text()}));
+    const after=await page.evaluate(async()=>({stored:Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work')),names:await caches.keys(),other:await (await (await caches.open('unrelated-lab:offline:v1:qa')).match(new URL('unrelated-qa-sentinel',location.href))).text(),sibling:await (await (await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).match(new URL('sibling-qa-sentinel',location.href))).text()}));
     assert.deepEqual(after.stored,expected,'Remove offline copy leaves drafts/preferences/progress/other localStorage unchanged');assert.equal(after.other,'keep');assert.equal(after.sibling,'keep');assert(!after.names.some(n=>n.startsWith(cachePrefix(base))&&n.includes('release:')),'Only exact app-scope release caches removed');
     await closeOffline(page);console.log('PASS removal clears only lab offline release caches and preserves learner/other app storage');
 }

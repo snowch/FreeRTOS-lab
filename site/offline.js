@@ -135,7 +135,7 @@
       state = 'busy';
     } else if (ready) {
       text = currentReady ? 'Downloaded and ready to use offline.' : 'Another course release is downloaded and ready offline.';
-      note = currentReady ? 'You can open saved lessons and build or run their programs without an internet connection.' : 'This page is a different release. The saved copy applies to its own lessons and runtime, not this page’s release.';
+      note = currentReady ? 'You can open saved lessons and build or run their programs without an internet connection.' : 'This page is a different release. New offline navigations use the active saved release; this older tab may still use its retained verified files.';
       state = update || !currentReady ? 'update' : 'ready';
       if (update) note += ' A newer online release is available. Saving it is optional.';
       if (!currentReady && active) note += ' Finish any experiment and save or download your C draft before reloading; when offline, a new navigation uses the saved release.';
