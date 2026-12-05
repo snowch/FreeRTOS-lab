@@ -11,6 +11,8 @@ The independent baseline is the actual upstream GCC/POSIX port, covered by [nati
 
 ## Candidate A — direct WASM port with stackful continuations
 
+[Source-only alternative investigation and captured browser evidence](../../research/direct-wasm/README.md).
+
 An original experimental port compiled the exact V11.2.0 kernel, learner C and adapter in Chromium using Clang/LLD plus Binaryen Asyncify. Each task has a separate linear-memory and continuation stack; explicit port yield, blocking API, idle advance and explicit injected tick boundaries permit real kernel scheduler selection and resumed task stacks.
 
 Observed in local Chromium (cross-origin isolation false): two independent stackful tasks, empty queue receive and sender-triggered higher-priority preemption, retained local cumulative readings, unseen literal edits, deterministic rerun, slicing configuration at explicit virtual tick boundaries, mutex inheritance versus binary semaphore, nested critical/preemption boundary, synthetic ISR-like callback with FromISR wakeup, genuine compiler diagnostics and worker termination. This is promising evidence, not arbitrary-instruction preemption: uninstrumented busy loops cannot be interrupted by a virtual tick. A dedicated Worker can be terminated; it does not make these loops preemptible. The design would need maintenance of a project-specific port and compiler continuation transformation; published toolchain packaging also needs a resolved licence chain for all wrapper components.
