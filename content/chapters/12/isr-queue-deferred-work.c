@@ -111,7 +111,8 @@ static void background(void *parameter)
         if (xTaskGetTickCount() >= origin + BACKGROUND_END_TICK) break;
     }
     background_end = xTaskGetTickCount();
-    background_reached = background_end >= origin + BACKGROUND_END_TICK;
+    /* Only an in-loop successful tick test exits before the ceiling. */
+    background_reached = iterations < 1000000;
     lab_event(140, 2, background_end, 2);
     lab_event(141, 2, iterations, background_reached);
     background_done = 1;
