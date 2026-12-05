@@ -115,5 +115,5 @@ cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
 python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision" "$configs"
 python3 tools/generate-course.py
-python3 tools/generate-course.py --check
+python3 tools/generate-course.py --check --kernel-source "$kernel" --kernel-revision "$kernel_revision"
 python3 tools/check-site.py

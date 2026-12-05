@@ -48,6 +48,7 @@ $options
         <details id="hardware-tools" class="secondary" $hardware_hidden>
           <summary>Run on Pico 2 (optional)</summary>
           <p id="hardware-description"></p>
+          <p class="hint">Once the verified offline copy is saved, build and download the edited program’s UF2 without internet or a native compiler. No board is needed for the course experiments above.</p>
           <p id="firmware-unavailable" hidden>A browser-built UF2 is not qualified for this lesson and release. The separate source project may be available below.</p>
           <div id="firmware-controls" hidden>
             <div class="controls firmware-actions">
@@ -72,17 +73,17 @@ $options
             <details id="firmware-transfer" class="secondary">
               <summary>Copy UF2 to the board (including Android)</summary>
               <ol class="firmware-steps">
-                <li>Save the finished <code>.uf2</code> file using <strong>Download UF2</strong>.</li>
+                <li>Use <strong>Build Pico 2 firmware</strong> for the current C draft, then save the finished <code>.uf2</code> file using <strong>Download UF2</strong>. The saved offline course can do both. Use this file, not the source ZIP, for BOOTSEL.</li>
                 <li>Only flash if you can replace the Pico 2’s existing firmware. Unplug the board. Hold its BOOTSEL button while connecting it to your computer or phone with a USB data cable. Release the button once connected. A phone needs USB host/OTG support and, if necessary, an OTG adapter.</li>
-                <li>Open your file manager. If it mounts the Pico 2 as a USB storage volume (often labelled RP2350; naming varies by system), copy the downloaded UF2 file onto that volume. The Pico 2 normally ejects the volume and restarts automatically when the copy completes.</li>
-                <li>If you want to observe program output, open the board’s USB serial port with a compatible serial terminal promptly after boot. The lesson waits up to 15 seconds for a terminal to attach before beginning; reconnect or reset if you miss the output. On Android, this requires USB serial support and an app that can access that device. Reconnect or use a computer if your phone does not expose the storage volume or serial port.</li>
+                <li>Open your file manager. If it mounts the Pico 2 as a USB storage volume (often labelled RP2350; naming varies by system), copy the downloaded UF2 file onto that volume. The Pico 2 normally ejects the volume and restarts automatically when the copy completes. This is a local file copy, not an internet upload.</li>
+                <li>If you want to observe program output, open the board’s USB serial port with a compatible local serial terminal promptly after boot. The terminal is optional external hardware software, not part of the offline course; use one already available on your device (115200 is a conventional setting for USB CDC, not a physical UART rate). The lesson waits up to 15 seconds for a terminal to attach before beginning; reconnect or reset if you miss the output. On Android, this requires USB serial support and an app that can access that device. No internet is needed to use an available compatible terminal. Reconnect or use a computer if your phone does not expose the storage volume or serial port.</li>
               </ol>
               <p class="hint">The lab does not flash the board directly. Physical Android USB transfer, board boot, serial output and timing are not verified by these builds. Browser execution is a separate emulated experiment.</p>
             </details>
           </div>
           <details id="hardware-project-tools" class="secondary">
             <summary>Source project (advanced, Arm)</summary>
-            <p>For a separate native Arm build (not the RISC-V browser-built firmware), download a project containing your current C draft as <code>lesson.c</code>, the build scripts and pinned adapter. On an x86_64 Linux computer with Bash, Git, curl, GNU coreutils, tar, Python 3 and pip, extract this ZIP and follow its README; run <code>bash build.sh</code>. It fetches the pinned toolchain, Pico SDK and, for kernel lessons, FreeRTOS. Lesson starters and named edits are checked by firmware-build CI, but your edits may need changes for this board target. Build checks are not physical board tests. This source project is not required for browser-built UF2 downloads.</p>
+            <p>For a separate native Arm build (not the RISC-V browser-built firmware), download a project containing your current C draft as <code>lesson.c</code>, the build scripts and pinned adapter. On an x86_64 Linux computer with Bash, Git, curl, GNU coreutils, tar, Python 3 and pip, extract this ZIP and follow its README; run <code>bash build.sh</code>. The ZIP download works offline, but the separate native build needs internet on first use to fetch the pinned toolchain, Pico SDK and, for kernel lessons, FreeRTOS unless those inputs are already cached. Lesson starters and named edits are checked by firmware-build CI, but your edits may need changes for this board target. Build checks are not physical board tests. This advanced workflow is not part of the offline learning requirement. Use the browser-built RISC-V UF2 above to build without external toolchain downloads.</p>
             <button id="download-pico2" type="button" disabled>Download Pico 2 project (ZIP)</button>
             <p id="hardware-status" role="status" class="hint"></p>
           </details>

@@ -43,7 +43,7 @@ SITE_DIR=.build/site node tests/browser/spike.mjs
 SITE_DIR=.build/site node tests/browser/offline.mjs
 ```
 
-The published **Offline** header control explicitly saves the verified learning runtime (all lessons, actual WASM C execution and Pico 2 UF2 builds). Optional large source archives and external links still need internet; browser storage may be evicted. To serve the ordinary development tree locally:
+The published **Offline** header control explicitly saves one verified course release while online. After it is ready, all included lessons (including unvisited routes), playground, runtime experiment, C compilers, actual FreeRTOS profiles, models, assessments, local draft/progress features, source/config and trace exports, and Pico 2 RISC-V UF2 builds work in that browser without internet, a remote compiler or separate toolchain. Optional large source-compliance archives and upstream links still need internet; browser storage may be evicted. Native Arm source-project ZIP exports are available offline on lesson pages, but the optional separate native build fetches its toolchain/dependencies on first use unless already cached. To serve the ordinary development tree locally:
 
 ```sh
 python3 -m http.server 3000 --directory site

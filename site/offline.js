@@ -41,7 +41,7 @@
 <p id="offline-error" class="result-note error" role="alert" hidden></p>
 <details id="offline-details" class="secondary"><summary>Version and download details</summary>
 <p id="offline-version"></p><p id="offline-size"></p>
-<p>The offline copy includes the published lessons, playground, local C compiler and linker, actual FreeRTOS browser profiles, models, and Pico 2 UF2 builder. Large source-compliance archives and external reference websites still need an internet connection.</p>
+<p>The offline copy includes all published lessons and their exercises, playground, runtime experiment, local C compiler and linker, actual FreeRTOS browser profiles, models, source/config and trace exports, and Pico 2 UF2 builder. Large source-compliance archives and optional external reference websites still need an internet connection; they are not required for learning. Internet is needed for the initial save, optional updates and repairs.</p>
 <p>Browser storage overhead is additional. Your browser may clear downloaded files; verify or repair the copy if needed. Lesson drafts, progress and preferences are separate.</p>
 <div class="offline-actions"><button id="offline-check" type="button">Check for updates</button><button id="offline-remove" type="button" hidden>Remove offline copy</button></div>
 <div id="offline-remove-confirmation" hidden><p>Remove FreeRTOS Lab’s downloaded files from this browser? Your saved drafts, progress, preferences, and other labs will be kept.</p><div class="offline-actions"><button id="offline-confirm-remove" type="button">Remove downloaded files</button><button id="offline-keep" type="button">Keep offline copy</button></div></div></details>`;
@@ -136,7 +136,7 @@
       state = 'busy';
     } else if (ready) {
       text = currentReady ? 'Downloaded and ready to use offline.' : 'Another course release is downloaded and ready offline.';
-      note = currentReady ? 'You can open saved lessons and build or run their programs without an internet connection.' : 'This page is a different release. New offline navigations use the active saved release; this older tab may still use its retained verified files.';
+      note = currentReady ? 'You can open any included lesson, even one you have never visited, and build, run or export its programs without an internet connection.' : 'This page is a different release. New offline navigations use the active saved release; this older tab may still use its retained verified files.';
       state = update || !currentReady ? 'update' : 'ready';
       if (update) note += ' A newer online release is available. Saving it is optional.';
       if (!currentReady && active) note += ' Finish any experiment and save or download your C draft before reloading; when offline, a new navigation uses the saved release.';
@@ -150,14 +150,14 @@
       state = 'idle';
     } else {
       text = 'Not saved offline.';
-      note = 'Save a copy to access the course and local builds when you lose your internet connection.';
+      note = 'Save once while connected to access the whole published course and local builds without internet.';
       state = 'idle';
     }
     if (supported && !checking && !busy && latestError && !latest) note += ' The latest online release and its download size could not be checked. Check again when connected before saving or repairing.';
     if (!busy && snapshot?.partial && latest && snapshot.partial !== latest.id && snapshot.partial !== active) note += ' Saving the latest release replaces the older incomplete download.';
     $('offline-status').textContent = text;
     $('offline-note').textContent = note.trim();
-    $('offline-scope').textContent = supported ? `Includes the published course and local C/UF2 builds${latest ? ' (about ' + size(latest.bytes) + ')' : ''}. Large compliance archives and external links still need internet.` : '';
+    $('offline-scope').textContent = supported ? `Includes the published course and local C/UF2 builds${latest ? ' (about ' + size(latest.bytes) + ')' : ''}. Large compliance archives and optional external links still need internet; neither is required for learning.` : '';
     $('offline-scope').hidden = !supported;
     header(state, text.replace(/\.$/, ''));
 
