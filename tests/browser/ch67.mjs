@@ -265,7 +265,7 @@ export async function runCh67Tests(browser,base) {
                 }
                 stdout+=`Producer packet ${i+1}: slot ${slot}, acquired tick ${acquired[i]}, published return ${acquired[i]}\nConsumer packet ${i+1}: slot ${slot}, acquired tick ${i*service}, value ${val}\nRetained item ${i+1} / value ${val}; free return tick ${(i+1)*service}\n`;
             }
-            stdout+=`Final samples: free ${pool}, ready 0\nDelivered 4 packets\n`;assert.equal(r.stdout,stdout);assert.deepEqual(r.events.at(-1),[100,16,16,20]);
+            stdout+=`Final samples: free ${pool}, ready 0\nVerified distinct free slots: ${pool} (all restored)\nDelivered 4 packets\n`;assert.equal(r.stdout,stdout);assert.deepEqual(r.events.at(-1),[100,16,16,20]);
         };}
         for(const [edits,p,s] of [[{},2,3],[{POOL_SIZE:1},1,3],[{SERVICE_TICKS:4},2,4],[{POOL_SIZE:3,SERVICE_TICKS:2},3,2]])
             await check(7,ch7[3],edits,pointerOracle(p,s),'queue-summary');
