@@ -1,0 +1,254 @@
+{
+  "chapter": 7,
+  "title": "Data exchange and ownership",
+  "provenance": "Original FreeRTOS Lab C examples, explanations, exercises and assessment. Actual queue behavior references FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/queue.h ; scheduling/state query semantics refer to the same pinned tasks.c. The applications record real public queue API calls, returns, values and sampled counts/states; the immutable kernel switch-in hooks record selection. The application records are not dispatch predictions, atomic queue internals, or physical timing measurements. The actual browser uses its fixed preemptive/slicing default profile; optional independently built Pico 2 firmware uses its own fixed board configuration. Physical execution and delivery remain unverified.",
+  "lessons": [
+    {
+      "id": "queue-copy-and-capacity",
+      "title": "Send copied items through a bounded queue",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "kernel-list-selection"
+      ],
+      "objectives": [
+        "Predict which items fit in a queue of a given depth, interpret the actual send and receive results, and verify first-in-first-out order.",
+        "Show that FreeRTOS copies an item's bytes and that peeking reads the next item without removing it.",
+        "Distinguish the number of occupied queue positions from the number of bytes in an item, and handle failed receives without reading a nonexistent item."
+      ],
+      "context": "A monitoring task collects readings with a sequence number and a measured value. It needs to keep a small ordered backlog for later processing. Retaining an address of the same scratch reading would be insufficient if that storage is immediately reused. This experiment uses one task and one actual FreeRTOS queue to isolate how copied items and capacity work, before scheduling dependencies enter the picture. Three sends are attempted using the same scratch object. A peek is performed after the first send and before the other sends. The queue is then drained.",
+      "definitions": [
+        {
+          "term": "Queue",
+          "meaning": "An ordered container accessed through the kernel's queue APIs. Here xQueueCreate allocates storage for QUEUE_DEPTH items each of size sizeof(Reading)."
+        },
+        {
+          "term": "Item and item size",
+          "meaning": "A value copied into or out of a queue. Reading has two unsigned fields, sequence and value. The queue copies the number of bytes configured when it is created."
+        },
+        {
+          "term": "Capacity (depth)",
+          "meaning": "The maximum number of queued items, not the maximum numerical value or byte count. Sampled count (occupancy) is how many items are queued when the sample is taken."
+        },
+        {
+          "term": "FIFO",
+          "meaning": "First in, first out: successful sends to the back of this queue are removed from the front in the same order."
+        },
+        {
+          "term": "Peek",
+          "meaning": "xQueuePeek copies the item at the front into the caller's storage but does not remove it."
+        },
+        {
+          "term": "Return status",
+          "meaning": "Queue send, receive, and peek return a status. Here pdPASS means success. A zero-wait operation that encounters full or empty storage can fail immediately. There is no new received item on failure."
+        }
+      ],
+      "source": "queue-copy-and-capacity.c",
+      "scenario": "ch7-queue-copy-and-capacity",
+      "events": "queue",
+      "taskLabels": {
+        "1": "Copy",
+        "0": "Idle"
+      },
+      "prediction": "Begin with the starter. Find QUEUE_DEPTH = 2 and the two fields of Reading. Predict what item the first xQueuePeek will return after scratch.value becomes 999. Which of the three offered readings will be accepted, and which readings will actually be received? Does peeking change the occupied count?",
+      "run": "In experiment, find the calls of operate(SEND, &scratch), operate(PEEK, &output), and operate(RECEIVE, &output). The helper operate calls the actual xQueueSend, xQueuePeek or xQueueReceive with wait zero and records their return values and actual uxQueueMessagesWaiting samples. It reads a received item only on success. Select Build & run, wait for Completed, then read Console. The program seals its capture before printing; no output is fabricated by the browser.",
+      "inspect": "Look at Send 1, Peek 2, Send 3 and Send 4. Check the item sequence and value from each line, the success or failure, and sampled count. Compare Peek 2 against Send 1, then examine Receive 5 and Receive 6 and the following failures. In the optional Trace, timeline and metrics panel compare the recorded queue call, return, payload and count samples. These are application checkpoints and actual API state samples, not a dump of the kernel's internal queue memory.",
+      "edit": "Change only #define QUEUE_DEPTH 2 to #define QUEUE_DEPTH 3. Predict the outcome of Send 4 and which values will be received. Build & run and compare the queue depth, counts, successful receives and the number of completed API calls.",
+      "interpret": "In the starter, Send 1 stores the bytes representing sequence 1 and value 10. Peek 2 still reads value 10, not the scratch value 999, and the count remains 1. Send 3 fills the second position; Send 4 fails when the queue is full. The first two values leave in FIFO order; empty receive and peek fail without a payload. Increasing depth to 3 allows Send 4 to succeed and the third reading to leave with sequence 3/value 30. Changing depth changes allocated storage, not how copying works. These results use the fixed actual browser kernel. Optional Pico 2 firmware has its independently fixed board configuration; hardware execution and timing are not verified.",
+      "exercise": "Reset to starter and change QUEUE_DEPTH to 1. Before running, predict every send result and count, and the single item that should leave. Run and explain why the peek does not make room for another send.",
+      "hint": "Only a successful receive removes an item. The source changes scratch after sending, but the queue stores copied bytes, not a link to that variable.",
+      "assessment": {
+        "prompt": "A queue stores two Reading items. Both positions are occupied. Does a peek of the front let a zero-wait send succeed? After a failed receive, can you process the output structure as if it were a new reading?",
+        "answer": "No. A peek leaves the count unchanged. A full zero-wait send fails; only making space (for example with a receive) can allow another send to succeed. A failed receive provides no new item to process. The caller must check the actual status before using output."
+      },
+      "transfer": "Reset to starter. Change THIRD_VALUE from 30 to 77, leaving depth 2. Is value 77 ever received? Run to check. Then change QUEUE_DEPTH to 3; run again and inspect the actual third item. Explain the difference between offering a value and successfully publishing it into the queue."
+    },
+    {
+      "id": "queue-block-wake-and-timeout",
+      "title": "Wait for an item or space, with a timeout",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "queue-copy-and-capacity"
+      ],
+      "objectives": [
+        "Locate a real receive that waits on an empty queue and a real send that waits on a full queue; compare state samples with actual queue call and return checkpoints.",
+        "Identify a successful wake-up and both a send timeout and a receive timeout after changing the send-wait budget.",
+        "Explain why the occupancy sampled after a send returns can already be zero, and why elapsed ticks do not determine all same-tick execution order."
+      ],
+      "context": "A controller passes commands from a lower-priority sender to a higher-priority receiver. One queue position holds at most one unsigned value. The receiver first waits for a command; the sender starts at the planned offset 2 and sends 10, then 20, then attempts to send 30. The receiver deliberately delays for HOLD_TICKS after receiving the first command. A priority-4 observer asks the kernel for actual task states at offsets 1 and 3 and reads the queue count. It later reports the records after both tasks finish their bounded experiments. The deliberate delay and observer influence this scenario; neither one models an external device.",
+      "definitions": [
+        {
+          "term": "Blocking queue call",
+          "meaning": "A queue API with a positive wait limit can put the calling task into the Blocked state if it cannot complete immediately (a receive needs an item; a send needs space). The kernel can schedule other ready tasks."
+        },
+        {
+          "term": "Wake-up",
+          "meaning": "The kernel making a waiting task eligible again when an item or space becomes available, or its wait expires. Becoming ready is not the same as running or returning from an API."
+        },
+        {
+          "term": "Timeout",
+          "meaning": "A bounded wait expires without successful completion; inspect the returned status, not just the elapsed tick count. A failed receive does not supply a new value."
+        },
+        {
+          "term": "Call / return checkpoint",
+          "meaning": "Application-recorded ticks just before calling a queue API and just after the API returns. The difference is elapsed ticks, not CPU demand or whole physical latency."
+        },
+        {
+          "term": "Sampled task state",
+          "meaning": "The result of eTaskGetState at an observation point. Other events can occur between samples; Blocked alone does not identify the wait reason. Here the observer queries both tasks and the count in sequence, then records the tick; this is not one atomic snapshot."
+        }
+      ],
+      "source": "queue-block-wake-and-timeout.c",
+      "scenario": "ch7-queue-block-wake-and-timeout",
+      "events": "queue",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Receiver",
+        "2": "Sender",
+        "3": "Observer"
+      },
+      "prediction": "Begin with the starter. Compare FIRST_RECEIVE_WAIT = 4 against the sender's planned offset 2. Will the receiver get item 10 before it times out? The receiver delays for 4 more ticks; when can it drain item 20? Predict whether SEND_WAIT_TICKS = 5 lets the third send complete before expiry, and how long it waits.",
+      "run": "Trace the three queue_call calls in receiver and sender. The first two sends use wait zero; the third uses SEND_WAIT_TICKS. Receiver waits for item 10, delays, removes item 20 with no wait, then waits up to LAST_RECEIVE_WAIT for the last item. The observer records real eTaskGetState and uxQueueMessagesWaiting samples. Run the complete C source. Read Console after the capture ends. Records in the printed report are grouped by task, not printed in global time order.",
+      "inspect": "Find Observer tick 1 and tick 3. The receiver is initially waiting on an empty queue, and later waiting on its own delay. The sender is initially delaying, then trying the third send while the queue is full. Check Receiver 1 and Sender 3 call/return ticks and results, and the received sequence 10, 20, 30. Then open Trace, timeline and metrics. Follow capture order for Sender 1 and Receiver 1: a successful send can make the higher-priority receiver eligible and selected before the sender records its own return. Check the count samples; they are not continuous occupancy or a reconstruction of internal wait lists.",
+      "edit": "Change only SEND_WAIT_TICKS from 5 to 2. Predict the outcome and return tick of Sender 3; if item 30 never enters, predict whether Receiver 3 can receive it, and when that receive ends. Run and inspect the two return statuses. Failed receives correctly print no item.",
+      "interpret": "The starter records the first receive from tick 0 to 2. Sender 3 calls at 2 and succeeds at 6, after Receiver 2 frees a position; Receiver 3 receives 30 at tick 6. With SEND_WAIT_TICKS = 2 the third send instead fails at tick 4; Receiver 2 still gets 20 at tick 6, and Receiver 3 fails at tick 8. The sender's first count sample can already be 0 because Receiver 1 ran and consumed 10 before the sender returned. The kernel queue source uses event wait lists to defer tasks waiting for data or space and can make them eligible when the condition changes; the application samples do not expose those private lists. Same-tick checkpoints and kernel switch-in hooks give more information than elapsed ticks alone. The exact observations describe the fixed browser configuration, not the physical Pico 2 scheduler or timing.",
+      "exercise": "Keep the edited SEND_WAIT_TICKS = 2. Change LAST_RECEIVE_WAIT from 2 to 1. Predict the third receive return tick and status. Run and check whether item 20 remains correctly received and why the failure does not imply that the queue is broken.",
+      "hint": "At tick 4 the third send has failed and cannot deliver item 30 later by itself. The receiver's final wait begins when it has already removed item 20.",
+      "assessment": {
+        "prompt": "The observer samples a task as Blocked. Can you tell from that single state whether it waits for a queue or for a delay? If a lower-priority sender wakes a higher-priority receiver, must the sender return from xQueueSend first?",
+        "answer": "No to both. A state sample must be interpreted with the actual source and bracketing call/return observations. Waking a higher-priority task can trigger preemption before the sender's call returns, so the receiver may remove the item before the sender samples the queue."
+      },
+      "transfer": "Reset to starter. Change HOLD_TICKS from 4 to 3. Predict when item 20 will be removed and when Sender 3 can complete. Run; confirm that item 30 still arrives and explain how reducing the receiver's service gap changes space availability. Keep the observer and wait guards intact."
+    },
+    {
+      "id": "queue-backpressure-and-loss",
+      "title": "Choose between dropping work and bounded backpressure",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "queue-block-wake-and-timeout",
+        "relative-vs-periodic"
+      ],
+      "objectives": [
+        "Measure offered, accepted, dropped, and delivered item counts under a finite producer-demand schedule.",
+        "Compare zero-wait drop-newest against a bounded wait on a full queue and observe how waiting changes the producer's next attempt time.",
+        "Explain why larger capacity can absorb a finite burst but cannot guarantee loss-free operation under sustained overload."
+      ],
+      "context": "A telemetry producer submits a finite sequence of six work items numbered 1 through 6. Its relative gap between attempts is initially one tick after the previous API returns. A lower-priority consumer attempts to remove one item every three ticks at planned offsets 0 through 18 (including offset 0); it never waits for an empty queue. This may be slower than the producer. The priority-4 observer samples the producer's state and the queue count at offset 5, and reports all recorded observations at a bounded horizon. Two policies are compared: try sending once with zero wait and drop a failed offer, or wait a bounded time for space and still drop if it expires. No physical arrival rate is claimed.",
+      "definitions": [
+        {
+          "term": "Producer / consumer",
+          "meaning": "A task that offers queue items, and a task that removes and processes them."
+        },
+        {
+          "term": "Backpressure",
+          "meaning": "A bounded channel can slow the upstream producer when full. A positive send wait can block the producer until space becomes available or the wait expires."
+        },
+        {
+          "term": "Drop-newest",
+          "meaning": "This lesson explicitly discards an item when its send fails, leaving already accepted items queued. It does not overwrite older items."
+        },
+        {
+          "term": "Service opportunity",
+          "meaning": "Here the planned tick offset at which the consumer attempts a zero-wait receive; its actual call time is recorded separately."
+        },
+        {
+          "term": "Accepted vs delivered",
+          "meaning": "Accepted means the send API reported success, not that a consumer has already processed the item. Delivered here means a successful receive. A remaining queue count is sampled at the end."
+        }
+      ],
+      "source": "queue-backpressure-and-loss.c",
+      "scenario": "ch7-queue-backpressure-and-loss",
+      "events": "queue",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Producer",
+        "2": "Consumer",
+        "3": "Observer"
+      },
+      "prediction": "Begin with the starter. QUEUE_DEPTH = 2, SEND_WAIT_TICKS = 0, PRODUCER_GAP = 1 and CONSUMER_GAP = 3. At offset 0 the higher-priority producer offers item 1 before the consumer's first service opportunity. Predict which IDs will be accepted and dropped as offsets 1–5 pass. At offset 3 both tasks have work: which can run first in the fixed profile? Predict the order of items the consumer will remove.",
+      "run": "Find record_send in the producer loop. It logs a real xQueueSend and its returned status; the next producer gap begins after the call returns. A failed offer is not retried. Find the consumer loop, which calls xQueueReceive with wait zero on its planned service grid. Run to completion and read the grouped per-task Console report. The code checks the observation bounds and complete worker records before sealing and reporting.",
+      "inspect": "Count the Offer lines that were accepted or dropped and the Service lines with actual items. Compare the summary Offered, accepted, dropped, Delivered and final queue count. Check the observer's producer state and sampled queue count. In the optional trace open the actual call, return and occupancy samples; use capture order when the tick is the same. Sampled count is not a continuously measured queue high-water mark or a proof of every internal queue transition. Each count/state query is a separate observation, not an atomic snapshot of the kernel.",
+      "edit": "Change SEND_WAIT_TICKS from 0 to 4. Predict what happens to the full-queue attempt at offset 3. If the producer waits for space at a later offer, can the next attempt still be on its original grid? Run and compare the accepted, dropped and delivered counts and Offer call/return ticks.",
+      "interpret": "The starter accepts IDs 1, 2, 3, 5 and drops 4 and 6. The service calls receive 1 at tick 0, 2 at 3, 3 at 6 and 5 at 9. In the bounded-wait variant all six sends succeed and the consumer receives them in FIFO order at ticks 0, 3, 6, 9, 12, 15. Offer 4 may complete in the same tick after Consumer 2 has made space; elapsed zero ticks does not rule out a block/resume. Offer 5 calls at 4 and returns at 6; Offer 6 now calls at 7 and returns at 9. Observer at tick 5 sees the producer Ready in the starter and Blocked in the wait variant. The source and surrounding records explain why; the single state sample alone does not identify the wait reason. A wait can expire even with this policy, so no-loss is not guaranteed. Pico 2 builds are fixed-profile firmware candidates, not verified physical queue rates or latencies.",
+      "exercise": "Keep the edited source but shorten SEND_WAIT_TICKS from 4 to 2. Predict whether the schedules and accepted count must remain identical. Run this variant and inspect which offer fails, when its return is recorded, and which IDs eventually reach the consumer. Compare actual ordering at the timeout boundary; do not treat a result at the same tick as a universal tie rule.",
+      "hint": "Offer 5 attempts at tick 4. In the four-tick wait experiment it returns at tick 6; a shorter budget reaches its timeout boundary at the same tick as a service opportunity.",
+      "assessment": {
+        "prompt": "For a disposable live display update, would explicitly dropping an update or waiting forever be more appropriate? For required work with finite storage and a time budget, does increasing queue depth alone guarantee no lost items under sustained excess demand?",
+        "answer": "A disposable update may choose an explicit bounded/drop policy to avoid blocking upstream work, depending on freshness requirements. Required work needs an ownership, capacity and admission/service policy with a defined response to timeouts; waiting indefinitely or increasing finite storage cannot guarantee handling sustained demand above service capacity."
+      },
+      "transfer": "Reset to starter and increase QUEUE_DEPTH from 2 to 3, keeping zero wait. Predict the accepted sequence, dropped IDs and delivered count. Run: compare to your prediction and to the previous four-tick wait variant. Explain why a larger backlog can reduce finite-burst loss while also consuming more storage and leaving more items waiting."
+    },
+    {
+      "id": "pointer-queue-ownership",
+      "title": "Pass ownership safely with pointer queues",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "queue-backpressure-and-loss"
+      ],
+      "objectives": [
+        "Distinguish copying a pointer value from copying the object it identifies, and explain why object lifetime alone does not prevent unsafe reuse.",
+        "Follow the actual acquisition, publication, receipt, retained payload and return of tokens through two queues over a bounded static pool.",
+        "Change pool size and observe the effect of bounded ownership on producer wait timing while preserving every delivered packet and returning every slot."
+      ],
+      "context": "Suppose each message is too large to copy repeatedly through a queue. A fixed pool provides packet storage whose lifetime is the entire program. Two queues carry pointers to those packets: the free queue holds available slots; the ready queue holds filled packets for the consumer. The producer takes a free pointer, writes exactly one packet, then sends the pointer to the ready queue. It does not access the packet after publication. The consumer takes the pointer, reads the payload, holds the packet while simulating service with a delay, checks the still-owned payload and returns the pointer to the free queue. The same slot can be reused only after that transfer. The example intentionally never runs a dangling-pointer or conflicting-access demonstration.",
+      "definitions": [
+        {
+          "term": "Pointer queue",
+          "meaning": "A queue whose item size is sizeof(Packet *). The kernel copies the pointer's bytes, not the entire Packet object."
+        },
+        {
+          "term": "Lifetime",
+          "meaning": "The period in which storage denotes a valid object. The static array pool exists for the full program; a caller's local pointer variable merely identifies a member."
+        },
+        {
+          "term": "Ownership",
+          "meaning": "An explicit application rule specifying who may access an object at a given stage. It is not enforced by copying pointer bytes: successful queue publication transfers the application's access right, and the old owner stops dereferencing it."
+        },
+        {
+          "term": "Pool slot",
+          "meaning": "One fixed Packet object in pool. The program records slot numbers by checking pointer equality against actual array members, not displaying raw addresses."
+        },
+        {
+          "term": "Free / ready token",
+          "meaning": "A free token grants the producer a slot to fill; a ready token grants the consumer a filled slot to process. Returning a token releases the slot for another packet."
+        }
+      ],
+      "source": "pointer-queue-ownership.c",
+      "scenario": "ch7-pointer-queue-ownership",
+      "events": "queue",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Producer",
+        "2": "Consumer",
+        "3": "Observer"
+      },
+      "prediction": "Begin with the starter. POOL_SIZE = 2, SERVICE_TICKS = 3. All free tokens are queued before the scheduler starts. Predict the slots allocated to packets 1–4. When the consumer holds slot 0 until tick 3, what can the producer do with slot 1, and when can it reacquire slot 0? Predict the four packet values computed by sequence * 10 + 7.",
+      "run": "Locate both xQueueCreate calls: they use sizeof(Packet *). Find producer's free-queue receive, writes to the owned object, and ready-queue send; notice the comment prohibiting further packet access after publication. Find consumer's successful ready-queue receive, its service delay and payload re-read, and free-queue send; it does not access the object afterward. Every queue operation is bounded or zero wait, and protocol assertions verify successful calls, identity, unchanged owned data and the final counts. Build & run and read Console.",
+      "inspect": "Compare Producer packet / Consumer packet lines. The slot indices, acquired ticks and publication return ticks are observed from the executing C. Compare Retained item / value with the initial receive observations; the consumer only re-reads while it still owns the packet. Check the final free and ready counts. Open the optional traces to follow free and ready queue call/return, token slot, payload and retained samples in capture order. A successful send may allow the next owner to act before the sending task returns, so the after-return checkpoint alone is not the exact moment of ownership transfer.",
+      "edit": "Change only POOL_SIZE from 2 to 1. Predict which slot will be used by each packet and how the acquisition times change when the producer cannot hold a second slot. Run and compare the four producer acquisitions, consumer values and final free/ready counts.",
+      "interpret": "With two slots the observed producer acquisitions are 0, 1, 3 and 6 ticks, using slots 0, 1, 0, 1. Consumer acquisition ticks are 0, 3, 6, 9, with values 17, 27, 37, 47 retained until each free transfer returns at 3, 6, 9, 12. Pool size 1 serializes reuse: the producer acquires at ticks 0, 3, 6, 9, always slot 0. All four sequences and values still arrive correctly and the count of free slots returns to the pool size, ready count 0. The queues copied pointers and ownership rules prevented unsafe concurrent reuse. No address, exact transfer instruction, allocation fragmentation or physical latency was measured. The optional board firmware uses the same source and a separate fixed board configuration; board execution remains unverified.",
+      "exercise": "Reset to starter with pool size 2 and increase SERVICE_TICKS from 3 to 4. Predict how the consumer's first four receive/return times and the producer's later acquisitions change. Run and inspect the unchanged packet values and final counts.",
+      "hint": "While a consumer owns a slot, it is absent from the free queue. When both slots are unavailable, the producer must wait for a free token, regardless of how long the static storage itself lives.",
+      "assessment": {
+        "prompt": "Would passing a pointer to a local object's storage be safe after its enclosing function returns? Would using a static pool be sufficient if the producer overwrote a published packet while the consumer was still using it?",
+        "answer": "No. A pointer copy does not extend the lifetime of its target; dereferencing a dangling pointer is invalid. Static storage solves lifetime but not ownership. The producer must only modify storage after acquiring its free token, and must stop access when successfully publishing. The consumer returns it only after use."
+      },
+      "transfer": "Reset to starter and increase POOL_SIZE from 2 to 3. Predict which slots the first three packets can acquire and explain why a fourth packet can reuse a returned slot. Run and compare actual slot IDs, packet order and values. Explain the storage-versus-wait tradeoff and why even a bigger pool must use the same ownership discipline."
+    }
+  ]
+}
