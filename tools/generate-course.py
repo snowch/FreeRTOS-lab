@@ -28,8 +28,8 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue"},
-    "concept-model": {"comparison", "wrap-model", "ready-model"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization"},
+    "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model"},
 }
 PROFILE_IDS = {
     "freertos-browser": {"freertos-browser", "freertos-noslice-100hz", "freertos-cooperative-100hz", "freertos-preemptive-200hz"},
@@ -260,7 +260,10 @@ def mode_panel(mode: str = "freertos-browser", experiment: bool = False, schema:
 <strong>Two clearly labelled execution modes</strong>
 <p><strong>FreeRTOS (browser)</strong> runs the actual FreeRTOS kernel on an emulated RV32 CPU. <strong>Concept model</strong> compiles and runs original C teaching models without a kernel. Each experiment declares its time domain; neither represents physical board measurements.</p></aside>"""
     end = " This is a limited runtime qualification experiment, not a finished chapter." if experiment else ""
-    description = MODE_DESCRIPTIONS[mode] if schema != "ready-model" else "Original C teaching model compiled and executed without a FreeRTOS kernel. Logical decision indices follow the original C rules; they are not elapsed time, kernel ticks or board measurements."
+    description = MODE_DESCRIPTIONS[mode]
+    if schema in {"ready-model", "interleaving-model"}:
+        unit = "decision" if schema == "ready-model" else "operation"
+        description = f"Original C teaching model compiled and executed without a FreeRTOS kernel. Logical {unit} indices follow the original C rules; they are not elapsed time, kernel ticks or board measurements."
     return f'''<details id="execution-mode" class="mode-detail secondary" data-mode="{e(mode)}">
 <summary><span id="mode-label">{e(MODE_LABELS[mode])}</span></summary>
 <p id="mode-description">{e(description + end)}</p>

@@ -255,11 +255,11 @@ function showProfile() {
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
     ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
-    : item.events === 'ready-model' ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. Its logical decision indices follow the program’s explicit rules, not ticks, elapsed time, or physical hardware measurements.' : mode.description;
+    : modelIndexDomain(item) ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. '+modelIndexLabel(item)+' follow the program’s explicit rules; they are not elapsed time, kernel ticks or physical measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
-    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(item.events === 'ready-model' ? 'Decision indices' : 'Logical slots')+' are still conceptual, not physical time. No desktop tools needed.'
+    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(modelIndexLabel(item))+' are still conceptual, not physical time. No desktop tools needed.'
     : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, independent of the selected browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
@@ -372,6 +372,13 @@ function hex(value, digits = 8) {
 }
 
 const READY_DECISION_DOMAIN = 'logical decision indices (not elapsed time, kernel ticks or physical measurements)';
+const INTERLEAVING_DOMAIN = 'logical operation indices (not elapsed time, kernel ticks or physical measurements)';
+function modelIndexDomain(item) {
+  return item.events === 'ready-model' ? READY_DECISION_DOMAIN : item.events === 'interleaving-model' ? INTERLEAVING_DOMAIN : null;
+}
+function modelIndexLabel(item) {
+  return item.events === 'ready-model' ? 'Decision indices' : item.events === 'interleaving-model' ? 'Operation indices' : 'Logical slots';
+}
 
 function sourceBundle() {
   if (!sources || !verifiedManifestBytes || !verifiedManifest) return;
@@ -379,10 +386,10 @@ function sourceBundle() {
   const profileId = selectedProfileId();
   const profile = activeProfile();
   const description = token === 'concept-model'
-    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. '+(starters[selected].events === 'ready-model' ? 'Logical decision indices' : 'Logical slots')+' follow explicit C model rules and are not measurements.'
+    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. '+modelIndexLabel(starters[selected])+' follow explicit C model rules and are not measurements.'
     : 'This archive contains the current editable main.c, fixed target setup and headers. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.';
-  const readyModel = starters[selected].events === 'ready-model';
-  const domainNote = readyModel ? 'Runtime profile time domain: ' + profile.timeDomain + '\nScenario observation domain: ' + READY_DECISION_DOMAIN : 'Time domain: ' + profile.timeDomain;
+  const observationDomain = modelIndexDomain(starters[selected]);
+  const domainNote = observationDomain ? 'Runtime profile time domain: ' + profile.timeDomain + '\nScenario observation domain: ' + observationDomain : 'Time domain: ' + profile.timeDomain;
   const entries = [
     ['main.c', ui.code.value],
     ['runtime-manifest.json', verifiedManifestBytes],
@@ -718,8 +725,8 @@ function detailList(data, localSourceHash, item) {
   field('Run ID', data.runId);
   field('Execution mode', data.mode);
   if (data.profileId) field('Browser configuration', profileLabel(data.profileId) + ' (' + data.profileId + ')');
-  field(item.events === 'ready-model' ? 'Runtime profile time domain' : 'Time domain', data.timeDomain);
-  if (item.events === 'ready-model') field('Scenario observation domain', READY_DECISION_DOMAIN);
+  field(modelIndexDomain(item) ? 'Runtime profile time domain' : 'Time domain', data.timeDomain);
+  if (modelIndexDomain(item)) field('Scenario observation domain', modelIndexDomain(item));
   field('Kernel linked', data.kernelLinked === undefined ? undefined : data.kernelLinked ? 'Yes' : 'No');
   field('Submitted C SHA-256', data.sourceHash || localSourceHash, true);
   field('Compiled ELF SHA-256', data.elfHash, true);
@@ -797,12 +804,17 @@ function render(data, source, scenario, localSourceHash) {
   if (schema === 'ready-model') CourseObservations.renderReadyModel(ui.result, rows, data, item, skipped);
   if (schema === 'kernel-selection') CourseObservations.renderKernelSelection(ui.result, rows, data, item, trace, skipped);
   if (schema === 'queue') CourseObservations.renderQueue(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'interleaving-model') CourseObservations.renderInterleaving(ui.result, rows, data, item, skipped);
+  if (schema === 'shared-update') CourseObservations.renderSharedUpdate(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'context-protection') CourseObservations.renderProtection(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'single-owner') CourseObservations.renderSingleOwner(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'synchronization') CourseObservations.renderSynchronization(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
     if (model) {
       ui.result.append(element('p',
-        'These are original C model records in capture order. '+(schema === 'ready-model' ? 'Decision indices' : 'Logical slots')+' follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
+        'These are original C model records in capture order. '+modelIndexLabel(item)+' follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
         'hint'));
     } else {
       ui.result.append(element('p',
@@ -818,7 +830,7 @@ function render(data, source, scenario, localSourceHash) {
     wrap.setAttribute('aria-label', 'Scrollable event trace');
     const table = element('table', '');
     table.id = 'trace-table';
-    table.append(element('caption', 'Recorded events in capture order; ' + (schema === 'ready-model' ? 'logical decision indices' : model ? 'logical slots' : 'emulated ticks') + ' when available.'));
+    table.append(element('caption', 'Recorded events in capture order; ' + (model ? modelIndexLabel(item).toLowerCase() : 'emulated ticks') + ' when available.'));
     const header = element('thead', '');
     const headerRow = element('tr', '');
     for (const title of ['#', 'Event', 'Time', 'Recorded fields']) {
@@ -856,7 +868,7 @@ function render(data, source, scenario, localSourceHash) {
       profileId: data.profileId,
       profileConfigSHA256: data.configHash,
       timeDomain: data.timeDomain,
-      ...(schema === 'ready-model' ? {observationDomain:READY_DECISION_DOMAIN} : {}),
+      ...(modelIndexDomain(item) ? {observationDomain:modelIndexDomain(item)} : {}),
       scenario,
       submittedSource: source,
       submittedSourceSha256: data.sourceHash || localSourceHash,
@@ -944,7 +956,7 @@ function run() {
         : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
       if (data.errorCode === 'MANIFEST_MISMATCH') window.LabShell.setRunnerState('unavailable', 'Runtime manifest mismatch. Retry loading the verified source.');
-      const summary = byId('periodic-summary') || byId('deadline-summary') || byId('comparison-summary') || byId('accumulator-summary') || byId('lifecycle-summary') || byId('scheduling-summary') || byId('timing-summary') || byId('wrap-summary');
+      const summary = ui.result.querySelector('[data-successful-capture]');
       if (data.status === 1 && data.completionReason !== 'main-return' && summary && summary.dataset.successfulCapture !== 'true')
         setStatus('Capture incomplete');
       ui['inspect-results'].hidden = false;

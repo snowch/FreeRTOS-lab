@@ -503,3 +503,9 @@ textarea:focus-visible { outline-offset: -3px; }
   #theme-control { min-width: 44px; }
 }
 .course-row .breadcrumbs a:focus-visible { outline-offset: -2px; }
+
+/* Optional Chapter 8–9 tables use labelled, focusable horizontal regions
+   so recorded fields remain legible without page-level overflow. */
+#interleaving-table, #shared-update-table, #protection-table { min-width: 32rem; }
+#single-owner-table, #synchronization-table { min-width: 44rem; }
+#semaphore-count-table, #synchronization-state-table, #mutex-record-table { min-width: 30rem; }
