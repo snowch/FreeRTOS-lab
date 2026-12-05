@@ -25,7 +25,9 @@ async function download(page,id,extension,sourceHash){
 }
 async function readIdentity(page){
     const entries=await page.locator('#firmware-identity > dt').evaluateAll(terms=>terms.map(term=>[term.textContent,term.nextElementSibling.textContent]));
-    assert.equal(entries.length,10);
+    assert.deepEqual(entries.map(([name])=>name),['Target','Kernel linked','Console startup',
+        'Submitted C SHA-256','Runtime manifest SHA-256','Board configuration SHA-256',
+        'Build identity SHA-256','ELF SHA-256','UF2 SHA-256','UF2 size','Physical execution']);
     return Object.fromEntries(entries);
 }
 async function waitResult(page){
@@ -103,6 +105,8 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             if(manifestHash)assert.equal(sha(bytes),manifestHash,'All lessons use same asset publication');
             manifest=JSON.parse(bytes.toString('utf8'));manifestHash=sha(bytes);manifestBytes=bytes;
             assert.equal(manifest.pico2.target,'rp2350-riscv');
+            assert.equal(manifest.pico2.consoleStartPolicy,'wait-for-usb-cdc-dtr');
+            for(const profile of ['actual','model'])assert.equal(manifest.pico2.profiles[profile].consoleStartPolicy,manifest.pico2.consoleStartPolicy);
             assert.deepEqual(manifest.pico2.pins,expectedPins,'Pinned physical SDK/port/compiler build inputs');
             assert.equal(manifest.pico2.profiles.actual.kernelLinked,true);
             assert.equal(manifest.pico2.profiles.model.kernelLinked,false);
@@ -137,6 +141,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
                 assert.equal(fields['Submitted C SHA-256'],sourceHash);
                 assert.equal(fields['Runtime manifest SHA-256'],manifestHash);
                 assert.equal(fields['Board configuration SHA-256'],configHash);
+                assert.equal(fields['Console startup'],'Connect USB serial (DTR) to begin');
                 assert.equal(fields['Build identity SHA-256'],buildHash);
                 assert.equal(fields['Physical execution'],'Not verified');
                 const uf2=await download(page,'download-uf2','uf2',sourceHash);
@@ -161,6 +166,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
                     writeFile(join(dest,'receipt.json'),JSON.stringify({identity,sourceHash,configHash,manifestHash,buildHash,target:identity.target,
                         profile:item.profile,kernelLinked:item.profile==='actual',
                         portAssemblySha256:manifest.pico2.profiles[item.profile].portAssemblySha256,
+                        consoleStartPolicy:manifest.pico2.profiles[item.profile].consoleStartPolicy,
                         elfSha256:sha(elf),uf2Sha256:sha(uf2),
                         physicalExecutionVerified:false,observedIdentityFields:fields},null,2)+'\n')
                 ]);
@@ -185,7 +191,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
         const item=matrix[0];await open(item);
         await openDisclosure(page,'firmware-transfer');
         const instructions=await page.locator('#firmware-transfer').textContent();
-        for(const phrase of [/BOOTSEL/,/USB host\/OTG/,/file manager/,/If it mounts/,/does not flash the board directly/,/not verified/])
+        for(const phrase of [/BOOTSEL/,/USB host\/OTG/,/file manager/,/If it mounts/,/does not flash the board directly/,/not verified/,/DTR asserted/,/with no timeout/,/wait indefinitely/,/does not replay old output/,/without holding BOOTSEL/])
             assert.match(instructions,phrase,'Truthful Android BOOTSEL scope');
         const source=await page.locator('#code').inputValue();
         const runtimePath=manifest.pico2.profiles.actual.runtime;
@@ -305,6 +311,29 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             assert.match(result.error,reasons[name],name+' rejected for intended reason');
         }
         assert.equal(invalid.manifest.errorCode,'MANIFEST_MISMATCH');
+        // A self-consistent but unqualified policy must fail closed even
+        // when a direct worker caller hashes the altered manifest itself.
+        for(const [mutate,reason] of [
+            [m=>{delete m.pico2.consoleStartPolicy;},/console start policy mismatch/],
+            [m=>{m.pico2.profiles.actual.consoleStartPolicy='start-immediately';},/Invalid pinned Pico 2 build profile/]
+        ]){
+            const badManifest=structuredClone(manifest);mutate(badManifest);
+            const body=Buffer.from(JSON.stringify(badManifest)),badHash=sha(body);
+            await page.route('**/assets/manifest.json',route=>route.fulfill({status:200,contentType:'application/json',body}));
+            try{
+                const result=await page.evaluate(({root,source,badHash})=>new Promise((resolve,reject)=>{
+                    const worker=new Worker(new URL('pico2-worker.js?v='+badHash,root),{type:'module'});
+                    const timer=setTimeout(()=>{worker.terminate();reject(Error('policy worker timeout'));},15000);
+                    worker.onmessage=({data})=>{if(data.done){clearTimeout(timer);worker.terminate();resolve(data);}};
+                    worker.onerror=error=>{clearTimeout(timer);worker.terminate();reject(Error(error.message));};
+                    worker.postMessage({protocol:1,runId:2,scenario:'ch1-first-run',mode:'freertos-browser',source,
+                        expectedManifestHash:badHash,baseUrl:root});
+                }),{root:base.href,source,badHash});
+                assert(result.done&&typeof result.error==='string'&&!result.uf2&&!result.elf);
+                assert.match(result.error,reason);
+            }finally{await page.unroute('**/assets/manifest.json');}
+        }
+
         assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
         console.log('PASS Pico 2 board worker integrity/mode/size/diagnostics, Stop/edit stale prevention, Console preservation, 320/390/820/1440, no external compile requests; physical hardware NOT TESTED');
     }finally{context.off('request',observeRequest);await page.close();}

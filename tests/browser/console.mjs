@@ -287,6 +287,9 @@ export async function assertPicoKit(page,base,readZip,draft,profile) {
     assert.equal(manifest.assets['pico2-kit.json'].sha256,createHash('sha256').update(kitBytes).digest('hex'));
     const kit=JSON.parse(kitBytes.toString('utf8'));
     assert.equal(kit.schema,1);
+    assert.equal(kit.consoleStartPolicy,'wait-for-usb-cdc-dtr');
+    assert.match(kit.files['README.md'],/without a timeout/);
+    assert.equal(typeof kit.files['tests/firmware/verify_console_gate.py'],'string');
     for(const name of ['README.md','build.sh','firmware/pico2/lesson/CMakeLists.txt',
         'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h',
         'tools/build-pico2-lesson.sh','runtime/rv32/model/lab_model.h']) {

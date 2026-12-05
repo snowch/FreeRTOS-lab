@@ -8,6 +8,10 @@
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
 
+#if PICO_STDIO_USB_CONNECTION_WITHOUT_DTR != 0 || PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS != 0
+#error "Console lessons require CDC DTR and the board-owned start gate"
+#endif
+
 #ifdef LAB_ACTUAL
 bi_decl(bi_program_description("FreeRTOS Lab actual single-core kernel lesson"));
 #else
@@ -90,14 +94,19 @@ int main(void)
     restore_interrupts(lab_initial_irq_state);
 #endif
     stdio_init_all();
-    /* Give the host a chance to open the USB CDC serial port before the
-       finite lesson begins. This is before scheduler start/model timing.
-       No external hardware or wiring is required. */
-    absolute_time_t deadline = make_timeout_time_ms(15000);
-    while (!stdio_usb_connected() && !time_reached(deadline)) {
-        /* Before the scheduler starts, don't use an SDK RTOS-aware sleep. */
-        busy_wait_ms(20);
-    }
+    /* Console-lesson start policy: wait indefinitely for a terminal
+       asserting CDC DTR before starting the finite lesson. Keep this
+       entirely before scheduler start/model timing; raw SDK waits do
+       not depend on a running scheduler. A short post-attach settling
+       interval follows the SDK's 50 ms guidance, then recheck DTR.
+       A disconnected terminal returns to waiting; no timeout bypass.
+       Future headless hardware activities need a separate start policy. */
+    do {
+        while (!stdio_usb_connected()) {
+            busy_wait_ms(20);
+        }
+        busy_wait_ms(50);
+    } while (!stdio_usb_connected());
     (void)lesson_main();
     /* Standalone model main returns. Keep USB alive afterwards. For an
        actual lesson the scheduler normally never returns to this wrapper. */

@@ -13,7 +13,7 @@ FILES = (
     "firmware/pico2/lesson/README.md", "runtime/rv32/model/lab_model.h",
     "tools/prepare-pico2-build.sh", "tools/build-pico2-lesson.sh",
     "tools/pico2-lesson-build-env.sh", "tools/package-pico2-lesson.py",
-    "tests/firmware/verify_lesson.py", "tests/firmware/verify_artifacts.py",
+    "tests/firmware/verify_lesson.py", "tests/firmware/verify_artifacts.py", "tests/firmware/verify_console_gate.py",
 )
 PROFILES = {"actual": "Actual FreeRTOS kernel (physical execution unverified)",
             "model": "Standalone C conceptual model (physical execution unverified)"}
@@ -29,7 +29,7 @@ def kit():
     files = {path: (ROOT / path).read_text() for path in FILES}
     files["README.md"] = files["firmware/pico2/lesson/README.md"]
     files["build.sh"] = BUILD
-    return {"schema": 1, "files": files, "profiles": PROFILES}
+    return {"schema": 1, "files": files, "profiles": PROFILES, "consoleStartPolicy": "wait-for-usb-cdc-dtr"}
 
 
 def write_project_zip(destination, source, profile):

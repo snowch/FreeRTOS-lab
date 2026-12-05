@@ -122,3 +122,19 @@ assembly correction. At this candidate stage the patched physical board
 result remains pending; build or disassembly evidence is not physical
 execution evidence. Hardware timing and full course compatibility remain
 unverified.
+
+## Console attachment before finite lessons (#36)
+
+The actual and model board targets use the shared console-lesson
+start policy `wait-for-usb-cdc-dtr`. The fixed native adapter waits
+for a CDC terminal before entering `lesson_main`, polls with the SDK
+raw timer and rechecks DTR after a 50 ms settling interval. The previous
+15-second boot deadline is removed; connecting before scheduler/model
+start prevents a finite capture from expiring while the user is still
+opening the terminal. Reconnecting after a completed run does not
+replay the old report. An OS/terminal that does not assert DTR may
+leave the board waiting indefinitely. The browser run remains
+independent and does not wait for USB. See the firmware source README
+for the same policy on the native Arm export. Physical confirmation of
+this release is still required; the startup gate is verified statically
+against actual ELF machine code.

@@ -478,7 +478,7 @@ def landing(chapters: list[dict], total: int) -> str:
 <p class="eyebrow">{total} lessons · {len(chapters)} chapters · Active development</p>
 <h1>FreeRTOS Lab</h1>
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
-<p>Prerequisites: basic C. No previous RTOS experience needed. All browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser.</p>
+<p>Prerequisites: basic C. No previous RTOS experience needed. All browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser. After flashing, open the board’s USB serial terminal to start its console lesson.</p>
 <div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a><span class="hint" id="landing-progress">0 of {total} lessons marked complete</span></div>
 <div class="chapter-jumps">{"".join(jumps)}</div>
 </section>

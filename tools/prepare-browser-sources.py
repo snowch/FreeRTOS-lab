@@ -174,10 +174,13 @@ for token in ('actual','model'):
         raise ValueError('Pico 2 profile/config binding mismatch')
     if profile.get('portAssemblySha256') != (board_rv32_pins['portPatch']['patchedSha256'] if token == 'actual' else None):
         raise ValueError('Pico 2 profile/port source binding mismatch')
+    if profile.get('consoleStartPolicy') != 'wait-for-usb-cdc-dtr':
+        raise ValueError('Pico 2 console start policy mismatch')
     pico2_profiles[token] = profile
 board_pins = json.loads(Path('firmware/pico2/pins.json').read_text())
 pico2 = {
     'target':'rp2350-riscv',
+    'consoleStartPolicy':'wait-for-usb-cdc-dtr',
     'pins':{
         'sdkRevision':board_pins['sdk']['commit'],
         'tinyusbRevision':board_pins['tinyusb']['commit'],

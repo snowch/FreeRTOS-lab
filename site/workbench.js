@@ -443,6 +443,7 @@ function firmwareProfileDescriptor() {
   const config = board?.profiles?.[profile];
   const prefix = 'pico2-rv32/' + profile + '/';
   if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
+      board.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || config?.consoleStartPolicy !== board.consoleStartPolicy ||
       !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
       !config || !validSha256(config.configSha256) || config.kernelLinked !== (profile === 'actual') ||
       config.configPath !== (profile === 'actual' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
@@ -534,6 +535,7 @@ function showFirmwareDetails(receipt) {
   for (const [label, value] of [
     ['Target', 'Pico 2 / RP2350 RISC-V'],
     ['Kernel linked', identity.profile === 'actual' ? 'Yes' : 'No — standalone concept model'],
+    ['Console startup', 'Connect USB serial (DTR) to begin'],
     ['Submitted C SHA-256', identity.sourceHash],
     ['Runtime manifest SHA-256', identity.manifestHash],
     ['Board configuration SHA-256', identity.configHash],
@@ -624,7 +626,7 @@ async function buildFirmware() {
           Object.entries(identity).every(([key, value]) => receiptIdentity[key] === value);
         if (!sameIdentity || data.buildHash !== buildHash || data.target !== FIRMWARE_TARGET || data.profile !== profile ||
             data.sourceHash !== sourceHash || data.configHash !== config.configSha256 || data.manifestHash !== manifestHash ||
-            data.kernelLinked !== (profile === 'actual') || data.physicalExecutionVerified !== false ||
+            data.kernelLinked !== (profile === 'actual') || data.consoleStartPolicy !== config.consoleStartPolicy || data.physicalExecutionVerified !== false ||
             !Number.isSafeInteger(data.entry) || data.entry % 2 !== 0 || data.entry < 0x10000000 || data.entry >= 0x10400000 ||
             !Number.isSafeInteger(data.loadedBytes) || data.loadedBytes <= 0 || data.loadedBytes > 4 * 1024 * 1024 ||
             !(elf instanceof Uint8Array) || elf.length === 0 || elf.length > MAX_FIRMWARE_ELF_BYTES ||
@@ -638,7 +640,7 @@ async function buildFirmware() {
         }
         stopFirmwareTask();
         firmwareResult = {...data, source, identity};
-        ui['firmware-status'].textContent = 'Firmware built for the current draft. Download the UF2 and copy it to Pico 2. Physical execution is not verified.';
+        ui['firmware-status'].textContent = 'Firmware built for the current draft. Download the UF2 and copy it to Pico 2, then connect USB serial to begin. Physical execution is not verified.';
         showFirmwareDiagnostics(data.diagnostics);
         showFirmwareDetails(firmwareResult);
         updateRunnerState();
@@ -686,7 +688,7 @@ async function picoBundle() {
       throw new Error('Pico 2 kit integrity check failed. Retry loading the matching release.');
     }
     const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
-    if (kit.schema !== 1 || !kit.files || typeof kit.files !== 'object' || Array.isArray(kit.files) || !kit.profiles || !Object.hasOwn(kit.profiles, profile)) throw new Error('Unsupported Pico 2 kit');
+    if (kit.schema !== 1 || kit.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || !kit.files || typeof kit.files !== 'object' || Array.isArray(kit.files) || !kit.profiles || !Object.hasOwn(kit.profiles, profile)) throw new Error('Unsupported Pico 2 kit');
     const entries = Object.entries(kit.files);
     if (entries.some(([name,value]) => typeof value !== 'string' || name.startsWith('/') || name.includes('\\') ||
         name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))

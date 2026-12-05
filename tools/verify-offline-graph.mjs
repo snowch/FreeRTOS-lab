@@ -38,7 +38,7 @@ const sourceKitFiles = ['README.md','build.sh','firmware/pico2/lesson/README.md'
   'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/pins.json',
   'firmware/pico2/FreeRTOSConfig.h','firmware/pico2/THIRD_PARTY.md','runtime/rv32/model/lab_model.h',
   'tools/build-pico2-lesson.sh','tools/pico2-lesson-build-env.sh','tools/prepare-pico2-build.sh','tools/package-pico2-lesson.py',
-  'tests/firmware/verify_lesson.py','tests/firmware/verify_artifacts.py'];
+  'tests/firmware/verify_lesson.py','tests/firmware/verify_artifacts.py','tests/firmware/verify_console_gate.py'];
 
 // Generated markup uses quoted attributes. Scan fetch-capable attributes in
 // all tags, not just script/link/img; source sets and forms are unnecessary in
@@ -156,6 +156,7 @@ export async function verifyLearnerGraph({names,read}) {
 
   const board=runtime.pico2;
   if(!object(board)||board.target!=='rp2350-riscv'||!object(board.profiles)||!object(board.scenarios)) fail('invalid board manifest');
+  if(board.consoleStartPolicy!=='wait-for-usb-cdc-dtr') fail('board console start policy mismatch');
   const patch=board.pins?.portPatch;
   // This closure validator applies only to the current release; retained
   // immutable releases can legitimately predate this repair.
@@ -166,6 +167,7 @@ export async function verifyLearnerGraph({names,read}) {
   for(const id of ['actual','model']) {
     const profile=board.profiles[id];
     if(!object(profile) || profile.kernelLinked!==(id==='actual')) fail('invalid board profile '+id);
+    if(profile.consoleStartPolicy!==board.consoleStartPolicy) fail('board console start policy mismatch '+id);
     for(const [field,filename] of [['headers','headers.json'],['runtime','runtime.o'],['script','runtime.ld']]) {
       if(profile[field]!=='pico2-rv32/'+id+'/'+filename) fail('board profile path mismatch '+id+' '+field);
       needAsset(profile[field]);
@@ -178,7 +180,7 @@ export async function verifyLearnerGraph({names,read}) {
   for(const [scenario, mode] of Object.entries(board.scenarios))
     if(!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode) fail('board scenario mismatch '+scenario);
   const kit=await jsonFile('assets/pico2-kit.json');
-  if(kit.schema!==1||!object(kit.files)||!object(kit.profiles)||!own(kit.profiles,'actual')||!own(kit.profiles,'model')) fail('invalid native source export kit');
+  if(kit.schema!==1||kit.consoleStartPolicy!==board.consoleStartPolicy||!object(kit.files)||!object(kit.profiles)||!own(kit.profiles,'actual')||!own(kit.profiles,'model')) fail('invalid native source export kit');
   for(const name of sourceKitFiles) if(!textMember(kit.files,name)) fail('missing native source export member '+name);
 
   const inventory=await jsonFile('course-inventory.json');

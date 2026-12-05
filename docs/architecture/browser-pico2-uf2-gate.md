@@ -68,3 +68,27 @@ Source archives are available through the published Pico 2 firmware sources
 and provenance link; the large GCC source archive is split into deterministic
 parts with reassembly hashes. These are optional compliance downloads and
 are never loaded as part of the learner's build.
+
+## Console lesson startup policy
+
+The current Pico 2 console lesson target (actual kernel or standalone
+model, and the optional native Arm source project) waits for USB CDC DTR
+before entering the learner program, without a timeout. The shared board
+wrapper uses a raw SDK 20 ms poll, a short raw 50 ms post-connect settling
+interval, and rechecks DTR before calling the unchanged learner entry.
+The SDK built-in initialization wait is disabled and DTR is required.
+This gate precedes scheduler start and model timing; it does not block
+trace hooks, callbacks, tasks or interrupts and does not change browser
+emulated execution. The manifest/profile policy token
+`wait-for-usb-cdc-dtr` and artifact receipt bind the current release's
+behavior. A terminal that never attaches leaves the board waiting; a
+future headless hardware activity requires a separately qualified start
+policy. Once the finite lesson begins, a disconnect does not restart or
+replay its output. Reset without BOOTSEL and reconnect the serial terminal
+to rerun.
+
+This addresses the observed late terminal-attachment problem without
+claiming reliable physical enumeration or capture: actual board behavior
+still requires a physical run with the exact firmware. A successful UF2
+build and the independent static ELF gate checks do not prove physical
+timing or Android USB behavior.

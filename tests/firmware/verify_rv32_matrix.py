@@ -45,6 +45,9 @@ def verify_matrix(args):
     manifest = json.loads(manifest_bytes)
     board = manifest["pico2"]
     require(board["target"] == "rp2350-riscv", "unexpected board firmware target")
+    require(board["consoleStartPolicy"] == "wait-for-usb-cdc-dtr" and all(
+            board["profiles"][profile]["consoleStartPolicy"] == board["consoleStartPolicy"]
+            for profile in ("actual", "model")), "board console start policy mismatch")
     common = json.loads((ROOT / "firmware/pico2/pins.json").read_text())
     rv32 = json.loads((ROOT / "firmware/pico2/browser-rv32/pins.json").read_text())
     pins = {"sdkRevision": common["sdk"]["commit"], "tinyusbRevision": common["tinyusb"]["commit"],
@@ -92,6 +95,9 @@ def verify_matrix(args):
                     receipt["manifestHash"] == manifest_hash, "board build hash or provenance mismatch")
             require(receipt["kernelLinked"] is (profile == "actual") and
                     receipt["physicalExecutionVerified"] is False, "invalid build-only profile metadata")
+            require(receipt["consoleStartPolicy"] == board["consoleStartPolicy"] and
+                    receipt["observedIdentityFields"]["Console startup"] == "Connect USB serial (DTR) to begin",
+                    "browser receipt console start policy mismatch")
             require(receipt["portAssemblySha256"] == board["profiles"][profile]["portAssemblySha256"],
                     "browser matrix receipt port assembly pin mismatch")
             require(receipt["target"] == "rp2350-riscv" and receipt["profile"] == profile,
@@ -131,6 +137,8 @@ def verify_matrix(args):
                         native_receipt["kernelRevision"] == (pins["kernelRevision"] if profile == "actual" else None) and
                         native_receipt["communityPortRevision"] == (pins["communityPortRevision"] if profile == "actual" else None),
                         "native candidate pin/mode metadata mismatch")
+                require(native_receipt["consoleStartPolicy"] == board["consoleStartPolicy"],
+                        "native receipt console start policy mismatch")
                 require(native_receipt["portAssemblySha256"] == board["profiles"][profile]["portAssemblySha256"],
                         "native receipt port assembly pin mismatch")
                 native_profile = json.loads((native / "profile.json").read_text())
