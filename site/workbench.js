@@ -319,7 +319,7 @@ function render(data, source, scenario, localSourceHash) {
     });
     table.append(body);
     wrap.append(table);
-    ui.result.append(wrap);
+    ui.result.append(element('p', 'Scroll the table horizontally to see every column.', 'hint'), wrap);
   }
   const details = element('details', '');
   details.append(element('summary', 'Run identity and elapsed browser timings'), detailList(data, localSourceHash));

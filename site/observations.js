@@ -195,7 +195,7 @@
       const wrap = el('div', '', 'table-scroll job-scroll');
       wrap.tabIndex = 0; wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', 'Scrollable job results table');
       wrap.append(table);
-      section.append(wrap);
+      section.append(el('p', 'Scroll the table horizontally to see every column.', 'hint'), wrap);
     }
     container.append(section);
   }
@@ -325,7 +325,7 @@
       }
     }
     wrap.append(graphic);
-    section.append(wrap);
+    section.append(el('p', 'Scroll the timeline horizontally if needed, or use the marker selector below.', 'hint'), wrap);
     const selection = el('div', '', 'field timeline-selection');
     const selectLabel = el('label', 'Select a timeline marker');
     selectLabel.htmlFor = selector.id;
