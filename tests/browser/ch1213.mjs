@@ -233,6 +233,10 @@ export async function runCh1213Tests(browser,base){
         await incomplete(editDefines(source,{WORKER_PRIORITY:4}),{assertion:true});
         await incomplete(source.replace('lab_event(135, 0, tick, woken != pdFALSE);','lab_event(135, 0, tick, 0);'));
         await incomplete(source.replace('lab_event(132, 0, tick, 2);','lab_event(132, 0, tick, 3);'));
+        const lowWake=editDefines(source,{WORKER_PRIORITY:1});
+        await incomplete(lowWake.replace('lab_event(137, 1, work.returned, work.count);','lab_event(137, 1, 2, work.count);'));
+        await incomplete(lowWake.replace('lab_event(61, (unsigned)worker_handle, s->tick, (unsigned)s->state);','lab_event(61, (unsigned)worker_handle, s->tick, s->tick == 3 ? eBlocked : (unsigned)s->state);'));
+        await incomplete(source.replace('lab_event(141, 2, iterations, background_reached);','lab_event(141, 2, 1000000, 1);'));
         await open(12,ch12[1],'isr-deferred-summary');
         await variants([[{},2,3],[{QUEUE_DEPTH:3},3,3],[{BURST_COUNT:2},2,2],[{QUEUE_DEPTH:1},1,3],[{BURST_COUNT:1,QUEUE_DEPTH:3},3,1]],isrQueueOracle);
         await incomplete(editDefines(source,{QUEUE_DEPTH:4}),{assertion:true});
@@ -254,6 +258,11 @@ export async function runCh1213Tests(browser,base){
             const observed=await variants(cases,end=>timerLoadOracle(end,p),p);selectedResults.push(observed);
             await setupIdentity(p);
         }
+        await choose(DAEMON1);
+        await incomplete(source.replace('lab_event(154, id->id, callback_tick, callback_in_daemon);','lab_event(154, id->id, 3, callback_in_daemon);'));
+        await choose(DAEMON3);
+        await incomplete(source.replace('lab_event(158, 4, worker_return, worker_value);','lab_event(158, 4, 3, worker_value);'));
+        await incomplete(source.replace('lab_event(159, 3, background_iterations, background_reached);','lab_event(159, 3, 2000000, 1);'));
         assert.equal(selectedResults[0][0].sourceHash,selectedResults[1][0].sourceHash);for(const field of ['configHash','buildHash','elfHash','stdout'])assert.notEqual(selectedResults[0][0][field],selectedResults[1][0][field],field+' reflects genuine selected timer preset');
         // Same current draft fixed-board artifact survives profile selection;
         // a new source edit must invalidate it, without altering emulator data.
