@@ -130,6 +130,16 @@ for edit in 0 1; do
   run_bounded 10s "$build/liveness-overload" | grep -Fx "PASS: native length-one policy=$edit; accepted=$((3+2*edit)); copied received=1,$((2+2*edit)),5; missing=2"
 done
 
+# Explicitly enabled static allocation and returning malloc-failed hook for
+# the memory fixture only. Host stack metrics are not an RV32 reference.
+for static in 0 1; do
+  for depth in 4 6; do
+    compile memory-discipline memory-discipline -DUSE_STATIC="$static" -DDEPTH="$depth" \
+      -DconfigSUPPORT_STATIC_ALLOCATION=1 -DconfigKERNEL_PROVIDED_STATIC_MEMORY=1 -DconfigUSE_MALLOC_FAILED_HOOK=1
+    run_bounded 10s "$build/memory-discipline" | grep -Fx "PASS: native memory static=$static depth=$depth; copied queue/delete, heap delta/restore, bounded NULL/hook/recovery, low-water and actual heap stats"
+  done
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"
