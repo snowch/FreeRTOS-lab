@@ -33,9 +33,12 @@ try {
                 if(board&&r.elf){r.elf=Array.from(r.elf);r.uf2=Array.from(r.uf2);}resolve(r);};
             w.onerror=e=>{clearTimeout(timer);w.terminate();reject(Error(e.message));};w.postMessage(req);
         }),{url:new URL((board?'pico2-worker.js':'worker.js')+'?v='+expectedManifestHash,base).href,req,board});
-        assert.equal(result.identity?.sourceHash,digest(code),JSON.stringify(result.error||result.diagnostics));
-        assert.equal(result.identity.manifestHash,expectedManifestHash);
-        assert.equal(result.buildHash,digest(JSON.stringify(result.identity)));
+        const common={sourceHash:digest(code),manifestHash:expectedManifestHash};
+        const identity=board?{protocol:1,target:'rp2350-riscv',scenario,mode:actual,profile:'actual',...common,
+            configHash:manifest.pico2.profiles.actual.configSha256}:
+            {protocol:1,scenario,mode:actual,profileId:profile,...common,configHash:manifest.profiles[profile].configSha256};
+        assert.deepEqual(result.identity,identity,JSON.stringify(result.error||result.diagnostics));
+        assert.equal(result.buildHash,digest(JSON.stringify(identity)));
         if(board){
             assert.equal(result.target,'rp2350-riscv');assert.equal(result.kernelLinked,true);assert.equal(result.physicalExecutionVerified,false);
             const elf=Buffer.from(result.elf),uf2=Buffer.from(result.uf2);
