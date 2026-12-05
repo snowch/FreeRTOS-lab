@@ -76,7 +76,11 @@ export async function runOfflineCourseMatrix(browser,context,base,release,invent
             await openDisclosure(page,'hardware-tools');await openDisclosure(page,'firmware-transfer');const instructions=await page.locator('#firmware-transfer').innerText();assert.match(instructions,/BOOTSEL/);assert.match(instructions,/USB host\/OTG/);assert.match(instructions,/file manager/);assert.match(instructions,/not verified/);
             await openDisclosure(page,'hardware-project-tools');const project=readZip(await download(page,'#download-pico2'));assert.equal(project.get('lesson.c'),edited);assert.equal(project.get('profile.txt'),item.profile+'\n');assert(project.has('build.sh'),'Advanced native source kit is itself available offline');
             const kitBytes=await cachedBytes(page,base,release,'assets/pico2-kit.json');assert.equal(sha(kitBytes),manifest.assets['pico2-kit.json'].sha256);
-            const kit=JSON.parse(kitBytes);assert.equal(kit.consoleStartPolicy,'wait-for-usb-cdc-dtr');assert.deepEqual(Object.keys(kit.profileConfigs).sort(),['actual','actual-memory','model']);
+            const kit=JSON.parse(kitBytes);assert.equal(kit.consoleStartPolicy,'wait-for-usb-cdc-dtr');assert.deepEqual(kit.profileConfigs,{
+                actual:{'firmware/pico2/lesson/FreeRTOSConfig.h':'59c6e8e9055025fd48f336ca4dd01d0ffb31865251a58d7a2fbb0fdb036bfa7b','firmware/pico2/FreeRTOSConfig.h':'ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'},
+                'actual-memory':{'firmware/pico2/lesson/memory/FreeRTOSConfig.h':'b67db8a84a6251b0acf149915df83c9ff645da02531f5dcc5e6be74d28ac86d8','firmware/pico2/FreeRTOSConfig.h':'ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'},
+                model:{'runtime/rv32/model/lab_model.h':'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc'}
+            });
             const kitProfile=kit.profileConfigs[item.profile];assert(Object.keys(kitProfile).length>0,'Selected Arm config exact header paths');
             for(const [path,hash] of Object.entries(kitProfile)){assert.match(hash,/^[a-f0-9]{64}$/);assert(project.has(path),path);assert.equal(sha(project.get(path)),hash,'Selected native Arm source header identity '+path);}
             if(item.id!=='first-run')return;assert.match(project.get('README.md'),/without a timeout/);assert(project.has('tests/firmware/verify_console_gate.py'),'Offline kit includes native gate verifier');

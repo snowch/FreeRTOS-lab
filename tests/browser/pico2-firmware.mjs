@@ -330,7 +330,8 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             [m=>{delete m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue'];},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
             [m=>{m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue']='actual';},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
             [m=>{m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue']='model';},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
-            [m=>{m.pico2.profiles['actual-memory'].staticAllocation=false;},/Invalid pinned Pico 2 build profile/,'ch15-static-or-dynamic-queue']
+            [m=>{m.pico2.profiles['actual-memory'].staticAllocation=false;},/Invalid pinned Pico 2 build profile/,'ch15-static-or-dynamic-queue'],
+            [m=>{m.pico2.profiles['actual-memory'].configSha256=m.pico2.profiles.actual.configSha256;},/Invalid pinned Pico 2 build profile|config integrity/i,'ch15-static-or-dynamic-queue']
         ]){
             const badManifest=structuredClone(manifest);mutate(badManifest);
             const body=Buffer.from(JSON.stringify(badManifest)),badHash=sha(body);
