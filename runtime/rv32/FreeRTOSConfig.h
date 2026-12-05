@@ -21,12 +21,20 @@
 #define configMTIMECMP_BASE_ADDRESS 0x11004000
 #define INCLUDE_vTaskDelay 1
 #define INCLUDE_vTaskSuspend 1
+#define INCLUDE_vTaskDelete 1
+#define INCLUDE_eTaskGetState 1
+#define INCLUDE_xTaskGetIdleTaskHandle 1
+#define INCLUDE_xTaskGetCurrentTaskHandle 1
 #define INCLUDE_uxTaskPriorityGet 1
 #define configISR_STACK_SIZE_WORDS 256
 #ifndef __ASSEMBLER__
 void lab_switch(const void *, unsigned, unsigned);
+void lab_create(const void *, unsigned, unsigned);
+void lab_delete(const void *, unsigned, unsigned);
 void lab_assert(unsigned);
 #define configASSERT(x) do { if (!(x)) lab_assert(__LINE__); } while (0)
 #define traceTASK_SWITCHED_IN() lab_switch(pxCurrentTCB, xTickCount, pxCurrentTCB->uxPriority)
+#define traceTASK_CREATE(tcb) lab_create((tcb), xTickCount, (tcb)->uxPriority)
+#define traceTASK_DELETE(tcb) lab_delete((tcb), xTickCount, (tcb)->uxPriority)
 #endif
 #endif

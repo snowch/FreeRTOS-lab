@@ -3,6 +3,36 @@ const RAM_BASE=0x80000000;
 const RAM_BYTES=1048576;
 const STEP_LIMIT=1000000;
 const port='kernel112/portable/GCC/RISC-V';
+const PROFILES=Object.freeze({
+    'freertos-browser': {
+        mode:'FreeRTOS (browser)', timeDomain:'virtual FreeRTOS ticks / emulated steps',
+        configPath:'/FreeRTOSConfig.h',
+        objects:['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
+    },
+    'concept-model': {
+        mode:'Concept model', timeDomain:'logical model slots (not emulator steps or kernel ticks)',
+        configPath:'/model/lab_model.h',
+        objects:['model_start.o','model_support.o']
+    }
+});
+function selectProfile(manifest,data) {
+    // Older actual-only callers may omit mode, but no request can switch
+    // execution domains by changing a scenario label or manifest receipt.
+    const modeToken=data.mode===undefined?'freertos-browser':data.mode;
+    if(typeof modeToken!=='string'||!Object.hasOwn(PROFILES,modeToken))
+        throw Error('Unsupported execution mode');
+    const scenario=typeof data.scenario==='string'?data.scenario:'';
+    if(!Object.hasOwn(manifest.scenarios||{},scenario)||manifest.scenarios[scenario]!==modeToken)
+        throw Error('Scenario/mode mismatch: select a scenario in the requested execution mode');
+    const profile=manifest.profiles?.[modeToken];
+    const expected=PROFILES[modeToken];
+    if(!profile||profile.mode!==expected.mode||profile.timeDomain!==expected.timeDomain||
+        profile.configPath!==expected.configPath||
+        !/^[a-f0-9]{64}$/.test(profile.configSha256)||
+        JSON.stringify(profile.objects)!==JSON.stringify(expected.objects))
+        throw Error('Invalid or unsupported profile in asset manifest');
+    return {modeToken,scenario,profile};
+}
 const diagnostics=[];
 function log(line) {
     if(diagnostics.length<300)diagnostics.push(String(line).slice(0,1000));
@@ -88,9 +118,11 @@ self.onmessage=async({data})=>{
             return;
         }
         const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));
-        if(manifest.version!==1)throw Error('Unsupported asset manifest');
+        if(manifest.version!==2)throw Error('Unsupported asset manifest');
+        const {modeToken,scenario,profile}=selectProfile(manifest,data);
+        const kernelLinked=modeToken==='freertos-browser';
         const [sourcesBytes,compilerBytes,linkerBytes,emulatorBytes,...objects]=await Promise.all(
-            ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...manifest.objects]
+            ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...profile.objects]
                 .map(n=>checkedAsset(manifest,n))
         );
         const [createTcc,createLd]=await Promise.all(
@@ -99,21 +131,30 @@ self.onmessage=async({data})=>{
         if(await sha256(await fetchBytes('worker.js?v='+manifestHash))!==manifest.workerSha256)
             throw Error('Worker version does not match the generated manifest');
         const sources=JSON.parse(new TextDecoder().decode(sourcesBytes));
+        if(typeof sources[profile.configPath]!=='string'||
+            await sha256(new TextEncoder().encode(sources[profile.configPath]))!==profile.configSha256)
+            throw Error('Fixed execution profile configuration integrity failure');
         const sourceHash=await sha256(new TextEncoder().encode(data.source));
-        const scenario=typeof data.scenario==='string'?data.scenario:'custom';
         // Full identity includes exact source, immutable config, and all generated
         // compiler, port, kernel, emulator and runtime identities. ELF hash is
         // separate because equivalent source may produce the same machine code.
-        const identity={protocol:PROTOCOL,scenario,sourceHash,manifestHash,configHash:manifest.configSha256};
+        const identity={protocol:PROTOCOL,scenario,mode:modeToken,sourceHash,manifestHash,configHash:profile.configSha256};
         const buildHash=await sha256(new TextEncoder().encode(JSON.stringify(identity)));
         const loaded=performance.now();
         const toolOptions={noInitialRun:true,print:log,printErr:log};
         const compiler=await createTcc({...toolOptions,wasmBinary:compilerBytes});
         for(const [name,text] of Object.entries(sources)) {
-            if(name.endsWith('.h'))write(compiler.FS,name,text);
+            // A conceptual model is not an alternate fake FreeRTOS port:
+            // the actual kernel API/config headers are absent from its FS.
+            const shared=name.startsWith('/headers/');
+            const actual=kernelLinked&&(name==='/FreeRTOSConfig.h'||name.startsWith('/kernel112/'));
+            const model=!kernelLinked&&name==='/model/lab_model.h';
+            if(name.endsWith('.h')&&(shared||actual||model))write(compiler.FS,name,text);
         }
         write(compiler.FS,'/main.c',data.source);
-        let status=compiler.callMain(['-nostdinc','-I/headers','-I/','-I/kernel112/include','-I/'+port,'-c','/main.c','-o','/main.o']);
+        const includes=kernelLinked?['-I/headers','-I/','-I/kernel112/include','-I/'+port]
+            :['-I/headers','-I/model'];
+        let status=compiler.callMain(['-nostdinc',...includes,'-c','/main.c','-o','/main.o']);
         if(status)throw Error('Compiler exited '+status);
         const object=Uint8Array.from(compiler.FS.readFile('/main.o'));
         const od=new DataView(object.buffer,object.byteOffset,object.byteLength);
@@ -123,10 +164,10 @@ self.onmessage=async({data})=>{
         send({progress:'main.c'});
         const linker=await createLd({...toolOptions,wasmBinary:linkerBytes});
         write(linker.FS,'/image.ld',sources['/image.ld']);
-        manifest.objects.forEach((name,i)=>write(linker.FS,'/'+name,objects[i]));
+        profile.objects.forEach((name,i)=>write(linker.FS,'/'+name,objects[i]));
         write(linker.FS,'/main.o',object);
         status=linker.callMain(['-melf32lriscv','--no-relax','--require-defined=_start','--require-defined=main',
-            '-T','/image.ld','-o','/out.elf',...manifest.objects.map(n=>'/'+n),'/main.o']);
+            '-T','/image.ld','-o','/out.elf',...profile.objects.map(n=>'/'+n),'/main.o']);
         if(status)throw Error('Linker exited '+status);
         const elf=Uint8Array.from(linker.FS.readFile('/out.elf'));
         const elfHash=await sha256(elf);
@@ -142,10 +183,13 @@ self.onmessage=async({data})=>{
         const events=new Uint32Array(e.memory.buffer,e.events_ptr(),e.events_count()*4);
         const rows=[];
         for(let i=0;i<events.length;i+=4)rows.push(Array.from(events.slice(i,i+4)));
+        if(!kernelLinked&&rows.some(row=>[1,41,42].includes(row[0])))
+            throw Error('Concept model emitted a reserved kernel hook kind; no valid model trace is available');
         send({
-            done:true, buildHash,elfHash,identity,sourceHash,configHash:manifest.configSha256,
-            mode:'FreeRTOS (browser)', timeDomain:'virtual FreeRTOS ticks / emulated steps',
-            kernelRevision:manifest.kernelRevision,emulatorRevision:manifest.emulatorRevision,
+            done:true, buildHash,elfHash,identity,sourceHash,configHash:profile.configSha256,
+            mode:profile.mode, modeToken, timeDomain:profile.timeDomain,
+            kernelLinked, linkedObjects:profile.objects,
+            kernelRevision:kernelLinked?manifest.kernelRevision:null,emulatorRevision:manifest.emulatorRevision,
             traceSchemaVersion:1, events:rows, status:result,error:e.emulator_error(),
             stepCount:e.emulator_steps(),stepLimit:STEP_LIMIT,eventLimit:4096,
             truncated:e.emulator_error()===3, cause:e.emulator_mcause()>>>0,

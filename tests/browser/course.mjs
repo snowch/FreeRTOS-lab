@@ -5,12 +5,14 @@ import {inflateRawSync} from 'node:zlib';
 
 const SHA = data => createHash('sha256').update(data).digest('hex');
 const LESSONS = ['first-run', 'two-task-timeline', 'meeting-deadlines'];
+const CH2 = ['polling-superloop','nonblocking-state-machine','cooperative-dispatch','waiting-with-tasks'];
+const CH3 = ['task-entry-and-parameters','task-state-and-idle','suspend-resume-delete','busy-wait-or-block'];
 const scenarioOf = id => 'ch1-' + id;
 const rows = (result, kind) => result.events.filter(event => event[0] === kind);
 
 // Read the ordinary ZIP central directory. Accept stored or deflated files;
 // verify real archive contents, not only a download's suggested filename.
-function readZip(buffer) {
+export function readZip(buffer) {
     let end = buffer.length - 22;
     while (end >= Math.max(0, buffer.length - 65557) && buffer.readUInt32LE(end) !== 0x06054b50) end--;
     assert(end >= 0 && buffer.readUInt32LE(end) === 0x06054b50, 'ZIP end record');
@@ -105,9 +107,12 @@ export async function runCourseTests(browser, base) {
         assert.equal(baseline('first-run'), baseline('two-task-timeline'), 'Two lessons intentionally seed the same application');
         const verifyIdentity = (result, source, scenario) => {
             assert.equal(result.mode, 'FreeRTOS (browser)');
+            assert.equal(result.modeToken, 'freertos-browser');
+            assert.equal(result.kernelLinked,true);
+            assert.deepEqual(result.linkedObjects,manifest.profiles['freertos-browser'].objects);
             assert.equal(result.kernelRevision, '0adc196d4bd52a2d91102b525b0aafc1e14a2386');
             const identity = {
-                protocol:1, scenario, sourceHash:SHA(source),
+                protocol:1, scenario, mode:'freertos-browser', sourceHash:SHA(source),
                 manifestHash:SHA(manifestBytes), configHash:SHA(bundle['/FreeRTOSConfig.h'])
             };
             assert.deepEqual(result.identity, identity);
@@ -132,7 +137,7 @@ export async function runCourseTests(browser, base) {
         assert(hrefs.includes(local('playground/')), 'Landing has playground link');
         assert(hrefs.includes(local('experiment/')), 'Landing retains experiment link');
         const lessonHrefs = [...new Set(hrefs.filter(href => /^\d+\/[^/]+\/$/.test(href.slice(local('chapters/').length)) && href.startsWith(local('chapters/'))))].sort();
-        assert.deepEqual(lessonHrefs, LESSONS.map(lessonURL).sort(), 'Only three implemented lesson routes');
+        assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/'))].sort(), 'Exactly eleven implemented lesson routes');
         // Use actual href (not text) to follow the canonical lesson route.
         const anchorIndex = hrefs.indexOf(lessonURL('first-run'));
         await page.locator('a[href]').nth(anchorIndex).click();
@@ -218,6 +223,7 @@ export async function runCourseTests(browser, base) {
         for(const name of ['FreeRTOSConfig.h','start.S','support.c','image.ld'])
             assert.equal(zip.get(name),bundle['/'+name],'ZIP contains exact fixed setup: '+name);
         assert.equal(zip.get('kernel112/include/FreeRTOS.h'),bundle['/kernel112/include/FreeRTOS.h']);
+        assert(![...zip.keys()].some(name=>name.startsWith('model/')),'Actual setup archive excludes model files');
         assert.deepEqual(JSON.parse(zip.get('runtime-manifest.json')),manifest);
         assert(zip.get('README.txt')?.length>0);
         const [cDownload] = await Promise.all([
@@ -455,7 +461,8 @@ export async function runCourseTests(browser, base) {
         const legend=await page.locator('#result').innerText();
         assert.match(legend,/TCB means task control block/i);
         assert.match(legend,/Effective priority is the priority currently used by the scheduler/i);
-        assert.match(legend,/Other switch-ins have no sensor\/status mapping/i);
+        assert.match(legend,/Other switch-ins have no application task-handle mapping/i);
+        assert.match(legend,/An address can be reused: lifetime numbers follow observed kernel creation\/deletion records/i);
         assert.match(legend,/idle task/i);
         await edit(first+'\n#error narrow_screen_diagnostic\n');
         assert(await inspectLink.isHidden(),'Edit invalidates result jump');

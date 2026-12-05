@@ -4,8 +4,8 @@ This is an evidence ledger, not a promise that every FreeRTOS feature works in e
 
 | Mode | Meaning | Current status |
 | --- | --- | --- |
-| Concept model | Original teaching rule set, not FreeRTOS; explicit assumptions | Planned; no model chapter implemented |
-| FreeRTOS (browser) | Actual edited learner C compiled and linked locally; pinned actual kernel/port executed by a WASM CPU emulator | Qualified initial public profile (#2, exact deployed dc51824; full CI 47513693455) |
+| Concept model | Original teaching rule set, not FreeRTOS; explicit assumptions | Standalone original C model profile, locally qualified in #10 probes; exact chapter/public verification pending |
+| FreeRTOS (browser) | Actual edited learner C compiled and linked locally; pinned actual kernel/port executed by a WASM CPU emulator | Qualified initial public profile (#2, exact deployed dc51824; full CI 47513693455); #10 lifecycle config extension locally exercised, exact public requalification pending |
 | FreeRTOS (Pico 2) | Actual RP2350 firmware for an identified board/ISA/SDK | Native build candidate compiled and inspected (#5); physical measurements not performed |
 | Recorded hardware trace | Imported external measurements with raw provenance | Planned; no hardware trace data supplied |
 | Native reference | Independent actual POSIX FreeRTOS target for comparing API effects/order | Automated checks merged (#3/#4); not a learner mode or timing calibration |
@@ -19,6 +19,8 @@ The matrix describes the initial emulated target being qualified. “Qualified s
 | Edited freestanding C, RV32 ELF compile/link | Qualified scenario: TinyCC app object + GNU linker WASM + prebuilt kernel runtime. Actual edited reading observed. |
 | Task entry, separate task contexts, retained C locals across blocking | Qualified scenario: two-task starter, queue reference and native counterpart. |
 | Highest-ready-priority preemption, tick-driven equal-priority time slicing | Qualified scenario: real upstream context-switch assembly and emulated machine timer; two lower-priority busy loops, tick 3 wake of high-priority task. |
+| Task creation/deletion hooks, explicit state samples, suspension/resumption and idle/current handles | #10 local actual lifecycle probe; no stale handle or physical memory-reclamation timing claim. Pending exact integrated/public qualification. |
+| Separate conceptual C poll/state-machine/cooperative model | #10 local standalone model profile: two model objects, no FreeRTOS API/header/link, edit and deterministic replay. Logical slots only. Pending exact chapter/public qualification. |
 | Queue create/send/receive and empty queue wakeup | Qualified scenario: real API return values and app checkpoints; not full queue capacity/timeout matrix. |
 | Dynamic allocation, counting semaphore give/take, mutex ownership/inheritance/disinheritance | Qualified scenario: reference assertions and switch hook. No exhaustion or fragmentation claims. |
 | Direct-to-task notification | Qualified scenario: receiver wakeup via `xTaskNotifyGive` and tick-hook `vTaskNotifyGiveFromISR`; not all notification modes. |

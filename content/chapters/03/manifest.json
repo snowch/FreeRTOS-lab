@@ -1,0 +1,236 @@
+{
+  "chapter": 3,
+  "title": "Tasks and lifecycles",
+  "provenance": "Original FreeRTOS Lab monitoring programs, experiments, explanations and assessments. These activities run learner C against the actual pinned FreeRTOS Kernel V11.2.0. API declarations, state enumeration and scheduling behavior refer to https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/task.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c . The fixed single-core RV32 profile uses emulated ticks, not Pico 2 measurements. Application checkpoints and actual kernel creation, selection and deletion hooks are identified separately; state records are samples of eTaskGetState, not continuous state reconstruction.",
+  "lessons": [
+    {
+      "id": "task-entry-and-parameters",
+      "title": "Start two tasks from one function",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "prerequisites": [
+        "waiting-with-tasks"
+      ],
+      "objectives": [
+        "Identify each task's starting argument and actual handle in a complete C program.",
+        "Predict and verify independent accumulator values when one task's initial value, increment or period changes.",
+        "Explain why the object referenced by a task parameter must remain alive and distinguish configured stack depth from measured stack usage."
+      ],
+      "context": "Our monitor now tracks two synthetic channels, A and B. Both need to accumulate a value periodically, but each has its own initial value, increment and period. Instead of writing two nearly identical task functions, the program defines worker once and creates two tasks using that function. Each receives a pointer to a different argument object, and each invocation keeps its own local accumulator: a value to which it repeatedly adds its increment. This is useful whenever several channels have the same processing rule but different settings. Both kinds of trace come from the running program: the accumulator checkpoints report application values, while the kernel hooks record actual task creation and selection. Each application tag (numeric id 1 for A or 2 for B) is mapped to its actual kernel task handle and displayed channel label.",
+      "definitions": [
+        {
+          "term": "Task entry function",
+          "meaning": "The C function where a task begins execution. Several independently created tasks can use the same entry function."
+        },
+        {
+          "term": "Argument object",
+          "meaning": "A C object accessible through the void * parameter supplied to xTaskCreate. Here TaskArgs contains initial, increment, period and id fields."
+        },
+        {
+          "term": "Lifetime",
+          "meaning": "The part of program execution during which a C object exists and can legally be accessed. A task may outlive the function that creates it."
+        },
+        {
+          "term": "Task handle",
+          "meaning": "The actual kernel identifier returned through the final pointer argument of xTaskCreate after successful creation. A handle is not the task's application label or its priority."
+        },
+        {
+          "term": "Task-local variable",
+          "meaning": "A variable belonging to one invocation of the entry function, such as value in worker. Its value is retained when this task blocks and later continues."
+        },
+        {
+          "term": "Stack depth",
+          "meaning": "The number of stack words requested when creating a task; 256 words of four bytes on this RV32 profile. This is a configured allocation, not a measurement of how many bytes the task used."
+        }
+      ],
+      "source": "parameters.c",
+      "scenario": "ch3-task-entry-and-parameters",
+      "events": "accumulators",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B"
+      },
+      "prediction": "Begin with the starter; save changes from any earlier draft with Download source and config (ZIP) before choosing Reset to starter if needed. Locate the two calls to xTaskCreate(worker, ...) in main.c. Identify the pointer argument &args_a or &args_b, the priority and where each handle is written. Read A_INITIAL, A_INCREMENT, B_INITIAL and B_INCREMENT. Each worker records its value before adding its increment, three times. Predict all three values for each channel, then predict the checkpoint ticks from the separate period settings.",
+      "run": "Notice that args_a and args_b are declared static const outside worker. xTaskCreate passes their addresses to the two tasks; it does not copy either struct. The (void *) cast matches the API parameter type; worker keeps the const qualifier when it views the argument as a TaskArgs pointer. In worker, args is a pointer to the selected object and value is a local unsigned variable initialized from args->initial. The expression args->increment reads that object's increment. This program keeps both objects alive for the entire run and never writes through the pointers; leave this lifetime arrangement intact. Each task parks in a loop of long delays after its work rather than returning from worker. A ends the browser capture at tick 10. Select Build & run and wait for Completed, then use Inspect results.",
+      "inspect": "In Observed accumulators and Accumulator checkpoints, find the Task, Tick and Value columns for A and B. Check the three values for each channel against your prediction. In Recorded events, locate the two application task-handle mappings and the corresponding kernel task selection records. Verify that their handles differ even though they use the same C function. Idle is a separate kernel task, not a third instance of worker.",
+      "edit": "After inspecting the starter, change only #define B_INITIAL 100 to #define B_INITIAL 40 in main.c. Build & run, then compare A and B in Accumulator checkpoints. Keep all increments and periods unchanged for this comparison.",
+      "interpret": "The starter records A values 10, 12 and 14 at ticks 0, 2 and 4, and B values 100, 105 and 110 at ticks 0, 3 and 6. After changing B_INITIAL, B records 40, 45 and 50 at the same ticks; A is unchanged. Each task initializes its own value, adds the increment from its own struct and retains the local value across blocking delays. These real checkpoints are evidence of independent state in this example; they do not measure actual stack-memory usage. The tasks have separate handles because the kernel creates two task instances, even though both start from worker. A configured stack depth of 256 words is 1,024 bytes on this target, but the local value is not necessarily stored at a particular memory address or always on the stack; a compiler can also use registers.",
+      "exercise": "Save your first edit if desired, then Reset to starter. Make the independent edit #define B_INCREMENT 5 to #define B_INCREMENT 7, leaving B_INITIAL at 100. Predict B's three values, build and compare with A. Run the same edited source again and compare every accumulator checkpoint in order; the submitted source and executable fingerprints are unchanged, though the run is a fresh capture.",
+      "hint": "The nth sample uses initial + n * increment, with n starting at zero. After the increment-only edit, the first reading is still 100. A's argument object and initial and increment settings have not changed.",
+      "assessment": {
+        "prompt": "Imagine a function declares a local TaskArgs object without static, passes its address to xTaskCreate, and then returns while the new task may still use it. Why is this unsafe? Does xTaskCreate implicitly copy the pointed-to struct? How could the creator provide a valid argument? If 256 words are requested for a stack, have we measured actual used bytes?",
+        "answer": "A non-static local object's lifetime ends when its declaring block exits; dereferencing its old address later is invalid. xTaskCreate stores the parameter pointer, not a copy of the pointed-to object. A static-lifetime object such as args_a, or an explicitly owned object whose lifetime lasts until the task stops using it, avoids the dangling pointer. Never run the invalid-pointer example. A 256-word stack is a requested allocation of 1,024 bytes here, not measured usage."
+      },
+      "transfer": "A new channel B needs the same calculations but a less frequent report. Reset to starter and change only #define B_PERIOD_TICKS 3 to #define B_PERIOD_TICKS 4. Predict which ticks and values will change and which will stay fixed. Build & run; compare the Task, Tick and Value columns. Explain why selecting a different period does not require a different entry function."
+    },
+    {
+      "id": "task-state-and-idle",
+      "title": "Read task states without guessing",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "prerequisites": [
+        "task-entry-and-parameters"
+      ],
+      "objectives": [
+        "Use actual sampled eTaskGetState results to distinguish Running, Ready and Blocked.",
+        "Identify the kernel Idle task using its actual handle and selection hooks rather than an invented idle duration.",
+        "Explain what a sampled state or switch-in proves and what it leaves unobserved."
+      ],
+      "context": "When the monitor stops producing a reading for a moment, is its task waiting properly, or is it ready but waiting for the processor? The distinction matters when diagnosing responsiveness. A higher-priority Observer task asks the actual FreeRTOS API eTaskGetState about itself and a lower-priority Worker at carefully chosen ticks. The worker emits a checkpoint when it starts, calls vTaskDelay, and emits another when it continues. The observer separately records state samples at ticks 0, 1, 4 and 6. This is not a continuous recording of the task's state; each sample captures an answer to an API call. Kernel switch-in hooks separately record actual task selection. The kernel creates its own Idle task when the scheduler starts, and the observer obtains its actual handle after startup using xTaskGetIdleTaskHandle.",
+      "definitions": [
+        {
+          "term": "Running",
+          "meaning": "The task currently executing on the single emulated CPU."
+        },
+        {
+          "term": "Ready",
+          "meaning": "Able to execute, but not necessarily selected yet. A higher-priority ready task can run first."
+        },
+        {
+          "term": "Blocked",
+          "meaning": "Waiting for a condition, such as a delay expiring; the task is not competing for the CPU during that wait."
+        },
+        {
+          "term": "Idle task",
+          "meaning": "A task created by FreeRTOS at the lowest priority. It can execute when no higher-priority task is ready. A switch to Idle is not evidence of powered sleep or low energy consumption."
+        },
+        {
+          "term": "State sample",
+          "meaning": "One observed value returned by eTaskGetState for a valid task handle at a chosen moment; it can become outdated immediately after the call. In some other situations the enum eSuspended can also represent an indefinitely blocked task; use the operation and sample context, not that enum alone, to determine why."
+        }
+      ],
+      "source": "task-states.c",
+      "scenario": "ch3-task-state-and-idle",
+      "events": "lifecycle",
+      "taskLabels": {
+        "0": "Idle",
+        "3": "Observer",
+        "4": "Worker"
+      },
+      "prediction": "Begin with this lesson's own starter; preserve desired changes with Download source and config (ZIP) before Reset to starter if needed. Observer has priority 3 and Worker priority 2. At tick 0, before Observer's first delay, what state should eTaskGetState(observer_handle) return? Is Worker ready or running? Worker then delays for WORKER_DELAY_TICKS, initially 4. Predict its sampled states at ticks 1 and 4.",
+      "run": "Read sample_state: it calls eTaskGetState(task) using the actual handle from main and records the state enum together with the current tick. Worker phase 1 means it is about to delay; phase 2 means it has continued after that delay. The observer waits until specific sample ticks; its higher priority lets it inspect a newly ready worker before letting the worker run. After phase 2 the worker enters a loop of very long delays, so it is still alive but blocked in the rest of this bounded capture. Select Build & run and wait for Completed, then use Inspect results.",
+      "inspect": "In Sampled task states, find the Task lifetime, Sample tick and Observed state columns. Read Observer at tick 0 and Worker at ticks 0, 1, 4 and 6. In Task timeline and Recorded events, find actual worker phase checkpoints and kernel switch-in hooks using the task-handle mappings. At tick 4, find the order of the Worker Ready sample and the next worker switch-in. Also locate kernel Idle selections while both application tasks wait; Idle has priority 0.",
+      "edit": "After inspecting the starter, change only #define WORKER_DELAY_TICKS 4 to #define WORKER_DELAY_TICKS 6. Build & run. Check the sampled worker state at ticks 4 and 6 and compare the tick of its phase 2 checkpoint with the starter.",
+      "interpret": "In the starter, Observer is Running at tick 0, while Worker is Ready but has not yet been selected. When Observer blocks, Worker runs at tick 0, records phase 1 and blocks for its selected delay. At tick 1 Worker is Blocked. At tick 4 the delay expires and Worker is Ready; Observer is selected first and samples that state before it blocks again. Worker then runs at tick 4 and records phase 2. At tick 6 the worker is Blocked in its long parking delay. Changing WORKER_DELAY_TICKS to 6 leaves Worker Blocked at tick 4; the sample at tick 6 is Ready and phase 2 is recorded at tick 6 after Observer lets it run. This explains an actual state observation and subsequent selection, rather than assigning states between records by guessing. The Idle task can be selected while both application tasks are blocked, but this emulator does not measure power consumption or real-time durations.",
+      "exercise": "With delay 6, run the same source again. Use the Worker Ready sample at tick 6 and phase 2 or switch-in record to explain why Ready and Running are different states. Compare record order even when two events occur at the same tick.",
+      "hint": "The state sample is the answer to an API call by Observer. Worker cannot be the running task at that instant on this one-core target because Observer is executing the call. Look at the next kernel switch-in when Observer blocks.",
+      "assessment": {
+        "prompt": "Observer samples Worker as Ready while Observer itself is Running. Why cannot both be Running at that instant in this profile? Does a later Idle switch prove the processor enters a physical low-power state? Can occasional samples establish every state transition between them?",
+        "answer": "The single emulated CPU executes one task at a time. Ready means Worker is eligible for selection; its lower priority lets Observer continue until it blocks. Idle is a real kernel task selected when other eligible tasks are absent, not evidence of physical sleep or energy use. A sample describes only the call's observation; later transitions may be missed. Kernel switch-in records add actual selection evidence but do not give a continuous state log."
+      },
+      "transfer": "Reset to starter and set WORKER_DELAY_TICKS to 5. Predict the states at the unchanged sample ticks 4 and 6 and the tick at which Worker records phase 2. Build & run. You should look for actual evidence of Worker executing between samples, not invent an intermediate Ready sample. Explain how an observer can miss a short state even though the task really ran."
+    },
+    {
+      "id": "suspend-resume-delete",
+      "title": "Suspend, resume and finish a task",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "prerequisites": [
+        "task-state-and-idle"
+      ],
+      "objectives": [
+        "Predict and verify actual task suspension and resumption even when an earlier delay would have expired.",
+        "Distinguish the application request to self-delete from the actual kernel deletion hook.",
+        "Explain task-handle lifetime and why deletion is not a measurement of memory reclamation."
+      ],
+      "context": "Suppose the monitor temporarily takes one synthetic channel out of service for maintenance. The Worker is already waiting for a three-tick interval to finish when the higher-priority Observer suspends it at tick 1. Suspension explicitly makes the task unavailable until a resume request, so the old delay reaching tick 3 does not let Worker continue. Observer resumes it at a selected later tick. Once Worker continues, it records a final work checkpoint and requests deletion of itself. This is different from a function returning after its work. The application clears its stored worker handle before requesting self-deletion; the observer stops inspecting that handle after its final pre-dispatch state sample. Actual creation and deletion hooks let the lab identify task lifetimes in the recorded trace.",
+      "definitions": [
+        {
+          "term": "Suspend",
+          "meaning": "Take a task out of scheduling eligibility using vTaskSuspend. In this experiment the worker remains suspended regardless of its earlier delay."
+        },
+        {
+          "term": "Resume",
+          "meaning": "Use vTaskResume to make an explicitly suspended task eligible again. Ready does not mean it must run immediately; priority still matters."
+        },
+        {
+          "term": "Suspended state sample",
+          "meaning": "The state enum returned by eTaskGetState in this controlled explicit suspension experiment. In some FreeRTOS situations an indefinite blocking wait may also be reported as eSuspended; do not infer the reason from the enum alone."
+        },
+        {
+          "term": "Delete",
+          "meaning": "Remove a task from the kernel's active scheduling structures with vTaskDelete. Passing NULL deletes the calling task; its entry function must not return."
+        },
+        {
+          "term": "Task lifetime identity",
+          "meaning": "The lifetime beginning with an actual kernel creation record and ending with actual deletion. A raw handle address can be reused by a later task, so it is not a permanent identity."
+        }
+      ],
+      "source": "task-lifecycle.c",
+      "scenario": "ch3-suspend-resume-delete",
+      "events": "lifecycle",
+      "taskLabels": {
+        "0": "Idle",
+        "3": "Observer",
+        "4": "Worker"
+      },
+      "prediction": "Use this lesson's starter; save any wanted draft and Reset to starter when needed. Worker starts at tick 0 and calls vTaskDelay(INTENDED_WAKE_TICK), initially 3. Observer suspends it at tick 1 and resumes it at RESUME_TICK, initially 5. Predict whether Worker can execute at tick 3. At the resume tick, when Observer samples Worker before blocking, do you expect Ready or Running? Predict when Worker records phase 2 and requests self-deletion.",
+      "run": "Find vTaskSuspend(worker_handle), vTaskResume(worker_handle) and vTaskDelete(NULL) in the code. The lab_event calls immediately before those calls are application action-request markers; they are not fabricated state transitions. State samples use eTaskGetState. Worker clears worker_handle before deleting itself; the observer has no calls to sample_worker after it allows Worker to run again. The kernel's immutable deletion hook records actual removal from scheduling. Do not add a state query through a deleted handle, even if an old address appears in a trace. Select Build & run and wait for Completed, then use Inspect results.",
+      "inspect": "In Sampled task states, find Worker at tick 1 before and after the suspend action, at tick 3, and at the resume tick. In Lifecycle actions, distinguish the application suspend and resume requests and self-delete request from the actual kernel create and delete hooks. In Task timeline and Recorded events, check the order at the resume tick: Worker is sampled Ready, the kernel selects Worker after Observer blocks, Worker records phase 2, then requests self-deletion and the kernel records deletion. Look for any later worker checkpoint or switch-in belonging to that same lifetime.",
+      "edit": "After inspecting the starter, change only #define RESUME_TICK 5 to #define RESUME_TICK 7. Build & run. Inspect the sampled states, phase 2 checkpoint and actual deletion event again. Leave the intended wake tick 3 unchanged.",
+      "interpret": "The worker is Blocked before the suspend request at tick 1, then sampled Suspended. It is still Suspended at tick 3, even though its previous delay would have expired. At tick 5 in the starter the observer resumes it and samples Ready while the higher-priority observer is still running. When Observer blocks, Worker continues from its earlier delay, records phase 2 and calls vTaskDelete(NULL). The kernel records actual deletion at that same tick. The edit shifts phase 2 and deletion to tick 7, not tick 3; there are no worker checkpoints or worker dispatches while it is suspended, nor after actual deletion within this capture. The application's action marker merely says it is about to request an operation; the state sample and actual kernel deletion hook provide distinct evidence. The deletion hook observes removal from scheduling, before any later idle cleanup of this self-deleting task. It does not establish when or how many stack or heap bytes are reclaimed. The old task handle cannot safely be queried after deletion.",
+      "exercise": "Run the resume-at-7 edit again. Find the last state sample of Worker and the last switch-in for that lifetime. Inspect the program and explain why Observer performs no later eTaskGetState(worker_handle) call. Use the kernel deletion record, not a query through the old handle, to establish removal.",
+      "hint": "The fixed Observer remains higher priority until it calls its own delay after vTaskResume. Match Worker by its recorded lifetime and note the difference between the application self-delete request and the later kernel deletion hook.",
+      "assessment": {
+        "prompt": "A worker reaches the end of its job. May its task entry function return like an ordinary C function? If the task deletes itself, may another task later call eTaskGetState using its old handle just to check whether deletion worked? Does a kernel deletion record prove the stack is already reclaimed?",
+        "answer": "A FreeRTOS task entry must not return. It can continue waiting for future work or explicitly self-delete when it has finished and the application no longer uses its handle. A deleted task's handle may refer to invalid or reused storage, so do not query it. Observe the actual kernel deletion hook instead. It records removal from scheduling, not a measured memory reclamation event."
+      },
+      "transfer": "Reset to starter and set RESUME_TICK to 6. Predict the state at tick 3 and when you will observe the resume request, Ready sample, final worker checkpoint and deletion. Run and compare in capture order. For a future monitor, explain when you would keep a paused task for later reuse and when you would actually delete it; both decisions require explicit ownership of the handle and any task argument objects."
+    },
+    {
+      "id": "busy-wait-or-block",
+      "title": "Wait without keeping the processor busy",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "prerequisites": [
+        "suspend-resume-delete"
+      ],
+      "objectives": [
+        "Compare an actual high-priority C busy loop and a blocking delay while lower-priority status work is ready.",
+        "Use completion and status checkpoints, plus actual kernel selection events, to quantify the observed difference.",
+        "Choose an appropriate waiting strategy while recognizing priority, timer-boundary and physical-measurement limits."
+      ],
+      "context": "Return to the synthetic conversion from Chapter 2. A monitor must wait before a reading is available, but status still needs to report progress. The higher-priority Sensor can either request a blocking delay or keep executing a C loop that repeatedly checks the kernel tick count. Both alternatives model the same chosen wait interval; neither reads a physical sensor. The lower-priority Status attempts a checkpoint every tick. Compare whether it gets selected before the wait ends. A blocking delay makes the sensor ineligible while it waits. A busy loop keeps it eligible, so it wins over this lower-priority status task. The selected emulated machine timer can interrupt supported instruction sequences at its modeled boundaries and invoke actual kernel scheduling; busy code is not universally uninterruptible. In this fixed profile a higher-priority ready task could preempt it, and equal-priority tasks can time-slice. Here only the sensor has the higher application priority.",
+      "definitions": [
+        {
+          "term": "Busy wait",
+          "meaning": "Wait by repeatedly executing checks rather than blocking; the task remains eligible for CPU selection."
+        },
+        {
+          "term": "Blocking wait",
+          "meaning": "Wait using an operation that removes the task from readiness until the condition or delay expires, allowing other ready tasks to run."
+        },
+        {
+          "term": "Preemption",
+          "meaning": "The kernel can select another task instead of waiting for the current task to voluntarily yield or block. This profile supports modeled machine-timer preemption at qualified instruction boundaries, not a board-latency guarantee."
+        },
+        {
+          "term": "Synthetic wait interval",
+          "meaning": "The chosen emulated tick interval representing conversion time in this example. It is not a measurement of any peripheral."
+        }
+      ],
+      "source": "busy-wait.c",
+      "scenario": "ch3-busy-wait-or-block",
+      "events": "comparison",
+      "comparisonKind": "waiting",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Sensor",
+        "2": "Status"
+      },
+      "prediction": "Use this lesson's starter, preserving desired drafts with Download source and config (ZIP) before Reset to starter if needed. WAIT_TICKS is 3 and USE_BUSY_WAIT is 0. In the starter Sensor calls vTaskDelay, while Status requests a one-tick delay after every update. Predict Sensor's wait-completion tick and how many Status checkpoints can occur at ticks strictly before that completion. What would change if Sensor instead stays ready in the while loop?",
+      "run": "Locate the if (USE_BUSY_WAIT) branch. The busy version increments an unsigned volatile local counter in a loop until xTaskGetTickCount() - start has reached WAIT_TICKS; volatile tells the compiler to preserve the accesses to this local counter; it is incidental work, not a measurement of CPU cycles or a synchronization primitive. The blocking branch calls vTaskDelay(WAIT_TICKS). Both record the actual tick when the wait ends. Status records checkpoints when selected; its delay is relative to its own execution, so it cannot retroactively report updates it never executed. Sensor ends the capture at tick 10. Build & run and wait for Completed, then use Inspect results.",
+      "inspect": "In Observed waiting comparison, find Wait start tick, Wait completion tick, Wait ticks, Status ticks, Status checkpoints before completion and Capture horizon. In Activity timeline and Recorded events, find the wait start and wait completion checkpoints and actual kernel selections of Status. Check how many Status checkpoints are recorded before the wait ends and the tick of its first checkpoint.",
+      "edit": "After inspecting the starter, change only #define USE_BUSY_WAIT 0 to #define USE_BUSY_WAIT 1. Keep WAIT_TICKS at 3. Build & run. Compare Wait completion tick, Status checkpoints before completion and Status ticks with the starter.",
+      "interpret": "Both runs record a wait start at tick 0 and a wait completion at tick 3. In the blocking version, Status records at ticks 0, 1 and 2 before completion and then continues at ticks 3 through 9. The sensor becomes ineligible while delayed, so the kernel can select the lower-priority status task. In the busy version, the higher-priority sensor remains ready until tick 3. The actual kernel does not select the lower-priority status task during that interval; the first status checkpoint occurs at tick 3, after the wait completes, then status continues through tick 9. The same nominal wait interval has a different observed effect on the rest of the application. This is not a claim that every busy loop prevents all other tasks from running: selection depends on priority, time slicing, interrupt boundaries and configuration. The modeled timer advances during supported instructions, and these values and selection events are actual emulated-kernel evidence, not physical CPU utilization or GPIO latency measurements.",
+      "exercise": "Keep USE_BUSY_WAIT equal to 1 and change #define WAIT_TICKS 3 to #define WAIT_TICKS 5. Predict the new Wait completion tick, first Status tick and count before completion. Run and find the actual values. Explain why extending the wait produces a longer interval without status execution in this priority arrangement.",
+      "hint": "Compare checkpoints strictly before the completion tick. A status checkpoint at tick 3 in the busy version occurs after the wait-completion record at that same tick, so it is not evidence that Status ran while Sensor was busy.",
+      "assessment": {
+        "prompt": "An application has a high-priority sensor task repeatedly checking a flag and a lower-priority status task missing updates. Which kind of wait would help give Status CPU time if the sensor can signal completion or use a known bounded delay? Could a still-higher-priority task interrupt the busy sensor in this profile? A setup helper passes a pointer to an ordinary local struct and then returns; is that safe for a long-lived task? May a finished task entry simply return?",
+        "answer": "Prefer a blocking operation: for example the known-delay model uses vTaskDelay, and a real completion signal could be handled with an appropriate kernel blocking primitive once its API is introduced. The sensor is then ineligible while waiting. In the qualified preemptive profile a higher-priority ready task can be selected when the kernel handles a timer boundary or appropriate scheduler event; equal-priority time slicing may also occur. A pointer to an expired ordinary local object is invalid: keep the argument alive for all uses. A task entry must park for future work or explicitly self-delete when finished, rather than return."
+      },
+      "transfer": "Reset to starter and set WAIT_TICKS to 4. Run the blocking case first; predict and inspect the count of status checkpoints before wait completion. Then set USE_BUSY_WAIT to 1 at the same WAIT_TICKS value and run again. Explain which strategy serves both synthetic channels in this particular priority arrangement. In a real application you would also need the conversion's actual completion condition and timing requirements; do not choose a physical delay duration from this emulated trace."
+    }
+  ]
+}

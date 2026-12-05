@@ -4,6 +4,7 @@ import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,relative} from 'node:path';
 import {chromium} from 'playwright';
 import {runCourseTests} from './course.mjs';
+import {runCh23Tests} from './ch23.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
 // BASE_URL allows exactly the same browser assertions on GitHub Pages.
@@ -227,6 +228,7 @@ try{
     }
     console.log('PASS same-origin project-path only, '+publicationFiles.length+' source and notice files accessible at',url.href);
     await runCourseTests(browser,url);
+    await runCh23Tests(browser,url);
 }finally{
     if(browser)await browser.close();
     if(server)await new Promise(resolve=>server.close(resolve));

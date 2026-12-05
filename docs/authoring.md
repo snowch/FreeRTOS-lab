@@ -13,9 +13,9 @@ qualification experiment. Do not create a duplicate runner for a chapter.
 2. Consult the [supported profile](architecture/scope-matrix.md) before
    using an API. An unqualified feature must be explicitly model-only or
    deferred; do not fake a trace or turn an actual execution failure into a
-   conceptual animation. Current generated lessons use the qualified
-   actual browser kernel; additional execution modes require separate
-   implementation and validation.
+   conceptual animation. Actual-kernel lessons use the qualified browser
+   profile; concept activities use a separately qualified standalone C
+   model profile. Additional modes require separate validation.
 3. Create original examples and prose, preserving upstream notices and
    citing exact upstream source for technical claims. New original-content
    licensing remains the owner's decision.
@@ -30,10 +30,10 @@ qualification experiment. Do not create a duplicate runner for a chapter.
 Each manifest records sequential chapter number, title, original
 provenance, and a nonempty ordered lessons array. Each lesson records
 unique stable `id` (lowercase hyphenated slug), title, estimated minutes,
-mode (`freertos-browser` initially), earlier prerequisite lesson IDs
+mode (`freertos-browser` or `concept-model`), earlier prerequisite lesson IDs
 (or `basic-c`), measurable objectives, context, definitions (term/meaning),
 a complete relative .c source, unique scenario `chN-<id>`, supported
-event convention, prediction, run, inspect, edit, interpretation,
+event convention, optional application task-label map, prediction, run, inspect, edit, interpretation,
 exercise, hint, separate assessment prompt/answer and transfer.
 
 Use context → necessary terms → predict → run → inspect actual named
@@ -80,3 +80,29 @@ existing assertions. Content-mode counts in the generated inventory
 must reflect implemented lessons, not empty placeholders. Physical
 hardware must be explicitly optional and unverified until actual
 measurement records are supplied.
+
+
+## Choose an execution mode deliberately
+
+- **`freertos-browser`**: compile learner C and link the actual pinned
+  FreeRTOS kernel and upstream emulated RISC-V port. Observations may
+  include real immutable kernel hooks and explicit application checkpoints.
+  The kernel timer and emulated CPU-step domains are not physical timings.
+  State snapshots such as `eTaskGetState` report a particular query, not
+  all transitions between observations. A task handle identifies a task
+  lifetime, not a permanent ID that may be queried after deletion; show
+  deletion versus unmeasured idle memory reclamation separately.
+- **`concept-model`**: compile an original complete freestanding C model
+  with the minimal standalone guest support, **without FreeRTOS kernel
+  objects**. Its source explicitly advances logical model slots and
+  defines input, scheduler and service assumptions. Model slots are not
+  emulator instructions, kernel ticks, browser elapsed time or board
+  measurements. Do not label model checkpoints as kernel events or
+  claim an actual RTOS API was called. Compare independently computed
+  model invariants with actual browser-compiled outcomes.
+
+The registered scenario determines its qualified execution profile.
+Do not silently change mode on a failed build. Profile, exact config,
+source bundle and scenario are part of the current build identity.
+When adding a mode, qualify actual compiler/link/runtime behavior and
+preserve both original mode labels and previous lesson regression tests.

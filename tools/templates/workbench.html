@@ -29,8 +29,8 @@ $options
         <div class="source-downloads"><button id="download-bundle" type="button" disabled>Download source and config (ZIP)</button></div>
         $source_guidance
         <details class="secondary">
-          <summary>Target setup (read-only)</summary>
-          <p>Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only <code>main.c</code> is editable.</p>
+          <summary id="setup-heading">$setup_heading</summary>
+          <p id="setup-description">$setup_description</p>
           <div id="config-files"></div>
         </details>
       </section>

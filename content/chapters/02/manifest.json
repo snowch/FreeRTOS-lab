@@ -1,0 +1,212 @@
+{
+  "chapter": 2,
+  "title": "From superloop to tasks",
+  "provenance": "Original FreeRTOS Lab monitoring examples, conceptual C models and assessments. Model activities use logical slots determined by their own explicit scheduling rules, not FreeRTOS. The actual-task activity uses the qualified RV32 target and FreeRTOS Kernel V11.2.0 (https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386). No physical sensor or button is connected.",
+  "lessons": [
+    {
+      "id": "polling-superloop",
+      "title": "When a single loop stops checking inputs",
+      "minutes": 8,
+      "mode": "concept-model",
+      "prerequisites": [
+        "meeting-deadlines"
+      ],
+      "objectives": [
+        "Trace the order of work in a single superloop and identify when it checks the button.",
+        "Change a modeled sensor wait and calculate the resulting button-observation delay from recorded events."
+      ],
+      "context": "Suppose the monitor starts a sensor conversion (the sensor prepares a new measurement) and also needs to notice a button press. The conversion takes time, but the button might be pressed meanwhile. A simple program can repeatedly call functions in one loop. If one function waits until all its work is finished, the next function cannot run during that wait. In this lesson the running C program is a small conceptual model, not FreeRTOS. It describes one request for a sensor reading, and one synthetic button press that stays pending, meaning it remains available for the program to notice. There is no physical sensor, button or timer. Each logical slot is an integer in the model; advance changes that count and injects the button when the chosen slot arrives. It does not sleep or measure how long a computer takes to execute C. The observation horizon is ten logical slots.",
+      "definitions": [
+        {
+          "term": "Superloop",
+          "meaning": "A loop that repeats the application's activities in a fixed sequence, without a task scheduler."
+        },
+        {
+          "term": "Polling",
+          "meaning": "Checking a condition yourself, such as whether an input is pending, rather than being told immediately when it changes."
+        },
+        {
+          "term": "Blocking wait",
+          "meaning": "Here, staying inside one operation until it is complete; the single application loop cannot call its other functions meanwhile."
+        },
+        {
+          "term": "Logical slot",
+          "meaning": "A step of the model's own clock. It is not an emulated FreeRTOS tick, a CPU cycle or a physical unit of time."
+        },
+        {
+          "term": "Observation delay",
+          "meaning": "The recorded button observation slot minus the slot when the synthetic input became pending."
+        }
+      ],
+      "source": "polling.c",
+      "scenario": "ch2-polling-superloop",
+      "events": "comparison",
+      "taskLabels": {
+        "1": "Sensor",
+        "2": "Status"
+      },
+      "prediction": "Begin with the starter; if returning to an edited draft, save changes you want to keep using Download source and config (ZIP), then Reset to starter. Find read_sensor and poll_button in main. The conversion starts at slot 0; BUTTON_AT is 1 and SENSOR_WAIT_STEPS is 5. When do you expect the program first to notice the button?",
+      "run": "Select Build & run below main.c. The browser compiles and executes this original C model locally. lab_model.h provides a checkpoint helper (lab_event) and LAB_ASSERT to stop when a required condition fails. The code in advance records when the synthetic input arrives; this is a model rule, not application polling. Each poll itself costs zero logical slots in this simple model.",
+      "inspect": "In Observed comparison, read Conversion start, Conversion completion, Button pending, Button observed and Observation delay. In Activity timeline, locate the interval between the button becoming pending and being observed. Check Recorded events for the first Model dispatch / poll record belonging to Status.",
+      "edit": "After examining the starter, change #define SENSOR_WAIT_STEPS 5 to #define SENSOR_WAIT_STEPS 7 in main.c. Build & run again. Compare the conversion completion, button observation and observation delay with the previous run.",
+      "interpret": "The original conversion ends at slot 5. The button was pending at slot 1 but is not observed until slot 5, a delay of 4 logical slots. With a seven-slot wait, the first check is delayed until slot 7, giving a delay of 6. The problem is the ordering of the single loop, not the speed of the browser. The model's scenario clock records the input arrival while read_sensor is waiting, but main cannot call poll_button until that function returns. After the conversion, the bounded loop polls on every remaining slot. These results follow from our chosen model rules; they are not measurements of a sensor or a real CPU.",
+      "exercise": "Set SENSOR_WAIT_STEPS to 3, leaving BUTTON_AT at 1. Predict the observation delay, run again and check the recorded values. Explain why shortening the conversion wait improves the observation in this particular superloop.",
+      "hint": "Find the call to poll_button after read_sensor in main. The scenario records input pending when slot reaches BUTTON_AT, but pending is not the same as observed.",
+      "assessment": {
+        "prompt": "In a different superloop model, a sensor starts at slot 0 and waits six slots. A button becomes pending at slot 2 and is latched until polled. Predict the observation delay if the only poll is after the sensor wait. Does increasing the processor's speed necessarily solve this ordering problem?",
+        "answer": "Observation is at slot 6 and the delay is 6 − 2 = 4 model slots. A faster processor may not shorten the sensor's own wait or make a blocked loop check the input sooner. The waiting structure needs examination."
+      },
+      "transfer": "Name a benign application that polls two independent conditions. Identify an operation that could block the loop and explain which event might have to wait. Think of a way for the operation to report progress without waiting inside its function."
+    },
+    {
+      "id": "nonblocking-state-machine",
+      "title": "Keep polling while conversion is pending",
+      "minutes": 8,
+      "mode": "concept-model",
+      "prerequisites": [
+        "polling-superloop"
+      ],
+      "objectives": [
+        "Explain how stored state lets one loop revisit an unfinished operation.",
+        "Compare the modeled button observation time when conversion duration changes."
+      ],
+      "context": "The sensor need not finish its conversion before the program checks something else. Instead of waiting inside read_sensor, this version starts the conversion and remembers whether it is still waiting or has finished. A state machine is a way to describe these remembered stages and when the program changes between them. The model keeps WAITING or DONE in the variable conversion. Each iteration injects a synthetic button input if due, checks whether the sensor has finished, then polls the button. Neither application check waits. Under the model's rules a check and a status observation cost zero logical slots, and the next loop iteration advances one slot. The fixed ordering of those calls defines what happens when events share a slot. We use the same conversion and latched-button assumptions as before; this is still an original C model, not FreeRTOS or hardware timing.",
+      "definitions": [
+        {
+          "term": "State",
+          "meaning": "A stored value telling the program which stage of an activity it has reached; here WAITING or DONE."
+        },
+        {
+          "term": "Transition",
+          "meaning": "A change from one state to another when a condition is met."
+        },
+        {
+          "term": "Nonblocking check",
+          "meaning": "A function checks the current condition and returns promptly, even if the operation has not finished."
+        }
+      ],
+      "source": "state-machine.c",
+      "scenario": "ch2-nonblocking-state-machine",
+      "events": "comparison",
+      "taskLabels": {
+        "1": "Sensor",
+        "2": "Status"
+      },
+      "prediction": "Begin with the starter (download changes you want to keep before using Reset to starter). Find check_sensor and poll_button in the for loop in main. Conversion takes five slots and the input becomes pending at slot 1. Predict the first slot when the button can be observed. Must the sensor already be DONE?",
+      "run": "Select Build & run and wait for the completion marker. Inspect the actual recorded events from the compiled C model.",
+      "inspect": "In Observed comparison, compare Button pending and Button observed. In Recorded events, find Model state transition for WAITING and later DONE. Between those transitions, locate the status poll and button-observation checkpoints. In Activity timeline, compare conversion completion with the earlier button observation.",
+      "edit": "Change #define SENSOR_WAIT_STEPS 5 to #define SENSOR_WAIT_STEPS 7. Build & run. Compare Conversion completion and Observation delay with the starter and explain which changed.",
+      "interpret": "The button is observed at slot 1 in both runs, while the conversion finishes at slot 5 or slot 7. The modeled observation delay is zero slots because the input is checked and serviced in its arrival slot. This depends on the model's instantaneous-check assumption; zero model delay is not a claim about physical response. The conversion state lets check_sensor return early without forgetting what the sensor is doing. A state machine can be enough for a small application if each check is short and the combined loop meets its timing needs. Adding many activities can make state, order and shared timing harder to manage.",
+      "exercise": "Keep the seven-slot conversion wait and change #define BUTTON_AT 1 to #define BUTTON_AT 2. Predict the observation slot and delay, run and inspect Button pending and Button observed. Identify which stored state prevents a second observation of the same latched press.",
+      "hint": "Until the conversion has finished, check_sensor leaves conversion equal to WAITING and returns. That does not prevent poll_button from executing on the same iteration. The observed flag stops the same button press from being recorded twice.",
+      "assessment": {
+        "prompt": "A second nonblocking activity starts at slot 0 and completes at slot 9. Does that alone force a poll at slot 3 to wait until slot 9? What would change if a different check held the loop for six whole slots?",
+        "answer": "A nonblocking check can return while that activity is waiting, so its completion time alone need not delay the poll. A function that holds the loop for six slots prevents other checks during that interval; the nonblocking assumption must apply to the whole loop."
+      },
+      "transfer": "Sketch two or three states for another delayed operation, such as waiting for a display command to finish. Identify the conditions that should trigger transitions and which other checks must remain available while it is waiting."
+    },
+    {
+      "id": "cooperative-dispatch",
+      "title": "Choose the next ready step",
+      "minutes": 9,
+      "mode": "concept-model",
+      "prerequisites": [
+        "nonblocking-state-machine"
+      ],
+      "objectives": [
+        "Explain the dispatch rule and the role of returning from a cooperative step.",
+        "Change the size of a step and derive the different observation delay."
+      ],
+      "context": "A loop can grow into a small scheduler if it chooses what to do next based on which activities are ready for work. In this model we write an original C dispatcher (a function-selection loop) for the same monitor. The sensor now needs five logical slots of work, not just waiting for a conversion to finish independently. It stores the amount of remaining work in a struct. sensor_step performs at most SENSOR_CHUNK_STEPS logical slots of that work before returning, and status_step handles one pending button in one slot. At each return, the dispatcher first chooses a pending, unobserved button; otherwise it chooses the next sensor chunk or advances one idle logical slot. The input becomes pending independently at slot 1, even if a step has not returned. Unlike the preceding nonblocking model, selected work consumes the dispatcher for its stated logical duration. These are our explicit model rules, not FreeRTOS tasks or CPU timing.",
+      "definitions": [
+        {
+          "term": "Dispatch",
+          "meaning": "Choosing which ready activity executes next."
+        },
+        {
+          "term": "Cooperative step",
+          "meaning": "A bounded function call that voluntarily returns control to the dispatcher. The dispatcher cannot choose another step until that happens."
+        },
+        {
+          "term": "Yield",
+          "meaning": "Voluntarily give control back. In this model, returning from a step yields to the dispatcher; this is not a call to the FreeRTOS taskYIELD API."
+        },
+        {
+          "term": "Chunk",
+          "meaning": "The maximum amount of sensor work one step performs before returning."
+        },
+        {
+          "term": "Preemption",
+          "meaning": "Pausing an executing activity so another can run, without requiring the first to return from a function or yield voluntarily. Our model does not do this."
+        }
+      ],
+      "source": "cooperative.c",
+      "scenario": "ch2-cooperative-dispatch",
+      "events": "comparison",
+      "taskLabels": {
+        "1": "Sensor",
+        "2": "Status"
+      },
+      "prediction": "Begin with the starter (download changes before Reset to starter). SENSOR_CHUNK_STEPS is 1, SENSOR_WORK_STEPS is 5 and BUTTON_AT is 1. The dispatcher initially chooses sensor_step. What will it choose when the first chunk returns? At what slot will the button be observed?",
+      "run": "Select Build & run. This locally executes the original model C; it does not start a FreeRTOS scheduler.",
+      "inspect": "In Recorded events, inspect the Model dispatch / poll records: their tag identifies Sensor or Status, and their duration is in logical slots. Find the status dispatch and button-observation checkpoint. In Observed comparison, read Button observed, Observation delay and Conversion completion (the completion of our five-slot sensor work).",
+      "edit": "Change #define SENSOR_CHUNK_STEPS 1 to #define SENSOR_CHUNK_STEPS 4, leaving SENSOR_WORK_STEPS at 5. Build & run. Inspect the first sensor dispatch duration, the following status dispatch, and the observation delay. Compare the completion slot of the sensor work.",
+      "interpret": "With one-slot chunks, the first step returns at slot 1 and the pending button wins the next choice, so its observation delay is zero model slots. With four-slot chunks, the first step holds the dispatcher until slot 4. The button arrived at slot 1 but cannot be handled until slot 4: delay 3. Both runs finish the sensor at slot 6: five slots of sensor work plus one slot of status work. The cooperative dispatcher can choose a pending input quickly only if each selected step returns quickly. This model does not preempt any code, and its sensor work and status cost are explicit assumptions rather than physical measurements.",
+      "exercise": "Set SENSOR_CHUNK_STEPS to 2. Predict the button observation slot and its delay, then run the model. Use the recorded dispatch durations to explain why the total sensor work remains five slots.",
+      "hint": "The code in main selects a pending button before the next sensor step, but it can only make that choice when the current step returns. In sensor_step, the final chunk is limited by sensor.remaining.",
+      "assessment": {
+        "prompt": "A cooperative sensor step begins at slot 0 and returns at slot 3; a button becomes pending at slot 1. The dispatcher gives a pending button the next step. When is the button observed under these rules, and what bounds its delay?",
+        "answer": "It is observed at slot 3, two logical slots after arrival. The currently executing step holds the dispatcher until it returns. Small bounded steps let the dispatcher reconsider the ready activities more frequently."
+      },
+      "transfer": "Compare a small nonblocking state machine with this dispatcher. Give a reason to prefer a simple loop for only two short checks, and a reason to introduce a common dispatcher when more activities need different ordering rules."
+    },
+    {
+      "id": "waiting-with-tasks",
+      "title": "Let FreeRTOS schedule another task while one waits",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "prerequisites": [
+        "cooperative-dispatch"
+      ],
+      "objectives": [
+        "Observe actual kernel selections while a sensor task is blocked on a delay.",
+        "Change the simulated conversion wait and distinguish the observed button response from the sensor completion time.",
+        "Choose between a superloop, state machine and task-based design, with a reason."
+      ],
+      "context": "Return to the sensor conversion and a single latched button. The earlier activities were conceptual C models. Now run two tasks against the actual FreeRTOS kernel, using the fixed browser target from Chapter 1. The sensor task has priority 3 and starts the conversion. It calls vTaskDelay to represent waiting for a peripheral; the sensor task is blocked while the delay lasts, rather than holding the processor. The status task has priority 2 and checks the synthetic button once each tick. The small vApplicationTickHook fixture runs inside the kernel’s timer interrupt handler, not as a normal task function. It uses the interrupt-safe tick query xTaskGetTickCountFromISR to make the synthetic button pending at the chosen actual emulated tick. This is a prepared input source, not a physical GPIO interrupt; we explain interrupt service routines (ISRs) in a later chapter. The input flag is set once and read by the status task. The status task records its observation before the sensor reads the finished result at the capture horizon. This narrow single-core fixture is not a general technique for synchronizing shared data; details come later. Observe the actual scheduler switch-in events as well as the recorded application checkpoints. These ticks come from the actual FreeRTOS kernel in the emulated RV32 machine, not from the earlier models' logical slots. Different domains must not be converted into board time or used to claim a model-versus-hardware performance ratio.",
+      "definitions": [
+        {
+          "term": "Blocked task",
+          "meaning": "A task waiting for a condition, such as the delay expiring. It is not competing to execute until it becomes ready."
+        },
+        {
+          "term": "Synthetic input",
+          "meaning": "A test input generated by the program at a chosen tick, not a signal from a physical button."
+        },
+        {
+          "term": "Task switch-in",
+          "meaning": "A record from the real kernel indicating which task is selected. It does not by itself provide every task's full state."
+        }
+      ],
+      "source": "waiting-with-tasks.c",
+      "scenario": "ch2-waiting-with-tasks",
+      "events": "comparison",
+      "taskLabels": {
+        "1": "Sensor",
+        "2": "Status"
+      },
+      "prediction": "Begin with the starter (save any draft changes you want to keep before Reset to starter). Inspect sensor_task and status_task. CONVERSION_WAIT_TICKS is 5 and BUTTON_AT is 1. If the higher-priority sensor is blocked for five ticks, what do you expect the lower-priority status task to do at tick 1?",
+      "run": "Select Build & run. The browser compiles your C and links it with prebuilt objects of the actual kernel and target support. Wait for the completion marker at the end of the ten-tick observation interval.",
+      "inspect": "In Observed comparison, read Conversion start, Conversion completion, Button pending, Button observed and Observation delay, now expressed in emulated kernel ticks. In Activity timeline and Recorded events, find the actual kernel switch-ins for the status task between the conversion start and completion checkpoints. The input and observation checkpoints come from the running C application; the switch-ins come from the kernel hook.",
+      "edit": "Change #define CONVERSION_WAIT_TICKS 5 to #define CONVERSION_WAIT_TICKS 7. Build & run. Compare conversion completion, button observation and observation delay with the starter. Does status still run before the sensor completes?",
+      "interpret": "The sensor records completion at tick 5 in the starter and tick 7 after the edit. The button becomes pending and is observed at tick 1 in both. During the sensor's blocked interval, the actual kernel can choose the ready status task. That is different from the blocking superloop that could not check its button until sensor waiting finished. The status observation occurs in the same tick as input in these runs, not necessarily with zero elapsed time. The kernel timer, application checkpoints and actual task selection support this conclusion for the current source and fixed configuration. It is not a physical timing guarantee. If the sensor instead kept executing as a ready high-priority task for the entire wait, lower-priority status might be delayed; Chapter 3 investigates that distinction.",
+      "exercise": "Keep the seven-tick conversion wait and change #define BUTTON_AT 1 to #define BUTTON_AT 2. Predict the observation tick, build and run and inspect the current button checkpoints. Explain why the changed synthetic input time does not change the conversion completion in this run.",
+      "hint": "Look for the call to vTaskDelay in sensor_task. Its delay blocks this particular task rather than preventing the scheduler from choosing a different ready one. The button fixture changes the pending flag once; status_task checks that flag after each delay.",
+      "assessment": {
+        "prompt": "A monitor has two short checks and a peripheral that can be polled without blocking. Would adding FreeRTOS always improve it? Another version has several independent long waits and distinct periods. Explain what a task-based design could simplify and what costs it introduces.",
+        "answer": "No. A simple nonblocking loop might meet its requirements with less memory and fewer scheduling or synchronization interactions. Tasks can keep independent activities in separate functions that block and resume; they also require stacks and kernel management, and shared data or priorities need careful design. Choose the simplest structure that satisfies the observed and analysed requirements."
+      },
+      "transfer": "Design a simple monitoring application with one slowly converting sensor and one input that must be checked promptly. For each of a superloop, a nonblocking state machine and separate tasks, identify its main waiting mechanism. Choose one design for your constraints, explain the evidence you would collect, and state why the finite emulated run does not prove a physical deadline."
+    }
+  ]
+}

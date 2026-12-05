@@ -19,21 +19,37 @@ CONTENT = ROOT / "content" / "chapters"
 SITE = ROOT / "site"
 TEMPLATE = Template((ROOT / "tools/templates/workbench.html").read_text(encoding="utf-8"))
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+MODE_LABELS = {
+    "freertos-browser": "FreeRTOS (browser) · RV32 emulated CPU",
+    "concept-model": "Concept model",
+}
+MODE_DESCRIPTIONS = {
+    "freertos-browser": "Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. A tick corresponds to 10,000 modeled timer increments in this fixed profile. Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.",
+    "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
+}
+SCHEMAS = {
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle"},
+    "concept-model": {"comparison"},
+}
+SETUP = {
+    "freertos-browser": ("Target setup (read-only)", "Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only main.c is editable."),
+    "concept-model": ("Model setup (read-only)", "The original C model runs on the same emulated CPU, with a different startup and support profile and no kernel objects. The C program itself controls logical slots. Only main.c is editable."),
+}
 TEXT_FIELDS = (
     "context", "prediction", "run", "inspect", "edit", "interpret",
     "exercise", "hint", "transfer",
 )
 EXPERIMENTS = [
     {
-        "scenario": "starter", "title": "Two-task queue starter", "events": "experiment",
+        "scenario": "starter", "title": "Two-task queue starter", "events": "experiment", "mode": "freertos-browser",
         "description": "A sender passes values through a queue to a receiver. Run once; then change 37+count++ to 53+count++ in the sender and run again. Compare the first received value. This program loops until the capture step limit.",
     },
     {
-        "scenario": "reference", "title": "Priority inheritance", "events": "experiment",
+        "scenario": "reference", "title": "Priority inheritance", "events": "experiment", "mode": "freertos-browser",
         "description": "Run the mutex experiment, then change SENSOR_VALUE 731 to SENSOR_VALUE 9927 and run again. Compare the final received value and inspect the application checkpoints and kernel switch hook.",
     },
     {
-        "scenario": "busy", "title": "Timer and preemption", "events": "experiment",
+        "scenario": "busy", "title": "Timer and preemption", "events": "experiment", "mode": "freertos-browser",
         "description": "Two busy-loop tasks share one CPU. Observe kernel switch records and the application’s timer-hook checkpoint; the high-priority task waits for a notification.",
     },
 ]
@@ -92,8 +108,22 @@ def load_chapters() -> list[dict]:
             need(scenario == f"ch{number}-{ident}" and scenario not in scenarios, loc, "invalid or duplicate scenario ID")
             string(lesson.get("title"), f"{loc}.title")
             need(type(lesson.get("minutes")) is int and 1 <= lesson["minutes"] <= 120, loc, "invalid estimated minutes")
-            need(lesson.get("mode") == "freertos-browser", loc, "execution mode is not qualified by this workbench")
-            need(lesson.get("events") in {"periodic", "deadlines"}, loc, "unsupported event schema")
+            mode = lesson.get("mode")
+            need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
+            need(isinstance(lesson.get("events"), str) and lesson["events"] in SCHEMAS[mode], loc, "unsupported event schema for this mode")
+            if "comparisonKind" in lesson:
+                need(lesson["events"] == "comparison" and lesson["comparisonKind"] in {"button", "waiting"},
+                     loc, "comparisonKind must be button or waiting for a comparison")
+                need(mode == "freertos-browser" or lesson["comparisonKind"] == "button",
+                     loc, "waiting comparison requires the actual kernel mode")
+            if "taskLabels" in lesson:
+                labels = lesson["taskLabels"]
+                need(isinstance(labels, dict) and bool(labels), loc, "taskLabels must be a nonempty object")
+                for key, name in labels.items():
+                    need(bool(re.fullmatch(r"0|[1-9][0-9]*", key)) and int(key) <= 0xffffffff,
+                         loc, "task label keys must be unsigned numeric tags")
+                    string(name, f"{loc}.taskLabels[{key}]")
+                need(len(set(labels.values())) == len(labels), loc, "duplicate task labels")
             prerequisites = string_list(lesson.get("prerequisites"), f"{loc}.prerequisites")
             need(set(prerequisites) <= (known_ids | {"basic-c"}), loc, "prerequisites must be known earlier lesson IDs")
             string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)
@@ -194,17 +224,21 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 """
 
 
-def mode_panel(experiment: bool = False) -> str:
+def mode_panel(mode: str = "freertos-browser", experiment: bool = False) -> str:
+    if mode == "mixed":
+        return """<aside class="mode" aria-label="Execution modes">
+<strong>Two clearly labelled execution modes</strong>
+<p><strong>FreeRTOS (browser)</strong> runs the actual FreeRTOS kernel on an emulated RV32 CPU. <strong>Concept model</strong> compiles and runs original C teaching models without a kernel. Each experiment declares its time domain; neither represents physical board measurements.</p></aside>"""
     end = " This is a limited runtime qualification experiment, not a finished chapter." if experiment else ""
-    return f'''<aside class="mode" aria-label="Execution mode">
-<strong>FreeRTOS (browser) · RV32 emulated CPU</strong>
-<p>Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. A tick corresponds to 10,000 modeled timer increments in this fixed profile. Ticks are <strong>modeled time</strong>, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.{end}</p>
+    return f'''<aside id="execution-mode" class="mode" data-mode="{e(mode)}" aria-label="Execution mode">
+<strong id="mode-label">{e(MODE_LABELS[mode])}</strong>
+<p id="mode-description">{e(MODE_DESCRIPTIONS[mode] + end)}</p>
 </aside>'''
 
 
 def workbench_markup(items: list[dict], *, source_guidance: str = "", result_guidance: str = "") -> str:
     options = "\n".join(
-        f'<option value="{e(item["scenario"])}"{(" selected" if index == 0 else "")}>{e(item["title"])}</option>'
+        f'<option value="{e(item["scenario"])}"{(" selected" if index == 0 else "")}>{e(item["title"] + (" — Concept model" if item["mode"] == "concept-model" and len(items) > 1 else ""))}</option>'
         for index, item in enumerate(items)
     )
     return TEMPLATE.substitute(
@@ -212,6 +246,8 @@ def workbench_markup(items: list[dict], *, source_guidance: str = "", result_gui
         scenario_hidden="hidden" if len(items) == 1 else "",
         source_guidance=source_guidance,
         result_guidance=result_guidance,
+        setup_heading=e(SETUP[items[0]["mode"]][0]),
+        setup_description=e(SETUP[items[0]["mode"]][1]),
     )
 
 
@@ -220,6 +256,9 @@ def lesson_item(lesson: dict) -> dict:
         "scenario": lesson["scenario"],
         "title": lesson["title"],
         "events": lesson["events"],
+        "mode": lesson["mode"],
+        "taskLabels": lesson.get("taskLabels", {"1": "Sensor", "2": "Status"}),
+        "comparisonKind": lesson.get("comparisonKind", "button"),
         "description": lesson["run"] + "\n" + lesson["inspect"] + "\n" + lesson["edit"],
     }
 
@@ -246,7 +285,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <p class="hint">Prerequisites: {prerequisite_links}</p>
 <h3>By the end, you can</h3><ul>{objectives}</ul>
 <h3>Terms for this experiment</h3><dl class="definitions">{definitions}</dl></section>
-{mode_panel()}
+{mode_panel(lesson["mode"])}
 <section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
 {workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance)}
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
@@ -267,7 +306,7 @@ def landing(chapters: list[dict], total: int) -> str:
         lessons = chapter["lessons"]
         minutes = sum(item["minutes"] for item in lessons)
         links = "".join(
-            f'<li><a href="{e(item["route"])}">{e(item["title"])}</a><span>{item["minutes"]} min · Browser kernel</span></li>'
+            f'<li><a href="{e(item["route"])}">{e(item["title"])}</a><span>{item["minutes"]} min · {"Concept model" if item["mode"] == "concept-model" else "Browser kernel"}</span></li>'
             for item in lessons
         )
         groups.append(f'''<section class="chapter-card"><p class="eyebrow">Chapter {chapter["chapter"]} · {minutes} min</p><h2>{e(chapter["title"])}</h2>
@@ -278,7 +317,7 @@ def landing(chapters: list[dict], total: int) -> str:
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
 <div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a></div>
 </section>
-{mode_panel()}
+{mode_panel("mixed" if any(item["mode"] == "concept-model" for chapter in chapters for item in chapter["lessons"]) else "freertos-browser")}
 <section class="reading"><h2>Before you begin</h2>
 <p>Bring basic C: functions, loops, pointers, structs and compilation. No previous real-time operating system experience is required. All core browser lessons can be completed without hardware.</p>
 <details class="answer"><summary>Optional C diagnostic and preparation</summary>
@@ -289,15 +328,15 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>After Chapter 1</h2><p>Planned: tasks and scheduling, communication and synchronisation, timing and fault analysis, and an optional Pico 2 hardware track. The hardware track is not required for this course and is not yet published.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The hardware track is not required for this course and is not yet published.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 
 def playground(lessons: list[dict]) -> str:
     config = {"key": "playground", "scenarios": [lesson_item(item) for item in lessons] + EXPERIMENTS}
     body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Playground</nav>
-<h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same browser kernel and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
-{mode_panel()}{workbench_markup(config["scenarios"])}'''
+<h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same compiler, explicitly labelled execution modes and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
+{mode_panel(config["scenarios"][0]["mode"])}{workbench_markup(config["scenarios"])}'''
     return page("Playground", body, "../", workbench=config)
 
 
@@ -306,7 +345,7 @@ def experiment() -> str:
     body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Runtime qualification experiment</nav>
 <h1>Run real FreeRTOS in your browser</h1>
 <p class="intro">Edit a complete C program, compile it locally, and inspect events produced by the FreeRTOS kernel and your application.</p>
-{mode_panel(True)}{workbench_markup(EXPERIMENTS)}
+{mode_panel(experiment=True)}{workbench_markup(EXPERIMENTS)}
 <details class="secondary"><summary>Download corresponding source and build recipes</summary>
 <ul>
 <li><a href="../sources/tcc-rv32-source.tar.gz">TinyCC source</a>, <a href="../sources/tcc-rv32-correctness.patch">patch</a>, <a href="../sources/build-rv32-compiler.sh">recipe</a>, <a href="../sources/COPYING-TCC">LGPL notice</a></li>
@@ -337,7 +376,7 @@ def generate() -> dict[str, str]:
             {"chapter": chapter["chapter"], "title": chapter["title"], "lessons": [
                 {key: lesson[key] for key in (
                     "id", "title", "minutes", "mode", "prerequisites", "scenario", "source", "route", "events"
-                )}
+                )} | {key: lesson[key] for key in ("taskLabels", "comparisonKind") if key in lesson}
                 for lesson in chapter["lessons"]
             ]}
             for chapter in chapters
