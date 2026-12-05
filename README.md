@@ -7,6 +7,7 @@ An original browser-first course in active development, using the actual FreeRTO
 ## Architecture and course plan
 
 - [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
+- [Console-first course-family design gate](docs/architecture/console-design-gate.md)
 - [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
 - [Course authoring and verification guide](docs/authoring.md)
 - [Reference lab findings, staged curriculum and authoring criteria](docs/architecture/reference-and-delivery-plan.md)
