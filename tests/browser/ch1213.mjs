@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {readZip} from './course.mjs';
-import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,openDisclosure} from './console.mjs';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,openDisclosure,setTheme} from './console.mjs';
 
 const ACTUAL='freertos-browser',MODEL='concept-model';
 export const DAEMON1='freertos-timers-daemon-1-100hz',DAEMON3='freertos-timers-daemon-3-100hz';
@@ -278,7 +278,10 @@ export async function runCh1213Tests(browser,base){
         await page.route(pattern,async route=>{reached();await held;try{await route.continue();}catch{}});
         try{await page.click('#run');let timer;try{await Promise.race([seen,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Actual pinned timers.o request not observed')),15000);})]);}finally{clearTimeout(timer);}await page.click('#stop');assert.equal(await page.evaluate(()=>window.output),null);await assertConsoleCleared(page);}finally{release();await page.unroute(pattern);}
         await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.output),null);await assertConsoleCleared(page);
-        await check({COMMAND_WAIT_TICKS:2},timerQueueOracle(2,5),DAEMON1);await setupIdentity(DAEMON1);await widths();
+        await page.route(pattern,async route=>{const response=await route.fetch(),bytes=await response.body();bytes[bytes.length-1]^=1;await route.fulfill({response,body:bytes});});
+        try{const corrupted=await run();assert.match(corrupted.error,/integrity/i);assert(!corrupted.events,'Changed actual timers.o rejected before execution');await assertConsoleCleared(page);}
+        finally{await page.unroute(pattern);}
+        await check({COMMAND_WAIT_TICKS:2},timerQueueOracle(2,5),DAEMON1);await setupIdentity(DAEMON1);await widths();await setTheme(page,'dark');await widths();
         // Mixing an old timer-free scenario/profile and a timer-specific
         // configuration must reject before execution, not silently relink.
         for(const [scenario,p,src] of [[sc(13,ch13[0]),ACTUAL,baseline(13,ch13[0])],[sc(13,ch13[2]),DAEMON3,source],[sc(12,ch12[0]),DAEMON1,baseline(12,ch12[0])]]){const bad=await direct(scenario,p,src);assert.match(bad.error,/Scenario\/profile mismatch/i);assert(!bad.events);}
