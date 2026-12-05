@@ -175,3 +175,35 @@ protection or host access. Those warnings are not suppressed.
 Qualifying tests must run from a Pages-compatible subpath and actual public
 deployment before qualification is claimed. Neither local browser results
 nor compile success prove a physical hardware result.
+
+### Chapter 1 application event conventions
+
+The same runtime and event transport run original Chapter 1 source.
+The following additional application-defined schema uses the same four
+unsigned fields and capture-sequence order. It does not add a new kernel
+hook or claim task-state reconstruction.
+
+| Kind | Fields after kind | Origin/meaning |
+| --- | --- | --- |
+| 20 | ordinal, tick, synthetic reading | application sensor checkpoint |
+| 21 | ordinal, tick, indicator value | application status checkpoint |
+| 40 | actual task handle address, application tag, reserved | application registration (tag 1 sensor, 2 status); associates recorded kernel TCB addresses with observed task names by convention |
+| 30 | job ID, release tick, due tick | application job released |
+| 31 | job ID, start tick, reserved | application begins work |
+| 32 | job ID, completion tick, reserved | application finishes work |
+| 100 | scenario-specific count/value, value, horizon tick | application bounded capture marker, not assurance of arbitrary C correctness |
+
+A kernel switch-in (kind 1) still comes from the actual kernel's immutable
+switch hook. The timeline shows discrete observed markers, not a claim
+of continuously measured task state or CPU occupancy between them. For
+periodic lessons, sensor/status observations and recorded ticks are
+taken from the current result. For deadlines, the viewer matches complete
+job records by ID in capture order, then computes response = completion
+minus release and miss iff completion > due. Completion equal to due
+is on time by the exercise rule. An interrupted, truncated, malformed
+or inconsistent capture must be identified as incomplete rather than a
+successful throughput observation. Completed observed jobs may still be
+counted; missing completions do not imply success. The throughput
+definition for a valid complete capture is observed completed jobs /
+declared observed horizon ticks. Neither this modeled timer domain nor
+browser elapsed times are Pico 2 timings.

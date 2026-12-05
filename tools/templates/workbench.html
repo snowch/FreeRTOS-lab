@@ -1,0 +1,45 @@
+    <div class="workspace">
+      <section class="panel source-panel" aria-labelledby="source-heading">
+        <h2 id="source-heading">1. Edit the program</h2>
+        <div class="field" $scenario_hidden>
+          <label for="scenario">Starter program</label>
+          <select id="scenario" disabled>
+$options
+          </select>
+          <p id="scenario-description" class="hint"></p>
+        </div>
+        <div class="editor-heading">
+          <label for="code">main.c <span class="subtle">· editable</span></label>
+          <button id="download-source" type="button" class="text-button" disabled>Download C</button>
+        </div>
+        <textarea id="code" rows="20" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
+        <div class="controls">
+          <button id="run" type="button" class="primary" disabled>Build &amp; run</button>
+          <button id="stop" type="button" disabled>Stop</button>
+          <button id="reset" type="button" disabled>Reset to starter</button>
+          <button id="restore-draft" type="button" hidden>Restore prior draft</button>
+        </div>
+        <div class="status-row run-feedback">
+          <p id="status" role="status" aria-live="polite">Loading source</p>
+          <button id="retry" type="button" hidden>Retry loading</button>
+          <a id="inspect-results" href="#results-heading" hidden>Inspect results ↓</a>
+        </div>
+        <p class="hint" id="source-note">Edits invalidate the current result. This workspace has its own draft. Reset restores the starter; Restore prior draft can undo the last reset while this page is open.</p>
+        <p class="hint" id="draft-status" role="status"></p>
+        <div class="source-downloads"><button id="download-bundle" type="button" disabled>Download source and config (ZIP)</button></div>
+        $source_guidance
+        <details class="secondary">
+          <summary>Target setup (read-only)</summary>
+          <p>Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only <code>main.c</code> is editable.</p>
+          <div id="config-files"></div>
+        </details>
+      </section>
+      <section class="panel results-panel" aria-labelledby="results-heading">
+        <h2 id="results-heading" tabindex="-1">2. Inspect the observed events</h2>
+        $result_guidance
+        <p id="results-status" class="results-status">Loading source</p>
+        <div id="result">
+          <p class="empty">Build and run to see the trace from your current source.</p>
+        </div>
+      </section>
+    </div>

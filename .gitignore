@@ -3,3 +3,9 @@ site/assets/
 site/sources/
 node_modules/
 test-results/
+# Course pages are generated from content and templates.
+site/index.html
+site/chapters/
+site/playground/
+site/experiment/
+site/course-inventory.json

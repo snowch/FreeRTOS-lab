@@ -2,12 +2,13 @@
 
 An original browser-first course in active development, using the actual FreeRTOS kernel and an optional Raspberry Pi Pico 2 hardware track.
 
-**Status:** scoped browser runtime qualified on the public [feasibility experiment](https://snowch.github.io/FreeRTOS-lab/) ([qualification evidence](https://github.com/snowch/FreeRTOS-lab/issues/2)). Chapter 1 is in development; the experiment is not a completed chapter. No physical hardware measurements are claimed. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2) for the current deployment and acceptance record.
+**Status:** active development. [FreeRTOS Lab course](https://snowch.github.io/FreeRTOS-lab/) includes Chapter 1 in this release: three focused lessons on first execution, periodic tasks and deadlines. The scoped browser runtime was qualified on the public [feasibility experiment](https://snowch.github.io/FreeRTOS-lab/experiment/) ([qualification evidence](https://github.com/snowch/FreeRTOS-lab/issues/2)). Remaining chapters are tracked in the epic; completion depends on independent review and public deployment. No physical hardware measurements are claimed. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2) for the current deployment and acceptance record.
 
 ## Architecture and course plan
 
 - [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
 - [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
+- [Course authoring and verification guide](docs/authoring.md)
 - [Reference lab findings, staged curriculum and authoring criteria](docs/architecture/reference-and-delivery-plan.md)
 - [Selected RV32 runtime, trace schema and reproducibility](docs/browser-rv32-runtime.md)
 - [Browser compiler/linker third-party provenance](docs/third-party-browser.md)
@@ -23,6 +24,8 @@ From the repository root on x86_64 Ubuntu 24.04 or compatible Linux with Git, GC
 tests/native/run.sh
 npm ci
 bash tools/prepare-browser-runtime.sh
+python3 tools/generate-course.py --check
+python3 tools/check-site.py
 npx playwright install chromium
 node tests/browser/spike.mjs
 ```
@@ -33,7 +36,7 @@ Internet access is needed to fetch pinned build inputs. The optional argument to
 python3 -m http.server 3000 --directory site
 ```
 
-Use the browser experiment to edit `main.c`, compile and link it locally in a disposable worker, and inspect recorded kernel and application events. The target is emulated RV32, **not Pico 2**. The kernel configuration is read-only for now. Browser elapsed time, emulator steps and hardware measurements are different domains.
+Use a lesson or the independent playground to edit `main.c`, compile and link it locally in a disposable worker, and inspect recorded kernel and application events. The target is emulated RV32, **not Pico 2**. The kernel configuration is read-only for now. Browser elapsed time, emulator steps and hardware measurements are different domains.
 
 ## Licensing
 

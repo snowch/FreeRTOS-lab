@@ -4,31 +4,66 @@
 // returned events are interpreted; the complete raw payload is inspectable.
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
-  'scenario', 'code', 'run', 'stop', 'reset', 'status', 'result',
-  'retry', 'download-source', 'scenario-description', 'config-files'
+  'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
+  'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
+  'scenario-description', 'config-files'
 ].map(id => [id, byId(id)]));
-const starters = {
-  reference: {
-    file: '/reference.c',
-    description: 'Run the mutex experiment, then change SENSOR_VALUE 731 to SENSOR_VALUE 9927 and run again. Compare the final received value and inspect the application checkpoints and kernel switch hook.'
-  },
-  busy: {
-    file: '/busy.c',
-    description: 'Two busy-loop tasks share one CPU. Observe kernel switch records and the application’s timer-hook checkpoint; the high-priority task waits for a notification.'
-  },
-  starter: {
-    file: '/starter.c',
-    description: 'A sender passes values through a queue to a receiver. Run once; then change 37+count++ to 53+count++ in the sender and run again. Compare the first received value. This program loops until the capture step limit.'
-  }
-};
+const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
+const assetBase = new URL('.', document.currentScript.src);
+const starters = Object.fromEntries(workbenchConfig.scenarios.map(item =>
+  [item.scenario, {...item, file: '/' + item.scenario + '.c'}]
+));
 
 let sources;
 let expectedManifestHash;
+let verifiedManifestBytes;
 let worker;
 let deadline;
 let runId = 0;
 let selected = ui.scenario.value;
 const drafts = new Map();
+const previousDrafts = new Map();
+let storageAvailable = true;
+
+function draftKey(scenario) {
+  return 'freertos-lab:draft:v1:' + workbenchConfig.key + ':' + scenario;
+}
+
+function readDraft(scenario) {
+  if (drafts.has(scenario)) return drafts.get(scenario);
+  if (storageAvailable) {
+    try {
+      const saved = localStorage.getItem(draftKey(scenario));
+      if (saved !== null) { drafts.set(scenario, saved); return saved; }
+    } catch { storageAvailable = false; }
+  }
+  return undefined;
+}
+
+function updateDraftStatus() {
+  ui['draft-status'].textContent = storageAvailable
+    ? (drafts.has(selected) ? 'Current draft saved on this device.' : 'Starter source; changes will be saved on this device.')
+    : 'Storage is unavailable. Your draft is kept in memory while this page is open; download it before leaving.';
+  ui['restore-draft'].hidden = !previousDrafts.has(selected);
+}
+
+function persistDraft(scenario, value) {
+  drafts.set(scenario, value);
+  if (storageAvailable) {
+    try { localStorage.setItem(draftKey(scenario), value); }
+    catch { storageAvailable = false; }
+  }
+  updateDraftStatus();
+}
+
+function clearDraft(scenario) {
+  drafts.delete(scenario);
+  if (storageAvailable) {
+    try { localStorage.removeItem(draftKey(scenario)); }
+    catch { storageAvailable = false; }
+  }
+  updateDraftStatus();
+}
 window.output = null;
 
 function element(tag, text, className) {
@@ -46,16 +81,24 @@ function controls(running = false) {
   ui.reset.disabled = !ready;
   ui.stop.disabled = !running;
   ui['download-source'].disabled = !ready;
+  ui['download-bundle'].disabled = !ready;
+  ui['restore-draft'].disabled = !ready;
 }
 
-function cancel(message, placeholder = 'No current result. Build and run the program to observe its events.') {
+function setStatus(message) {
+  ui.status.textContent = message;
+  ui['results-status'].textContent = message;
+}
+
+function cancel(message, placeholder = 'No current result. Build and run the program to observe its events.', showDetails = false) {
   runId++;
   if (worker) worker.terminate();
   worker = undefined;
   clearTimeout(deadline);
   deadline = undefined;
   window.output = null;
-  ui.status.textContent = message;
+  setStatus(message);
+  ui['inspect-results'].hidden = !showDetails;
   ui.result.replaceChildren(element('p', placeholder, 'empty'));
   controls();
 }
@@ -71,13 +114,14 @@ function reset() {
   if (!sources) return;
   cancel('Ready');
   const value = sources[starters[selected].file];
-  drafts.set(selected, value);
+  if (ui.code.value !== value) previousDrafts.set(selected, ui.code.value);
+  clearDraft(selected);
   setEditor(value);
   ui['scenario-description'].textContent = starters[selected].description;
 }
 
 async function fetchBytes(path) {
-  const response = await fetch(path, {cache: 'no-store'});
+  const response = await fetch(new URL(path, assetBase), {cache: 'no-store'});
   if (!response.ok) throw new Error(path + ' (HTTP ' + response.status + ')');
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -89,10 +133,11 @@ async function digestBytes(bytes) {
 }
 
 async function load() {
-  if (sources) drafts.set(selected, ui.code.value);
+  if (sources && ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   ui.retry.hidden = true;
   sources = undefined;
   expectedManifestHash = undefined;
+  verifiedManifestBytes = undefined;
   cancel('Loading source', 'Verifying the local source bundle and target configuration.');
   try {
     const [manifestBytes, sourceBytes] = await Promise.all([
@@ -115,6 +160,7 @@ async function load() {
     const configHash = await digestBytes(new TextEncoder().encode(data['/FreeRTOSConfig.h']));
     if (configHash !== manifest.configSha256) throw new Error('Fixed configuration integrity check failed.');
     expectedManifestHash = await digestBytes(manifestBytes);
+    verifiedManifestBytes = manifestBytes;
     sources = data;
     ui['config-files'].replaceChildren();
     const verified = element('p', 'Verified runtime manifest SHA-256: ' + expectedManifestHash, 'hint');
@@ -131,14 +177,17 @@ async function load() {
       ui['config-files'].append(section);
     }
     cancel('Ready');
-    setEditor(drafts.get(selected) ?? sources[starters[selected].file]);
+    setEditor(readDraft(selected) ?? sources[starters[selected].file]);
     ui['scenario-description'].textContent = starters[selected].description;
+    updateDraftStatus();
   } catch (error) {
     expectedManifestHash = undefined;
+    verifiedManifestBytes = undefined;
     sources = undefined;
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
     ui.result.append(element('p', String(error), 'result-note error'));
+    ui['inspect-results'].hidden = false;
     ui.retry.hidden = false;
   }
 }
@@ -159,21 +208,20 @@ function hex(value, digits = 8) {
   return '0x' + (value >>> 0).toString(16).padStart(digits, '0');
 }
 
-function interpret(row) {
-  // The supplied C starters emit numeric application-defined tags. Their
-  // meaning is conventional, not guaranteed for arbitrarily edited code.
-  const [kind, task, a, b] = row;
-  switch (kind) {
-    case 1: return ['Kernel switch-in hook', 'Tick ' + a, 'TCB ' + hex(task) + ' · effective priority ' + b];
-    case 2: return ['Application receive', 'Not logged', 'Tag ' + task + ' · count ' + a + ' · value ' + b];
-    case 3: return ['Application send attempt', 'Not logged', 'Tag ' + task + ' · count ' + a + ' · value ' + b];
-    case 10: return ['Application checkpoint', 'Tick ' + b, 'Checkpoint ' + a + ' · tag ' + task];
-    case 11: return ['Application timer-hook checkpoint', 'Tick ' + a, 'mcause ' + hex(b) + ' · tag ' + task];
-    case 12: return ['Application ISR notification', 'Not logged', 'Higher-priority task woken flag ' + a + ' · tag ' + task + ' · reserved ' + b];
-    case 99: return ['Application assertion or trap marker', 'Not logged', 'Code/line ' + a + ' · tag ' + task + ' · extra ' + b];
-    case 100: return ['Application completion marker', 'Tick ' + b, 'Value A ' + task + ' · value B ' + a];
-    default: return ['Unrecognized event ' + kind, 'Not decoded', 'Raw data: ' + [task, a, b].join(', ')];
+function sourceBundle() {
+  if (!sources || !verifiedManifestBytes) return;
+  const entries = [
+    ['main.c', ui.code.value],
+    ['runtime-manifest.json', verifiedManifestBytes],
+    ['README.txt', 'FreeRTOS Lab browser source export\n\nThis archive contains the current editable main.c, fixed target setup and headers, and the verified runtime manifest. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.\n\nCorresponding kernel/compiler/emulator sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
+  ];
+  for (const [path, value] of Object.entries(sources)) {
+    if (typeof value !== 'string') continue;
+    if (['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld'].includes(path) || path.endsWith('.h')) {
+      entries.push([path.replace(/^\//, ''), value]);
+    }
   }
+  download('freertos-source.zip', CourseZip.store(entries), 'application/zip');
 }
 
 function detailList(data, localSourceHash) {
@@ -233,8 +281,10 @@ function render(data, source, scenario, localSourceHash) {
     if (irq) ui.result.append(element('p', 'Timer-hook checkpoint at tick ' + irq[2] + ' (mcause ' + hex(irq[3]) + ').'));
     if (woken) ui.result.append(element('p', 'Recorded higher-priority-task-woken flag: ' + woken[2] + '.'));
   }
+  const schema = starters[scenario].events;
+  const roles = CourseObservations.roleMap(rows);
   const end = rows.findLast?.(row => row[0] === 100) || [...rows].reverse().find(row => row[0] === 100);
-  if (data.status === 1 && end) {
+  if (schema === 'experiment' && data.status === 1 && end) {
     const labels = scenario === 'reference'
       ? 'Reference completion values (as emitted): received ' + end[1] + ', retained local ' + end[2] + ', tick ' + end[3] + '.'
       : scenario === 'busy'
@@ -242,8 +292,15 @@ function render(data, source, scenario, localSourceHash) {
         : 'Application completion values: ' + end.slice(1).join(', ') + '.';
     ui.result.append(element('p', labels));
   }
+  if (schema === 'periodic') CourseObservations.renderPeriodic(ui.result, rows, data, skipped);
+  if (schema === 'deadlines') CourseObservations.renderDeadlines(ui.result, rows, data, skipped);
+  if (schema === 'periodic' || schema === 'deadlines')
+    CourseObservations.renderTimeline(ui.result, rows, data, schema, roles, skipped);
   if (rows.length) {
-    ui.result.append(element('h3', 'Event trace'));
+    ui.result.append(element('h3', 'Recorded events'));
+    ui.result.append(element('p',
+      'TCB means task control block, the kernel record for a task; the hexadecimal value is its address. Effective priority is the priority currently used by the scheduler. Other switch-ins have no sensor/status mapping; they may include the kernel’s idle task, which can run when no application task is ready.',
+      'hint'));
     ui.result.append(element('p',
       'These rows follow the order recorded by the emulator. A switch-in row comes from a kernel hook; other known tags are application checkpoints under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded.',
       'hint'));
@@ -252,6 +309,7 @@ function render(data, source, scenario, localSourceHash) {
     wrap.setAttribute('role', 'region');
     wrap.setAttribute('aria-label', 'Scrollable event trace');
     const table = element('table', '');
+    table.id = 'trace-table';
     table.append(element('caption', 'Recorded events in capture order; emulated ticks when available.'));
     const header = element('thead', '');
     const headerRow = element('tr', '');
@@ -265,12 +323,13 @@ function render(data, source, scenario, localSourceHash) {
     const body = element('tbody', '');
     rows.forEach((row, index) => {
       const tr = element('tr', '');
-      for (const value of [index + 1, ...interpret(row)]) tr.append(element('td', String(value)));
+      tr.dataset.sequence = String(index + 1);
+      for (const value of [index + 1, ...CourseObservations.formatEvent(row, roles)]) tr.append(element('td', String(value)));
       body.append(tr);
     });
     table.append(body);
     wrap.append(table);
-    ui.result.append(wrap);
+    ui.result.append(element('p', 'Scroll the table horizontally to see every column.', 'hint'), wrap);
   }
   const details = element('details', '');
   details.append(element('summary', 'Run identity and elapsed browser timings'), detailList(data, localSourceHash));
@@ -290,6 +349,7 @@ function render(data, source, scenario, localSourceHash) {
     exportButton.type = 'button';
     exportButton.onclick = () => download('freertos-trace.json', JSON.stringify({
       schema: 'freertos-lab-feasibility-export-v1',
+      eventSchema: schema,
       mode: 'FreeRTOS (browser)',
       timeDomain: 'emulated ticks, not hardware measurements',
       scenario,
@@ -318,31 +378,31 @@ function run() {
   ui.retry.hidden = true;
   cancel('Building…', 'Building the submitted C program locally. Stop can cancel the worker.');
   const thisRun = runId;
-  const hash = sha256(source);
+  const hash = sha256(source).catch(() => undefined);
   let lastSequence = -1;
   controls(true);
   try {
-    worker = new Worker('worker.js?v='+requestedManifestHash, {type: 'module'});
+    worker = new Worker(new URL('worker.js?v=' + requestedManifestHash, assetBase), {type: 'module'});
     worker.onerror = event => {
       if (thisRun !== runId) return;
-      cancel('Worker failed', 'The compiler or emulator worker failed: ' + event.message);
+      cancel('Worker failed', 'The compiler or emulator worker failed: ' + event.message, true);
     };
     worker.onmessageerror = () => {
-      if (thisRun === runId) cancel('Worker failed', 'The worker returned an unreadable message.');
+      if (thisRun === runId) cancel('Worker failed', 'The worker returned an unreadable message.', true);
     };
     deadline = setTimeout(() => {
-      if (thisRun === runId) cancel('Time limit exceeded', 'The worker was terminated. No current result remains.');
+      if (thisRun === runId) cancel('Time limit exceeded', 'The worker was terminated. No current result remains.', true);
     }, 30000);
     worker.onmessage = async ({data}) => {
       if (thisRun !== runId || data?.runId !== thisRun) return;
       if (data.protocol !== 1 || !Number.isSafeInteger(data.sequence) || data.sequence < 0) {
-        cancel('Worker protocol mismatch', 'The worker returned an unexpected protocol or invalid sequence. No current result remains.');
+        cancel('Worker protocol mismatch', 'The worker returned an unexpected protocol or invalid sequence. No current result remains.', true);
         return;
       }
       if (data.sequence <= lastSequence) return;
       lastSequence = data.sequence;
       if (data.progress) {
-        ui.status.textContent = 'Compiled ' + data.progress;
+        setStatus('Compiled ' + data.progress);
         return;
       }
       if (!data.done) return;
@@ -353,39 +413,56 @@ function run() {
       if (thisRun !== runId) return;
       if (typeof data.error !== 'string' &&
           (data.sourceHash !== localSourceHash || data.identity?.manifestHash !== requestedManifestHash)) {
-        cancel('Worker identity mismatch', 'The result did not match the submitted source and verified runtime manifest.');
+        cancel('Worker identity mismatch', 'The result did not match the submitted source and verified runtime manifest.', true);
         ui.retry.hidden = false;
         return;
       }
       controls();
       window.output = data;
-      ui.status.textContent = typeof data.error === 'string' ? 'Build/run failed'
+      setStatus(typeof data.error === 'string' ? 'Build/run failed'
         : data.status === 1 ? 'Completed'
         : data.status === 0 ? 'Emulator step bound reached'
-        : 'Emulator failed';
+        : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
+      const summary = byId('periodic-summary') || byId('deadline-summary');
+      if (data.status === 1 && summary && summary.dataset.successfulCapture !== 'true')
+        setStatus('Capture incomplete');
+      ui['inspect-results'].hidden = false;
       if (data.errorCode === 'MANIFEST_MISMATCH') ui.retry.hidden = false;
     };
     worker.postMessage({protocol: 1, runId: thisRun, source, scenario, expectedManifestHash: requestedManifestHash});
   } catch (error) {
-    cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error));
+    cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error), true);
   }
 }
 
 ui.scenario.addEventListener('change', () => {
-  drafts.set(selected, ui.code.value);
+  if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
   cancel('Ready');
-  setEditor(drafts.get(selected) ?? sources[starters[selected].file]);
+  setEditor(readDraft(selected) ?? sources[starters[selected].file]);
   ui['scenario-description'].textContent = starters[selected].description;
+  updateDraftStatus();
 });
 ui.code.addEventListener('input', () => {
-  drafts.set(selected, ui.code.value);
+  persistDraft(selected, ui.code.value);
   cancel('Edited — no current result');
 });
 ui.reset.addEventListener('click', reset);
+ui['restore-draft'].addEventListener('click', () => {
+  if (!previousDrafts.has(selected)) return;
+  const restored = previousDrafts.get(selected);
+  previousDrafts.delete(selected);
+  persistDraft(selected, restored);
+  setEditor(restored);
+  cancel('Edited — no current result');
+});
 ui.stop.addEventListener('click', () => cancel('Stopped'));
 ui.run.addEventListener('click', run);
 ui.retry.addEventListener('click', load);
 ui['download-source'].addEventListener('click', () => download('main.c', ui.code.value, 'text/x-c'));
+ui['download-bundle'].addEventListener('click', () => {
+  try { sourceBundle(); }
+  catch (error) { ui['draft-status'].textContent = 'Could not create source archive: ' + error.message; }
+});
 load();
