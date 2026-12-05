@@ -188,8 +188,8 @@ export async function runCh1011Tests(browser,base){
             assert.deepEqual(ops.map(e=>[111,+e.operationId,+e.callTick,100*(+e.operation)+(+e.requestedWait)]),calls);
             for(const op of ops){const id=+op.operationId,returned=ret.find(e=>e[1]===id),policy=pol.find(e=>e[1]===id),p=payload.find(e=>e[1]===id);
                 assert.deepEqual([+op.returnTick,+op.result],returned.slice(2));assert.equal(+op.taskTag,Math.floor(id/100));
-                if(policy)assert.deepEqual([+op.mask,+op.policy],policy.slice(2));else {assert.equal(op.mask,undefined);assert.equal(op.policy,undefined);}
-                if(p)assert.equal(+op.payload,p[3]);else assert.equal(op.payload,undefined);
+                if(policy)assert.deepEqual([+op.mask,+op.policy],policy.slice(2));else {assert.equal(op.mask,'');assert.equal(op.policy,'');}
+                if(p)assert.equal(+op.payload,p[3]);else assert.equal(op.payload,'');
             }
             if(group){const samples=await tableRows('event-bits-sample-table');assert.deepEqual(samples.map(e=>[115,+e.operationId,+e.tick,+e.bits]),rows(r,115));}
             const states=await tableRows('notification-state-table');assert.deepEqual(states.map(e=>[+e.tick,+e.stateCode]),rows(r,61).map(e=>e.slice(2)));
@@ -199,7 +199,7 @@ export async function runCh1011Tests(browser,base){
     async function check(edits,oracle,transform=x=>x){const src=transform(editDefines(source,edits));await set(src);const r=await run();assert.equal(r.status,1,JSON.stringify({id:currentId,edits,error:r.error,stdout:r.stdout}));assert.equal(r.error,0);assert.equal(r.truncated,false);assert(r.stepCount>0&&r.stepCount<r.stepLimit);assert.equal(r.events.at(-1)[0],100);assertSealedOutput(r);identity(r,src);oracle(r);assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'true');await viewMatches(r);assert.equal(await page.locator('#trace-table tbody tr').count(),r.events.length);return r;}
     async function variants(cases,make){const observed=[];for(const [edits,...args] of cases)observed.push(await check(edits,make(...args)));assert.notEqual(observed[0].buildHash,observed[1].buildHash);assert.notEqual(observed[0].elfHash,observed[1].elfHash);return observed;}
     async function widths(){for(const width of [320,375,390,430,820,1440]){await page.setViewportSize({width,height:820});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Page overflow '+width);assert(await page.locator('#stdout').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Console wraps '+width);}await page.setViewportSize({width:390,height:820});}
-    async function incomplete(src,{assertion=false}={}){assert.notEqual(src,source);await set(src);const r=await run();if(assertion){assert.equal(r.status,2);assert.equal(r.error,99);assert(!rows(r,100).length);}else{assert.equal(r.status,1);assert(rows(r,100).length===1);}assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'false');if(!assertion)assert.match(await page.locator('#status').innerText(),/incomplete/i);return r;}
+    async function incomplete(src,{assertion=false,sealFault=false}={}){assert.notEqual(src,source);await set(src);const r=await run();if(assertion||sealFault){assert.equal(r.status,2);assert.equal(r.error,sealFault?7:99);assert(!rows(r,100).length);}else{assert.equal(r.status,1);assert(rows(r,100).length===1);}assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'false');if(!assertion&&!sealFault)assert.match(await page.locator('#status').innerText(),/incomplete/i);return r;}
     try{
         await open(10,ch10[0],'priority-inversion-summary');
         await variants([[{},1,3,6],[{LOCK_MODE:2},2,3,6],[{LOCK_MODE:0},0,3,6],[{MEDIUM_END_TICK:5},1,3,5],[{LOCK_MODE:2,MEDIUM_END_TICK:5},2,3,5],[{LOCK_MODE:2,HOLD_TICKS:4},2,4,6],[{LOCK_MODE:2,HOLD_TICKS:2},2,2,6],[{LOCK_MODE:1,HOLD_TICKS:4,MEDIUM_END_TICK:7},1,4,7]],inversionOracle);
@@ -223,10 +223,13 @@ export async function runCh1011Tests(browser,base){
         await open(11,ch11[2],'event-group-summary');
         await variants([[{},1,1,5],[{WAIT_ALL:0},0,1,5],[{WAIT_TICKS:3},1,1,3],[{WAIT_TICKS:4},1,1,4],[{CLEAR_ON_EXIT:0},1,0,5],[{WAIT_ALL:0,CLEAR_ON_EXIT:0},0,0,5]],eventAnyOracle);
         await incomplete(source.replace('lab_event(115, id, r->sampled_tick, r->sampled);','lab_event(115, id, r->sampled_tick, r->sampled + 16);'));
-        await incomplete(source.replace('lab_event(100, 4, wait_report.matched, horizon);','lab_event(100, 4, wait_report.matched, horizon + 1);'));
+        await incomplete(source.replace('lab_event(100, 4, wait_report.matched, horizon);','lab_event(100, 4, wait_report.matched, horizon + 1);'),{sealFault:true});
         await open(11,ch11[3],'event-group-summary');
         await variants([[{},1,0],[{CLEAR_ON_EXIT:0},0,0],[{SECOND_SET_TICK:4},1,4],[{SECOND_SET_TICK:4,CLEAR_ON_EXIT:0},0,4]],sharedFlagsOracle);
         await incomplete(source.replace('lab_event(112, id, r->returned, snapshot);','if (id != 201) lab_event(112, id, r->returned, snapshot);'));
+        await set(source+'\n#error ch1011_intentional_compile_failure\n');
+        await page.locator('#run').click();await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});
+        const syntax=await page.evaluate(()=>window.output);assert.equal(typeof syntax.error,'string');assert(syntax.diagnostics.some(d=>d.includes('ch1011_intentional_compile_failure')));await assertConsoleCleared(page);assert(await page.locator('#compiler-diagnostics').isVisible());
         const unknown=source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, r->returned, snapshot); lab_event(199, id, r->returned, snapshot);');
         await incomplete(unknown);
         // A unique actual C stdout edit is not one of the authored exercises;
