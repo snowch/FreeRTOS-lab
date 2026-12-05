@@ -221,9 +221,10 @@ A separately compiled high-priority task delayed one tick while a lower
 priority task stayed ready until tick 3: high task logged its start at
 tick 1 on the default, tick 3 on cooperative. These are actual observed
 kernel outcomes from the bounded programs, not scheduler rules inferred
-from a synthetic visualizer. Canonical chapter-specific integrated tests
-will verify all named source/profile variants and independent native
-references before publishing #17.
+from a synthetic visualizer. Canonical chapter-specific named source/profile variants and independent
+native references passed the exact integrated and public #17 qualification
+on main `be3ada259825c5ed9ccb19b4ee1af2aedbc57da8`
+([CI 47529982922](https://github.com/snowch/FreeRTOS-lab/actions/runs/47529982922)).
 
 The optional Pico 2 RP2350 RISC-V browser firmware build and native Arm
 fallback use their separately fixed **100 Hz preemptive/slicing** board
@@ -510,3 +511,61 @@ Qualification for the new chapter batch additionally requires independent
 reviews, complete regression and native/model comparison tests, exact
 public deployment and corresponding source notices. No hardware
 verification is implied.
+
+
+## Chapters 6–7 queue and context qualification (#19)
+
+No new privileged instrumentation or kernel modification is required for
+the bounded context and queue examples. The actual default profile remains
+single-core, preemptive, time-sliced at 100 Hz. In a local Chromium worker
+using the exact generated #17 runtime assets (main
+`be3ada259825c5ed9ccb19b4ee1af2aedbc57da8`), the following independent
+edited-C probes used the real pinned kernel and upstream queue functions,
+not a hand-modeled queue. The editor scenario is simply an editable C
+entry point. The table contains the **observed emulated ticks and actual
+guest results**, not hardware-timing predictions.
+
+| Probe and edit | Actual observation |
+| --- | --- |
+| Two nested task helpers call `vTaskDelay` (A base 10 delays 3, B base 100 delays 1) | A volatile helper local 30→30, result 46 at tick 3; B 210→210, result 316 at tick 1. Editing B base to 40 yielded 90→90, result 136, same resume tick. |
+| Two-field `Reading` struct, queue depth 2 | In this compiler/ABI the struct occupied 8 bytes. Overwriting the source after the first send did not change the queued copy. Peek observed ID 1/value 10, count stayed 1. Three zero-wait sends returned 1/1/0, occupancy samples were 1/2/2, drain returned IDs 1/2 in order with values 10/20. Empty zero-wait receive and peek both returned failure 0. Checked `uxQueueMessagesWaiting(q)+uxQueueSpacesAvailable(q)==DEPTH` after each sequential send. |
+| Edit queue depth 2→3 and third value 30→71 | Three successful sends, occupancy samples 1/2/3, FIFO IDs 1/2/3, values 10/20/71. |
+| One-slot queue, finite receive/send waits | Receiver sampled Blocked at tick 1 (occupancy 0); sender sampled Blocked at tick 3 (occupancy 1). First receive call/return 0→2, success value 10. Third send call/return 2→6, success value 30. Receiver also received 20 then 30 at tick 6. |
+| Edit third send wait 5→2 | Third send call/return 2→4, failure; receiver got 20 at tick 6, then last receive timed out at tick 8 with no usable item. Editing last receive wait 2→1 returned failure at tick 7 instead. |
+| Static packet pool of 2; two queues hold `sizeof(struct Packet *)` entries, count 4, service delay 3 | The compiled pointer size was 4 bytes; actual acquired slot IDs 0/1/0/1, values 17/27/37/47. Producer acquisitions 0/1/3/6, consumer acquisitions 0/3/6/9, returns to free 3/6/9/12. All packets returned and final free/ready counts 2/0. Each owned payload stayed unchanged across the service delay. |
+| Edit pool size 2→1 | Same FIFO values, all slot 0; producer acquisitions and consumer acquisitions 0/3/6/9; final free/ready counts 1/0. With pool 2 and service delay 3→4, producer acquisitions 0/1/4/8, consumer 0/4/8/12, free returns 4/8/12/16. |
+
+Every listed valid run terminated with real application completion status
+1 and printed the observed fields after a capture seal. The meaningful
+edits changed actual linked guest ELF hashes. The copy, wait, pool and
+nested source starters and edits also compiled and linked separately
+against the actual RP2350 RISC-V board SDK/FreeRTOS runtime into distinct
+UF2 artifacts. Those build results are not measurements of physical
+execution.
+
+**Compiler boundary:** in the static-pool probe the index check
+`p == &pool[i]` succeeded for the second correctly owned packet, but an
+additional check `(unsigned)(p - pool) == found` failed in compiled
+TinyCC code for the nonzero slot (assertion status 2/error 99). Removing
+the pointer subtraction and retaining the checked equality scan produced
+the exact valid results above. Use the checked slot-ID scan; do not
+present arbitrary pointer arithmetic/pointer subtraction as a supported
+compiler feature. Two-field struct member reads/writes and SDK/kernel
+queue copies qualify this ABI scenario, not arbitrary aggregate
+assignment (which may require unavailable C library routines).
+
+**Trace boundary:** the immutable kernel switch-in, create and delete
+kinds remain 1/42/41. Explicit application records include actual
+`eTaskGetState` samples (kind 61) and task checkpoints; any queue call,
+return and occupancy records represent the application observation point
+only. A successful send can wake and preempt into a higher-priority
+receiver before the sender returns; the queue count sampled after return
+may already have changed. Do not derive continuous state intervals,
+private ready-list membership, register values, internal queue bytes or
+atomic occupancy-at-operation from these records. Record order can matter
+within one tick. No claims about ISR queue functions, physical throughput,
+general pointer lifetime safety, arbitrary queue types or alternate
+emulated scheduling configurations follow from the above qualification.
+The chapter sources and independent native/browser/firmware tests in #19
+supply the canonical reproducible qualification matrix; public
+requalification remains a separate merge/deployment gate.
