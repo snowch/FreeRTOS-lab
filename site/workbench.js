@@ -396,12 +396,14 @@ function hex(value, digits = 8) {
 
 const READY_DECISION_DOMAIN = 'logical decision indices (not elapsed time, kernel ticks or physical measurements)';
 const FRAGMENTATION_DOMAIN = 'logical memory-slot indices and layout phases (not elapsed time, kernel ticks or physical measurements)';
+const RESPONSE_MODEL_DOMAIN = 'logical service slots and conditional integer response candidates (not elapsed time, kernel ticks or physical measurements)';
+const JITTER_MODEL_DOMAIN = 'conditional integer analysis quantities (no execution schedule, elapsed time, kernel ticks or physical measurements)';
 const INTERLEAVING_DOMAIN = 'logical operation indices (not elapsed time, kernel ticks or physical measurements)';
 function modelIndexDomain(item) {
-  return item.events === 'ready-model' ? READY_DECISION_DOMAIN : item.events === 'interleaving-model' ? INTERLEAVING_DOMAIN : item.events === 'fragmentation-model' ? FRAGMENTATION_DOMAIN : null;
+  return item.events === 'ready-model' ? READY_DECISION_DOMAIN : item.events === 'interleaving-model' ? INTERLEAVING_DOMAIN : item.events === 'fragmentation-model' ? FRAGMENTATION_DOMAIN : item.events === 'response-calculator' ? RESPONSE_MODEL_DOMAIN : item.events === 'jitter-calculator' ? JITTER_MODEL_DOMAIN : null;
 }
 function modelIndexLabel(item) {
-  return item.events === 'ready-model' ? 'Decision indices' : item.events === 'interleaving-model' ? 'Operation indices' : item.events === 'fragmentation-model' ? 'Logical memory slots and layout phases' : 'Logical slots';
+  return item.events === 'ready-model' ? 'Decision indices' : item.events === 'interleaving-model' ? 'Operation indices' : item.events === 'fragmentation-model' ? 'Logical memory slots and layout phases' : item.events === 'response-calculator' ? 'Logical service slots and response candidates' : item.events === 'jitter-calculator' ? 'Conditional integer analysis quantities' : 'Logical slots';
 }
 
 function sourceBundle() {
@@ -877,6 +879,9 @@ function render(data, source, scenario, localSourceHash) {
   if (schema==='memory-heap') CourseObservations.renderMemoryHeap(ui.result, rows, data, item, trace, skipped);
   if (schema==='fragmentation-model') CourseObservations.renderFragmentation(ui.result, rows, data, item, skipped);
   if (schema==='memory-stack') CourseObservations.renderMemoryStack(ui.result, rows, data, item, trace, skipped);
+  if (schema==='observed-response') CourseObservations.renderObservedResponse(ui.result, rows, data, item, trace, skipped);
+  if (schema==='response-calculator') CourseObservations.renderResponseCalculator(ui.result, rows, data, item, skipped);
+  if (schema==='jitter-calculator') CourseObservations.renderJitterCalculator(ui.result, rows, data, item, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));

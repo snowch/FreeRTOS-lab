@@ -16,7 +16,7 @@
   const STATE_NAMES = ['Running', 'Ready', 'Blocked', 'Suspended', 'Deleted', 'Invalid'];
   const REQUEST_NAMES = {1: 'Suspend request', 2: 'Resume request', 3: 'Self-delete request'};
   const REQUEST_KEYS = {1: 'suspend-request', 2: 'resume-request', 3: 'self-delete-request'};
-  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 91, 92, 93, 99, 100, 247, 248, 249, 250]);
+  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 91, 92, 93, 99, 100, 247, 248, 249, 250, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284]);
   const ADDRESS_KINDS = new Set([1, 40, 41, 42, 61, 62]);
 
   function tagName(item, tag) {
@@ -300,6 +300,40 @@
       if(kind===249)return ['Model free-space summary','Phase '+id,a+' free slots · largest contiguous run '+b];
       if(kind===250)return ['Model placement result','Not a time sample','Requested '+id+' · success '+a+' · start/sentinel '+b];
       if(kind===100)return ['Model completion marker','Not a time sample','Result '+id+' · remaining free slots '+a+' · phases '+b];
+    }
+    if(item.events==='observed-response'){
+      if(kind===251)return ['Fixture settings','Not logged','Planned hold end offset '+id+' · release offset '+a+' · relative deadline '+b+' ticks'];
+      if(kind===252)return ['Origin and diagnostic limit',time+a,'Iteration limit '+b];
+      if(kind===253||kind===254)return [kind===253?'Mutex API call':'Mutex API return',time+a,operationName(item,id)+' · '+(id%100===1?'Take':'Give')+' · '+(kind===253?'Wait '+b+' ticks':recordedStatus(b,'Success','Failure'))];
+      if(kind===255)return ['Planned and actual release',time+b,tagName(item,id)+' · planned tick '+a];
+      if(kind===256||kind===257)return [kind===256?'Base priority sample':'Effective priority sample',time+a,tagName(item,id)+' · priority '+b];
+      if(kind===258)return [id===1?'Synthetic work start':'Synthetic work end',time+a,id===1?'Target tick '+b:'Target check reached '+b];
+      if(kind===259)return ['Diagnostic iteration guard','Not logged','Iterations '+a+' · target reached '+b];
+      if(kind===260)return ['Observed completion',time+a,'Planned due tick '+b];
+      if(kind===261)return ['Final mutex count sample',time+a,'Available count '+b];
+    }
+    if(item.events==='response-calculator'||item.events==='jitter-calculator'){
+      const jitter=item.events==='jitter-calculator';
+      const task=tagName(item,id);
+      if(kind===262||kind===277)return ['Model task settings','Not a time sample',task+' · period '+a+' · demand '+b+' slots'];
+      if(kind===263||kind===278)return ['Model deadline and jitter settings','Not a time sample',task+' · deadline '+a+(jitter?' · jitter '+b:'')];
+      if(kind===264)return ['Model horizon','Not a time sample',a+' logical slots'];
+      if(kind===265)return ['Computed utilization fraction','Not a time sample',a+' / '+b];
+      if([266,280].includes(kind))return ['Recurrence input','Not a time sample',task+' · candidate '+a+' · higher-priority allowance '+b];
+      if([267,281].includes(kind))return ['Recurrence next candidate','Not a time sample',task+' · '+a+' slots'];
+      if(kind===268)return ['Recurrence final candidate','Not a time sample',task+' · '+a+' slots · test pass '+b];
+      if(kind===269)return ['Model job release','Slot '+b,'Job '+id+' · '+tagName(item,a)];
+      if(kind===270)return ['Model job settings','Not a time sample','Job '+id+' · due slot '+a+' · demand '+b+' slots'];
+      if(kind===271)return ['Model unit service','Slot '+id,a?'Job '+a+' · remaining '+b:'Idle'];
+      if(kind===272)return ['Model job completion','Slot '+a,'Job '+id+' · completed late '+b];
+      if(kind===273)return ['Unfinished model job','Not a time sample','Job '+id+' · remaining '+a+' · category '+b];
+      if(kind===274)return ['Model totals','Not a time sample','Jobs '+a+' · idle slots '+b];
+      if(kind===275)return ['Model unfinished totals','Not a time sample','Due '+a+' · due later '+b];
+      if(kind===276||kind===284)return ['Model test outcome','Not a time sample','High pass '+a+' · Low pass '+b];
+      if(kind===279)return ['Hypothetical blocking allowance','Not a time sample',task+' · '+a+' slots'];
+      if(kind===282)return ['Calculated allowances','Not a time sample',task+' · actual-release candidate '+a+' · nominal allowance '+b];
+      if(kind===283)return ['Conditional test outcome','Not a time sample',task+' · due allowance '+a+' · pass '+b];
+      if(jitter&&kind===100)return ['Model completion marker','Not a time sample','High pass '+id+' · Low pass '+a];
     }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
@@ -2109,6 +2143,203 @@
     for(const {sample,state} of samples){const [,phase,time,words]=sample.row;appendRow(table.body,[phase===1?'Before work':'After work',time,STATE_NAMES[state.row[3]],words,words*wordBytes],{phase,tick:time,watermarkWords:words,watermarkBytes:words*wordBytes,stateCode:state.row[3]});}section.append(table.wrap);
   }
 
+  // Chapter 16. Actual call and return checkpoints are not continuous mutex
+  // ownership, measured CPU demand, WCET, or physical timing.
+  function observedResponseObservations(rows,data,item,trace,skipped){
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1);
+    const app=observedRows(rows,[251,252,253,254,255,256,257,258,259,260,261]),states=observedRows(rows,[61]),switches=observedRows(rows,[1]);
+    const setup=observeOne(app,251),anchor=observeOne(app,252,0),release=observeOne(app,255,2),base=observeOne(app,256,1),effective=observeOne(app,257,1);
+    const start=observeOne(app,258,1),end=observeOne(app,258,2),guard=observeOne(app,259,2),completion=observeOne(app,260,2),available=observeOne(app,261,0);
+    const holdEnd=setup?.row[1],releaseOffset=setup?.row[2],deadline=setup?.row[3],origin=anchor?.row[2],limit=anchor?.row[3],
+      releaseTick=release?.row[2],actualRelease=release?.row[3],dueTick=releaseTick+deadline,workStart=start?.row[2],workEnd=end?.row[2],reached=end?.row[3],iterations=guard?.row[2];
+    const ops=[101,102,201,202].map(id=>({id,tag:Math.floor(id/100),call:observeOne(app,253,id),ret:observeOne(app,254,id)}));
+    const [lt,lg,ht,hg]=ops;
+    const ordered=(...entries)=>entries.every((e,i)=>!!e&&(i===0||entries[i-1].index<e.index));
+    const knownTime=t=>Number.isInteger(t)&&t>=origin&&t<=horizon;
+    const selected=(e,tag,t)=>{
+      if(!e||!knownTime(t)||!selectedSample(switches,trace,e,tag,t))return false;
+      const later=switches.find(sw=>sw.index>e.index);
+      return !later||t<=later.row[2]; // A checkpoint cannot be sampled beyond a subsequent immutable selection.
+    };
+    const rowKinds=[1,40,42,61,90,100,251,252,253,254,255,256,257,258,259,260,261];
+    let protocolValid=horizon!==null&&data.profileId==='freertos-browser'&&!trace.inconsistent&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&
+      rows.every(r=>rowKinds.includes(r[0]))&&[0,1,2,3].every(tag=>uniqueTaskTag(item,trace,tag))&&
+      app.length===(reached===1?18:17)&&states.length===4&&setup?.index<switches[0]?.index&&
+      holdEnd>=2&&holdEnd<=5&&releaseOffset===1&&deadline===3&&Number.isInteger(origin)&&origin<=0xffffffff-9&&limit>=1&&limit<=100000&&horizon>=origin+9&&
+      selected(anchor,3,origin)&&releaseTick===origin+releaseOffset&&actualRelease>=releaseTick&&selected(release,2,actualRelease)&&
+      [0,1].includes(reached)&&guard?.row[3]===reached&&iterations>=0&&iterations<=limit&&
+      start?.row[3]===workStart+1&&selected(start,2,workStart)&&selected(end,2,workEnd)&&selectedTagBefore(switches,trace,guard?.index)===2&&workEnd>=workStart&&
+      marker?.[1]===reached&&marker[2]===workEnd&&available?.row[3]===1&&selected(available,3,available.row[2]);
+    if(protocolValid){
+      protocolValid=ops.every(op=>ordered(op.call,op.ret)&&op.call.row[3]===(op.id===201?8:0)&&op.ret.row[3]===1&&
+        selected(op.call,op.tag,op.call.row[2])&&selected(op.ret,op.tag,op.ret.row[2])&&op.ret.row[2]>=op.call.row[2])&&
+        ordered(anchor,lt.call,lt.ret,release,ht.call,base,effective,states[0],states[1],lg.call,ht.ret,hg.call,hg.ret,start,end,guard,lg.ret,states[2],states[3],available)&&
+        lt.ret.row[2]<=actualRelease&&ht.call.row[2]>=actualRelease&&lg.call.row[2]>=origin+holdEnd&&lg.call.row[2]>=ht.call.row[2]&&
+        ht.ret.row[2]>=lg.call.row[2]&&ht.ret.row[2]-ht.call.row[2]<=8&&hg.call.row[2]>=ht.ret.row[2]&&workStart>=hg.ret.row[2]&&lg.ret.row[2]>=workEnd&&
+        switches.some(e=>e.index>lg.call.index&&e.index<ht.ret.index&&trace.contexts[e.index]?.tag===2&&e.row[3]===3)&&
+        switches.some(e=>e.index<lg.call.index&&trace.contexts[e.index]?.tag===1&&e.row[3]===3&&e.row[2]>=ht.call.row[2]&&e.row[2]<=lg.call.row[2])&&
+        base.row[2]===origin+2&&effective.row[2]===base.row[2]&&base.row[3]===1&&effective.row[3]===3&&
+        selected(base,3,base.row[2])&&selected(effective,3,effective.row[2])&&
+        states.every((e,i)=>trace.contexts[e.index]?.tag===(i%2)+1&&selected(e,3,e.row[2])&&
+          e.row[2]===(i<2?base.row[2]:available.row[2])&&e.row[3]===(i===0&&holdEnd===2?1:2))&&
+        available.row[2]>=origin+9&&available.row[2]===horizon;
+      if(reached===1)protocolValid=protocolValid&&iterations<limit&&workEnd>=start.row[3]&&ordered(guard,completion,lg.ret)&&
+        completion.row[2]===workEnd&&completion.row[3]===dueTick&&selected(completion,2,completion.row[2]);
+      else protocolValid=protocolValid&&iterations===limit&&completion===null;
+    }
+    return {horizon,valid:Boolean(protocolValid&&reached===1),protocolValid:Boolean(protocolValid),holdEnd,origin,releaseTick,actualRelease,dueTick,workStart,workEnd,reached,iterations,ops,states,base,effective,completion,limit};
+  }
+  function renderObservedResponse(container,rows,data,item,trace,skipped){
+    const r=observedResponseObservations(rows,data,item,trace,skipped),v=r.valid,p=r.protocolValid;
+    const completionTick=v?r.completion.row[2]:null,nominalResponse=v?completionTick-r.releaseTick:null,actualResponse=v?completionTick-r.actualRelease:null,miss=v?Number(completionTick>r.dueTick):null;
+    const section=summarySection(container,'observed-response-summary','Observed response and mutex checkpoints','The due tick is planned, not an event. Measured call/return intervals and elapsed-tick work checkpoints do not establish exact blocked duration, CPU demand or WCET. Give can release a higher-priority task before the giver returns. Swipe or scroll across tables for all columns.',r.horizon,v,{holdEnd:p?r.holdEnd:null,releaseTick:p?r.releaseTick:null,actualRelease:p?r.actualRelease:null,dueTick:p?r.dueTick:null,workStart:p?r.workStart:null,workEnd:p?r.workEnd:null,reached:p?r.reached:null,iterations:p?r.iterations:null,completionTick,nominalResponse,actualResponse,miss});
+    if(!p)return;
+    if(v)metrics(section,[['Planned / actual release tick',r.releaseTick+' / '+r.actualRelease],['Planned due / observed completion',r.dueTick+' / '+completionTick],['Responses from planned / actual release',nominalResponse+' / '+actualResponse+' ticks'],['Observed deadline outcome',miss?'Miss':'On time (including equality)']]);
+    else section.append(el('p','The bounded work guard exhausted after '+r.iterations+' iterations. Recorded work checkpoints remain available, but job completion, response and deadline outcome are not established.','result-note error'));
+    metrics(section,[['Planned hold end / Low Give call',r.origin+r.holdEnd+' / '+r.ops[1].call.row[2]+' ticks'],['Observed High Take call-to-return interval',r.ops[2].ret.row[2]-r.ops[2].call.row[2]+' ticks'],['Synthetic work start / end checkpoints',r.workStart+' / '+r.workEnd+' ticks'],['Diagnostic iterations',r.iterations+' (not CPU demand)']]);
+    if(!v)return;
+    const table=makeTable('observed-response-operation-table','Actual successful API call/return checkpoints, in call-record order.',['Record call / return','Task / API','Requested wait (ticks)','Call tick','Return tick','Result'],'Scrollable mutex call and return observations');
+    for(const o of [...r.ops].sort((a,b)=>a.call.index-b.call.index))appendRow(table.body,[o.call.index+1+' / '+(o.ret.index+1),tagName(item,o.tag)+' · '+(o.id%100===1?'Take':'Give'),o.call.row[3],o.call.row[2],o.ret.row[2],'Success'],{operationId:o.id,callTick:o.call.row[2],returnTick:o.ret.row[2],wait:o.call.row[3],success:o.ret.row[3]});
+    section.append(table.wrap);
+    renderLivenessStates(section,'observed-response-state-table',r.states,trace,'Actual task-state samples, not a continuous state history.');
+    const priorities=makeTable('observed-response-priority-table','Actual Low base and effective priority queries.',['Task','Sample tick','Base priority','Effective priority'],'Scrollable priority sample');
+    appendRow(priorities.body,[tagName(item,1),r.base.row[2],r.base.row[3],r.effective.row[3]],{tick:r.base.row[2],basePriority:r.base.row[3],effectivePriority:r.effective.row[3]});section.append(priorities.wrap);
+  }
+
+  // Model tables reproduce only C-emitted values. The bounded arithmetic
+  // and scheduling checks below validate this authored model's convention;
+  // they never substitute predicted rows for absent or inconsistent ones.
+  function calculatorInput(rows,data,item,skipped,jitter){
+    const horizon=captureHorizon(rows,data,skipped,jitter),marker=rows.at(-1);
+    let cursor=0,valid=horizon!==null&&data.profileId==='concept-model';
+    function next(kind,id){
+      const r=rows[cursor++];
+      if(r?.[0]!==kind||(id!==undefined&&r[1]!==id))valid=false;
+      return r||[];
+    }
+    function equal(row,fields){
+      if(row.length!==fields.length||fields.some((v,i)=>row[i]!==v))valid=false;
+    }
+    const tasks=[1,2].map(tag=>{
+      const setting=next(jitter?277:262,tag),due=next(jitter?278:263,tag);
+      const T=setting[2],C=setting[3],D=due[2],J=jitter?due[3]:0;
+      if(!(T>=(tag===1?2:7)&&T<=(tag===1?6:10)&&C>=1&&C<=T&&D>=1&&D<=T&&J>=0&&J<T)||(!jitter&&due[3]!==0))valid=false;
+      return {tag,T,C,D,J,B:0,steps:[]};
+    });
+    const [H,L]=tasks;
+    let numerator=null,denominator=null;
+    if(jitter){const b=next(279,2);L.B=b[2];if(!(L.B>=0&&L.B<=L.T)||b[3]!==0||horizon!==0)valid=false;}
+    else{
+      const window=next(264,0),util=next(265,0);numerator=util[2];denominator=util[3];
+      if(!(horizon>=1&&horizon<=60)||window[2]!==horizon||window[3]!==0||numerator!==H.C*L.T+L.C*H.T||denominator!==H.T*L.T)valid=false;
+    }
+    const ceil=(a,b)=>Math.floor(a/b)+(a%b!==0?1:0);
+    // Bound even malformed inputs: no division or loop over unqualified
+    // sizes; missing rows leave the capture invalid and visible as raw.
+    if(valid)for(const task of tasks){
+      let candidate=task.C+task.B,pass=0,finished=false;
+      for(let i=0;i<=60;i++){
+        if(candidate+task.J>task.D){finished=true;break;}
+        const arrivals=task.tag===1?0:ceil(candidate+H.J,H.T),expected=task.C+task.B+arrivals*H.C;
+        const now=next(jitter?280:266,task.tag),after=next(jitter?281:267,task.tag);
+        equal(now,[jitter?280:266,task.tag,candidate,arrivals]);
+        equal(after,[jitter?281:267,task.tag,expected,0]);
+        task.steps.push({taskTag:task.tag,candidate:now[2],arrivals:now[3],next:after[2]});
+        if(expected===candidate){pass=1;finished=true;break;}
+        if(expected<candidate){valid=false;break;}
+        candidate=expected;
+      }
+      if(!finished)valid=false;
+      if(jitter){
+        const result=next(282,task.tag),outcome=next(283,task.tag);
+        equal(result,[282,task.tag,candidate,candidate+task.J]);
+        equal(outcome,[283,task.tag,task.D,pass]);
+        task.result={taskTag:task.tag,actualCandidate:result[2],nominalAllowance:result[3],due:outcome[2],pass:outcome[3]};
+      }else{
+        const result=next(268,task.tag);equal(result,[268,task.tag,candidate,pass]);
+        task.result={taskTag:task.tag,actualCandidate:result[2],due:task.D,pass:result[3]};
+      }
+    }
+    return {horizon,marker,tasks,numerator,denominator,next,equal,valid:()=>valid,done:()=>cursor===rows.length-1,fail:()=>{valid=false;}};
+  }
+  function responseCalculatorObservations(rows,data,item,skipped){
+    const m=calculatorInput(rows,data,item,skipped,false),{horizon,marker,tasks,next,equal,numerator,denominator}=m;
+    const jobs=[],service=[];let done=0,late=0,overdue=0,censored=0,idleSlots=0;
+    if(m.valid()){
+      // Validate the actual bounded model convention, including multiple
+      // outstanding jobs. Queueing/backlog is explicit, never overwritten.
+      for(let slot=0;slot<horizon;slot++){
+        for(const task of tasks)if(slot%task.T===0){
+          const jobId=jobs.length+1,release=next(269,jobId),due=next(270,jobId);
+          equal(release,[269,jobId,task.tag,slot]);equal(due,[270,jobId,slot+task.D,task.C]);
+          jobs.push({jobId:release[1],taskTag:release[2],release:release[3],due:due[2],demand:due[3],remaining:task.C,modelTag:task.tag,modelDue:slot+task.D});
+        }
+        const chosen=jobs.reduce((best,j)=>j.remaining&&(!best||j.modelTag<best.modelTag)?j:best,null);
+        const record=next(271,slot);
+        if(chosen){
+          chosen.remaining--;
+          equal(record,[271,slot,jobs.indexOf(chosen)+1,chosen.remaining]);
+          if(!chosen.remaining){
+            const complete=next(272,jobs.indexOf(chosen)+1),miss=Number(slot+1>chosen.modelDue);
+            equal(complete,[272,jobs.indexOf(chosen)+1,slot+1,miss]);done++;late+=miss;
+            chosen.completion=complete[2];chosen.miss=complete[3];chosen.remaining=0;
+          }
+        }else{equal(record,[271,slot,0,0]);idleSlots++;}
+        service.push({slot:record[1],jobId:record[2],remaining:record[3]});
+      }
+      for(let i=0;i<jobs.length;i++){
+        const j=jobs[i];
+        if(j.remaining){
+          const record=next(273,i+1),category=j.modelDue<=horizon?1:2;
+          equal(record,[273,i+1,j.remaining,category]);j.category=record[3];j.remaining=record[2];
+          if(category===1)overdue++;else censored++;
+        }
+      }
+      equal(next(274,0),[274,0,jobs.length,idleSlots]);
+      equal(next(275,0),[275,0,overdue,censored]);
+      equal(next(276,0),[276,0,tasks[0].result.pass,tasks[1].result.pass]);
+      equal(marker,[100,done,late,horizon]);
+      if(!m.done()||done+overdue+censored!==jobs.length)m.fail();
+    }
+    return {horizon,valid:m.valid(),tasks,numerator,denominator,jobs,service,done,late,overdue,censored,idleSlots};
+  }
+  function recurrenceTable(section,id,tasks,item){
+    const table=makeTable(id,'Actual integer recurrence records; a candidate exceeding a deadline allowance stops the test without certifying it.',['Task','Current candidate (slots)','Higher-priority job allowance','Next candidate (slots)'],'Scrollable response recurrence');
+    for(const task of tasks)for(const r of task.steps)appendRow(table.body,[tagName(item,r.taskTag),r.candidate,r.arrivals,r.next],r);
+    section.append(table.wrap);
+  }
+  function renderResponseCalculator(container,rows,data,item,skipped){
+    const r=responseCalculatorObservations(rows,data,item,skipped),v=r.valid;
+    const section=summarySection(container,'response-calculator-summary','Conditional analysis and recorded finite model schedule','Concept model: one ideal unit-service core, independent fixed-priority tasks, zero blocking, jitter and overhead. Utilization and recurrence apply only under those assumptions; the separately recorded finite schedule is not FreeRTOS or a general proof. Swipe or scroll across tables for all columns.',r.horizon,v,{numerator:v?r.numerator:null,denominator:v?r.denominator:null,highPass:v?r.tasks[0].result.pass:null,lowPass:v?r.tasks[1].result.pass:null,totalJobs:v?r.jobs.length:null,done:v?r.done:null,late:v?r.late:null,overdue:v?r.overdue:null,censored:v?r.censored:null,idleSlots:v?r.idleSlots:null});
+    if(!v)return;
+    metrics(section,[['Exact utilization fraction',r.numerator+' / '+r.denominator+(r.numerator>r.denominator?' (over capacity)':'')],['High / Low recurrence outcome',r.tasks.map(t=>t.result.pass?'Certifies':'Does not certify').join(' / ')],['Completed / completed late',r.done+' / '+r.late],['Unfinished: due by horizon / due after horizon',r.overdue+' / '+r.censored],['Recorded idle slots',r.idleSlots]]);
+    recurrenceTable(section,'response-calculator-recurrence-table',r.tasks,item);
+    const results=makeTable('response-calculator-result-table','Final C-computed candidates and test outcomes under stated assumptions.',['Task','Period','Demand','Due allowance','Final candidate','Result'],'Scrollable response test outcomes');
+    for(const t of r.tasks)appendRow(results.body,[tagName(item,t.tag),t.T,t.C,t.D,t.result.actualCandidate,t.result.pass?'Certifies':'Does not certify'],{taskTag:t.tag,period:t.T,demand:t.C,due:t.D,actualCandidate:t.result.actualCandidate,pass:t.result.pass});section.append(results.wrap);
+    const jobs=makeTable('response-calculator-job-table','Actual emitted logical job records. Distinct releases of the same task retain separate job IDs. Missing completion is not a completed miss.',['Job','Task','Release slot','Due slot','Demand (service slots)','Completion slot','Outcome','Unserved slots'],'Scrollable model job records');
+    for(const j of r.jobs)appendRow(jobs.body,[j.jobId,tagName(item,j.taskTag),j.release,j.due,j.demand,j.completion,j.completion!==undefined?(j.miss?'Completed late':'Completed on time'):j.category===1?'Unfinished, due':'Unfinished, due later',j.remaining],{jobId:j.jobId,taskTag:j.taskTag,release:j.release,due:j.due,demand:j.demand,completion:j.completion,miss:j.miss,remaining:j.remaining,category:j.category});section.append(jobs.wrap);
+    const service=makeTable('response-calculator-service-table','Actual C-emitted service for each logical unit slot; 0 means Idle, not a kernel state.',['Slot','Selected job / task','Remaining after service (slots)'],'Scrollable modeled service slots');
+    for(const row of r.service){const j=r.jobs[row.jobId-1];appendRow(service.body,[row.slot,row.jobId===0?'Idle':row.jobId+' · '+tagName(item,j.taskTag),row.remaining],row);}section.append(service.wrap);
+  }
+
+  function jitterCalculatorObservations(rows,data,item,skipped){
+    const m=calculatorInput(rows,data,item,skipped,true),{horizon,marker,tasks,next,equal}=m;
+    if(m.valid()){
+      const highPass=tasks[0].result.pass,lowPass=tasks[1].result.pass;
+      equal(next(284,0),[284,0,highPass,lowPass]);equal(marker,[100,highPass,lowPass,0]);if(!m.done())m.fail();
+    }
+    return {horizon,valid:m.valid(),tasks};
+  }
+  function renderJitterCalculator(container,rows,data,item,skipped){
+    const r=jitterCalculatorObservations(rows,data,item,skipped),v=r.valid,highPass=v?r.tasks[0].result.pass:null,lowPass=v?r.tasks[1].result.pass:null,certifies=v?Number(highPass&&lowPass):null;
+    const section=summarySection(container,'jitter-calculator-summary','Conditional blocking and jitter analysis','Concept model: one ideal fixed-priority core, bounded hypothetical demand, blocking once, and nominal-release jitter allowances. The actual-release response candidate plus own jitter is the nominal allowance. This arithmetic has no execution schedule or observed miss; a failed bound means this test cannot certify the workload. Swipe or scroll across tables for all columns.',null,v,{highPass,lowPass,certifies});
+    if(!v)return;
+    metrics(section,[['High / Low test outcome',r.tasks.map(t=>t.result.pass?'Certifies':'Does not certify').join(' / ')],['Workload test',certifies?'Both tasks certify under assumptions':'Not certified by this test']]);
+    recurrenceTable(section,'jitter-calculator-recurrence-table',r.tasks,item);
+    const table=makeTable('jitter-calculator-result-table','Actual calculated final candidates and deadline allowances, not measured response.',['Task','Period / demand','Blocking / jitter','Actual-release candidate','Nominal allowance','Deadline allowance','Result'],'Scrollable blocking and jitter results');
+    for(const t of r.tasks){const o=t.result;appendRow(table.body,[tagName(item,t.tag),t.T+' / '+t.C,t.B+' / '+t.J,o.actualCandidate,o.nominalAllowance,o.due,o.pass?'Certifies':'Does not certify'],o);}section.append(table.wrap);
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -2128,7 +2359,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload','memory-queue','memory-heap','memory-stack'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload','memory-queue','memory-heap','memory-stack','observed-response'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -2281,6 +2512,17 @@
         point('snapshot-consumer','Receive and display checkpoints',a,kind===183?'C':kind===184?'R':'W','Attempt '+id+' · '+(kind===183?'Receive call':kind===184?recordedStatus(b,'Success','No item'):'Display updated, missing before '+b),seq);
       else if(schema==='snapshot-overload'&&kind===187)
         point('snapshot-count','Queue count samples',a,'Q','Observed count '+b,seq);
+      else if(schema==='observed-response'&&[253,254].includes(kind))
+        point('response-api:'+Math.floor(id/100),'Mutex APIs: '+tagName(item,Math.floor(id/100)),a,kind===253?'C':'R',operationName(item,id)+' · '+(id%100===1?'Take':'Give')+' · '+(kind===253?'Call':recordedStatus(b,'Success','Failure')),seq);
+      else if(schema==='observed-response'&&kind===255){
+        point('response-job','High release and completion',a,'P','Planned release (not observed)',seq,true);
+        point('response-job','High release and completion',b,'S','Actual release checkpoint',seq);
+      }else if(schema==='observed-response'&&kind===258)
+        point('response-work','Synthetic work checkpoints',a,id===1?'S':'E',id===1?'Start (target '+b+')':'End (target check '+b+')',seq);
+      else if(schema==='observed-response'&&kind===260){
+        point('response-job','High release and completion',a,'C','Observed completion',seq);
+        point('response-job','High release and completion',b,'D','Planned due tick (not observed)',seq,true);
+      }
       else if (schema === 'wrap-model' && kind === 73)
         point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
@@ -2298,7 +2540,8 @@
 
   function renderTimeline(container, rows, data, item, trace, skipped) {
     const schema = item.events;
-    if(schema==='fragmentation-model')return;
+    if(['fragmentation-model','response-calculator','jitter-calculator'].includes(schema))return;
+    if(schema==='observed-response'&&!observedResponseObservations(rows,data,item,trace,skipped).protocolValid)return;
     const model = item.mode === 'concept-model';
     const unit = schema === 'ready-model' ? 'decision' : schema==='interleaving-model'?'operation':model ? 'slot' : 'tick';
     const unitUpper = schema === 'ready-model' ? 'Decision' : schema==='interleaving-model'?'Operation':model ? 'Slot' : 'Tick';
@@ -2311,7 +2554,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group','isr-deferred','software-timers','liveness-locks','liveness-retry','snapshot-overload','observed-response'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
@@ -2344,7 +2587,8 @@
       'software-timers':'C command call · R API return · P nominal first target (not observed expiry) · V actual callback · Q active-state sample · W work checkpoint · K kernel switch-in · + kernel create · − kernel delete',
       'liveness-locks':'C resource API call · R API return · W job result · Q availability or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
       'liveness-retry':'C first/last aggregate call or Give call · R last aggregate return or Give return · W start/exit checkpoint · Q count or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
-      'snapshot-overload':'C API call · R API return · W display update · Q sampled count · K kernel switch-in · + kernel create · − kernel delete'
+      'snapshot-overload':'C API call · R API return · W display update · Q sampled count · K kernel switch-in · + kernel create · − kernel delete',
+      'observed-response':'C API call / completion · R API return · P planned release · D planned due (not observed) · S actual release / work start · E work end · Q sampled state · K kernel switch-in · + kernel create · − kernel delete'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -2432,6 +2676,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, lockCycleObservations, renderLockCycle, retryObservations, renderRetry, snapshotOverloadObservations, renderSnapshotOverload, memoryQueueObservations, renderMemoryQueue, memoryHeapObservations, renderMemoryHeap, fragmentationObservations, renderFragmentation, memoryStackObservations, renderMemoryStack, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, lockCycleObservations, renderLockCycle, retryObservations, renderRetry, snapshotOverloadObservations, renderSnapshotOverload, memoryQueueObservations, renderMemoryQueue, memoryHeapObservations, renderMemoryHeap, fragmentationObservations, renderFragmentation, memoryStackObservations, renderMemoryStack, observedResponseObservations, renderObservedResponse, responseCalculatorObservations, renderResponseCalculator, jitterCalculatorObservations, renderJitterCalculator, renderTimeline
   });
 })();

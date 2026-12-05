@@ -28,8 +28,8 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers", "liveness-locks", "liveness-retry", "snapshot-overload", "memory-queue", "memory-heap", "memory-stack"},
-    "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model", "fragmentation-model"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers", "liveness-locks", "liveness-retry", "snapshot-overload", "memory-queue", "memory-heap", "memory-stack", "observed-response"},
+    "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model", "fragmentation-model", "response-calculator", "jitter-calculator"},
 }
 TIMER_SCENARIO_PROFILES = {
     "ch13-one-shot-and-periodic-timers": ["freertos-timers-daemon-3-100hz"],
@@ -288,6 +288,10 @@ def mode_panel(mode: str = "freertos-browser", experiment: bool = False, schema:
     description = MODE_DESCRIPTIONS[mode]
     if schema == "fragmentation-model":
         description = "Original C teaching model compiled and executed without a FreeRTOS kernel. Logical memory slots and layout phases follow the original C rules; they are not a kernel heap map, elapsed time, addresses or board measurements."
+    if schema == "response-calculator":
+        description = "Original C teaching model compiled and executed without a FreeRTOS kernel. Logical service slots and conditional integer response candidates follow explicit assumptions, not measured CPU demand, elapsed time, or hardware measurements."
+    if schema == "jitter-calculator":
+        description = "Original C teaching model compiled and executed without a FreeRTOS kernel. Conditional integer analysis quantities follow explicit assumptions; there is no recorded execution schedule, elapsed time, kernel tick measurement or hardware result."
     if schema in {"ready-model", "interleaving-model"}:
         unit = "decision" if schema == "ready-model" else "operation"
         description = f"Original C teaching model compiled and executed without a FreeRTOS kernel. Logical {unit} indices follow the original C rules; they are not elapsed time, kernel ticks or board measurements."

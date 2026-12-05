@@ -529,3 +529,8 @@ textarea:focus-visible { outline-offset: -3px; }
 #fragmentation-layout-table .model-slot-free, #fragmentation-layout-table .model-slot-used { text-align: center; white-space: nowrap; }
 #fragmentation-layout-table .model-slot-used { font-weight: 700; }
 #fragmentation-layout-table .model-slot-free { border: 1px dashed currentColor; }
+
+/* Chapter 16: genuine observed API brackets and explicit C-model quantities.
+   Readable tables scroll locally; no page-wide wrap/overflow. */
+#observed-response-operation-table, #response-calculator-job-table, #jitter-calculator-result-table { min-width: 48rem; }
+#observed-response-state-table, #observed-response-priority-table, #response-calculator-recurrence-table, #response-calculator-result-table, #response-calculator-service-table, #jitter-calculator-recurrence-table { min-width: 32rem; }
