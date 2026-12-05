@@ -384,7 +384,10 @@ Qualification compared the old and new linked images with native
 `readelf`: the seven existing profiles retained allocated section virtual
 addresses, contents/sizes and symbol tables, and returned identical actual
 guest step counts, stdout and event records. The image hash necessarily
-changes because the ELF program headers change. Compiler/linker error
+changes because the ELF program headers change. Code-only standalone C
+can have an empty declared writable segment at address zero; the loader
+ignores only segments with both file and memory size zero and retains the
+entry-point and nonempty guest address checks. Compiler/linker error
 diagnostics remain available verbatim even for unsuccessful links.
 
 Qualifying tests must run from a Pages-compatible subpath and actual public

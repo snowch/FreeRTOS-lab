@@ -63,10 +63,12 @@ export async function runElfSegmentsTests(browser,base){
         await page.goto(base.href);
         const manifestBytes=await (await page.request.get(new URL('assets/manifest.json',base).href)).body();
         const manifest=JSON.parse(manifestBytes),manifestHash=sha(manifestBytes);
-        for(const [profileId,profile] of Object.entries(manifest.profiles)){
+        const cases=Object.entries(manifest.profiles).map(([profileId,profile])=>({profileId,profile,sourceOverride:null}));
+        cases.push({profileId:'concept-model',profile:manifest.profiles['concept-model'],sourceOverride:'int main(void){return 0;}\n'});
+        for(const {profileId,profile,sourceOverride} of cases){
             const scenario=fixtures[profileId];
             assert(manifest.scenarioProfiles[scenario]?.includes(profileId),'Missing ELF fixture for '+profileId);
-            const result=await page.evaluate(async({profileId,scenario,profile,manifestHash,base})=>{
+            const result=await page.evaluate(async({profileId,scenario,profile,manifestHash,base,sourceOverride})=>{
                 const root=new URL(base);
                 const workerUrl=new URL('worker.js?v='+manifestHash,root);
                 const manifest=await (await fetch(new URL('assets/manifest.json',root))).json();
@@ -83,7 +85,7 @@ export async function runElfSegmentsTests(browser,base){
                     return (await import(new URL('assets/'+name+'?v='+manifest.assets[name].sha256,root))).default;
                 }
                 const sources=JSON.parse(new TextDecoder().decode(await asset('sources.json')));
-                const source=sources['/'+scenario+'.c'];
+                const source=sourceOverride??sources['/'+scenario+'.c'];
                 if(typeof source!=='string')throw Error('Missing source '+scenario);
                 const diagnostics=[],options={noInitialRun:true,print:s=>diagnostics.push(String(s)),printErr:s=>diagnostics.push(String(s))};
                 function write(FS,path,data){const dir=path.lastIndexOf('/');if(dir>0)FS.mkdirTree(path.slice(0,dir));FS.writeFile(path,data);}
@@ -110,18 +112,28 @@ export async function runElfSegmentsTests(browser,base){
                     w.postMessage({protocol:1,runId:1,scenario,mode:profile.modeToken,profileId,source,expectedManifestHash:manifestHash});
                 });
                 return {elf,worker,diagnostics};
-            },{profileId,scenario,profile,manifestHash,base:base.href});
+            },{profileId,scenario,profile,manifestHash,base:base.href,sourceOverride});
             const elf=Buffer.from(result.elf),loads=elfLoadSegments(elf);
             assert.equal(result.worker.status,1,JSON.stringify(result.worker.diagnostics));
             assert.equal(result.worker.elfHash,sha(elf),'Raw inspected ELF differs from actual worker image');
             assert.deepEqual(loads.map(s=>s.flags),[5,6],profileId+' must have RX and RW PT_LOAD segments');
             assert.equal(loads[0].vaddr,0x80000000);
-            assert(loads[0].memoryBytes>0&&loads[0].vaddr+loads[0].memoryBytes<=loads[1].vaddr,'Guest LOAD segments overlap');
-            assert(loads[1].memoryBytes>0,'Expected writable data/BSS');
-            assertSectionCoverage(elf,loads[0],loads[1]);
+            assert(loads[0].memoryBytes>0,'Expected executable code');
+            if(sourceOverride!==null){
+                // Real code-only edited C: the declared writable segment may
+                // be empty at address zero. Nothing may be loaded there.
+                assert.equal(loads[1].fileBytes,0);assert.equal(loads[1].memoryBytes,0);
+                assert.equal(result.worker.completionReason,'main-return');
+                assert.equal(result.worker.exitCode,0);
+                assert.equal(result.worker.stdout,'');assert.deepEqual(result.worker.events,[]);
+            }else{
+                assert(loads[0].vaddr+loads[0].memoryBytes<=loads[1].vaddr,'Guest LOAD segments overlap');
+                assert(loads[1].memoryBytes>0,'Expected writable data/BSS');
+                assertSectionCoverage(elf,loads[0],loads[1]);
+            }
             assert(!result.diagnostics.some(s=>/LOAD segment with RWX permissions/i.test(s)));
             assert(!result.worker.diagnostics.some(s=>/LOAD segment with RWX permissions/i.test(s)));
-            console.log('PASS actual browser-linked RX/RW ELF, same worker digest:',profileId,sha(elf),loads.map(s=>s.flags));
+            console.log('PASS actual browser-linked RX/RW ELF, same worker digest:',profileId,sourceOverride===null?'lesson fixture':'code-only main-return',sha(elf),loads.map(s=>s.flags));
         }
     }finally{await page.close();}
 }
