@@ -40,8 +40,11 @@ void lab_assert(unsigned line) {
 /* The public helper reserves all immutable kernel hook record kinds. The guest
  * can still write arbitrary MMIO; trace metadata is not attestation. */
 void lab_event(unsigned kind,unsigned task,unsigned a,unsigned b) {
-    if(kind==1 || kind==41 || kind==42)lab_assert(1002);
+    if(kind==1 || kind==41 || kind==42 || kind==90)lab_assert(1002);
     lab_emit(kind,task,a,b);
 }
 void freertos_risc_v_application_exception_handler(void) {lab_assert(1000);}
 void freertos_risc_v_application_interrupt_handler(void) {lab_assert(1001);}
+
+/* Seal capture, not execution or the underlying time source. */
+void lab_trace_seal(unsigned tick) { lab_emit(90,0,tick,0); }

@@ -67,8 +67,12 @@ done
 model_flags=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -O2 -I"$runtime/headers" -I"$runtime/model")
 "$CC" "${model_flags[@]}" -c "$runtime/model/start.S" -o "$assets/model_start.o"
 "$CC" "${model_flags[@]}" -c "$runtime/model/support.c" -o "$assets/model_support.o"
+# Console has no kernel dependencies and is identical in both profiles.
+"$CC" "${model_flags[@]}" -c "$runtime/console.c" -o "$assets/console.o"
 "$WASI_CC" -I"$emulator/mini-rv32ima" -O2 -ffreestanding -fno-builtin -nostdlib -Wl,--no-entry \
   -Wl,--export=memory_ptr -Wl,--export=events_ptr -Wl,--export=events_count \
+  -Wl,--export=stdout_ptr -Wl,--export=stdout_size -Wl,--export=stdout_was_truncated \
+  -Wl,--export=emulator_completion_reason -Wl,--export=emulator_exit_code \
   -Wl,--export=emulator_init -Wl,--export=emulator_run -Wl,--export=emulator_error \
   -Wl,--export=emulator_pc -Wl,--export=emulator_mcause -Wl,--export=emulator_steps \
   -Wl,--max-memory=2097152 "$runtime/emulator.c" -o "$assets/emulator.wasm"
@@ -81,7 +85,7 @@ git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
   runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/prepare-browser-compiler.sh \
   tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md docs/authoring.md \
-  site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css package.json package-lock.json tests/browser \
+  site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/icons package.json package-lock.json tests/browser \
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision"

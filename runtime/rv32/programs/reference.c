@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -43,8 +44,13 @@ static void high(void *parameter) {
   configASSERT(count==8);
   for(unsigned i=0;i<count;i++)configASSERT(events[i]==expected[i]);
   taskENTER_CRITICAL();
-  event(100,received,persistent,xTaskGetTickCount());
+  unsigned horizon=xTaskGetTickCount();
+  lab_trace_seal(horizon);
   taskEXIT_CRITICAL();
+  printf("queue value: %d\nretained local: %d\ncheckpoint order:",received,persistent);
+  for(unsigned i=0;i<count;i++)printf(" %u",events[i]);
+  printf("\ncaptured through tick %u\n",horizon);
+  event(100,received,persistent,horizon);
   /* The capture stops on marker 100. If it continues, this task parks. */
   park();
 }

@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -14,6 +15,7 @@ static void receiver(void *arg) {
     if (xQueueReceive(queue,&value,portMAX_DELAY)) {
       count++;
       event(2,2,count,value);
+      printf("receive %u: %u\n",count,value);
     }
   }
 }

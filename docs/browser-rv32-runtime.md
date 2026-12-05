@@ -33,7 +33,7 @@ are also available on the main experiment page.
   [MIT license](mini-rv32ima-LICENSE), [unmodified header/source](mini-rv32ima-source.tar.gz).
   The surrounding adapter is original and uses the upstream memory-bus and
   MMIO callback interfaces. It supplies bounded memory, selected machine
-  timer registers, hart ID 0, event-record MMIO and explicit failure for
+  timer registers, hart ID 0, event-record, stdout and exit MMIO and explicit failure for
   unsupported MMIO/CSR accesses, non-word MMIO loads/stores, and detected synchronous traps other than M-mode ECALL.
 - Browser application compiler: [TinyCC RV32 and GNU linker notices and source](THIRD-PARTY.md).
   The compiler and linker run locally in WebAssembly; the native toolchain
@@ -111,7 +111,8 @@ array address to a single MMIO word store. The host reads all four fields in
 that emulation step, preventing interleaving between records. Some event
 kinds are authored application markers, so arbitrary edited code can change
 their meaning. Both profiles' public application event helper reserves
-kinds 1, 41 and 42 to actual immutable kernel hooks. The model worker
+kinds 1, 41 and 42 to actual immutable kernel hooks and kind 90 to the
+explicit capture seal helper. The model worker
 additionally rejects raw model traces containing any reserved kernel-hook
 kind. The actual guest can still address raw MMIO, so actual raw traces
 are not security attestation or proof from arbitrary self-reported markers.
@@ -127,6 +128,7 @@ kind 2/3 = application receive / send-attempt (application task tag, count,
 value); kind 10 = application checkpoint (tag, ordinal, tick);
 kind 11 = timer-hook (tag, tick, actual MCAUSE);
 kind 12 = notification checkpoint (tag, higher-priority-woken, reserved);
+kind 90 = capture seal (zero, captured tick or slot, zero);
 kind 99 = assertion (tag,line/code,extra); kind 100 = application
 completion (value A,value B,tick or logical slot, according to the
 selected mode). Build identity hashes the selected scenario, its mode
@@ -146,11 +148,107 @@ cap, 4,096-record cap, 1 MiB emulated RAM, 512 KiB executable ELF cap (with top 
 65,536-byte source cap, browser timeout and immediate worker termination. Compiler WASM memory
 is capped at 64 MiB; linker WASM memory is fixed at 319 pages (20,905,984
 bytes); emulator WASM memory is capped at 2 MiB.
-Status 0 denotes step-limit partial capture, 1 application marker, 2
-emulator error; compiler/linker errors return diagnostics without trace.
+Status 0 denotes step-limit partial capture, 1 successful termination
+(application marker or zero main return), 2 emulator error; compiler/linker
+errors return diagnostics without guest trace or stdout.
 A worker is disposed after completion, cancellation, timeout or editing.
 No physical measurements, mobile hardware performance or runtime safety
 certification are claimed.
+
+## Guest console and capture boundaries
+
+Both profiles link the identical original freestanding `console.o`
+and expose `<stdio.h>`. `printf` supports only `%u` (unsigned int),
+`%d` (int), `%x` (lowercase unsigned hex), `%s` (NUL-terminated
+string), `%c` (int converted to a byte), and `%%`. All integer
+arguments are 32-bit. Width, precision, flags, length modifiers, floats,
+and other conversions are unsupported; their use (including a trailing
+percent sign) or a null format/string pointer produces assertion 1004,
+retaining the bytes already written. Supply the correct argument types
+and count, as in ordinary C; mismatched/missing arguments or invalid
+string pointers are not validated. `puts` writes text and a newline;
+`putchar` sends one byte. Successful `printf` and `puts` return the
+number of bytes written; `putchar` returns the written unsigned byte.
+There is no stdin, hosted libc, filesystem, or physical UART.
+
+The guest's GCC-built console object performs actual RV32 formatting and
+emits each byte as a word store to the emulated stdout sink at
+`0x10000004`; no JavaScript formats trace records into stdout. The
+adapter captures up to 16,384 bytes in execution order. Exactly that
+many bytes are valid; an attempt to exceed the cap fails with error 6
+and retains all 16,384 captured bytes. The worker returns `stdout`
+(UTF-8 decoding, replacement characters on invalid byte sequences),
+`stdoutBytes` (exact count before decoding), `stdoutLimit` and
+`stdoutTruncated` (true only on attempted overflow). An empty string
+means no bytes were emitted. Partial output from assertion, trap, and
+step-limit runs is retained. Compiler/linker diagnostics are separate.
+Output is byte-granular and may interleave if multiple tasks print
+concurrently; it is not an atomic line transport or a timing-neutral
+operation. It executes additional instructions and can change when
+virtual interrupts arrive.
+
+For a timing-sensitive experiment, first take the measurements and store
+their results, then explicitly call `lab_trace_seal(horizon)` with the
+last captured virtual tick (or logical slot). This emits
+`[90,0,horizon,0]` exactly once. Subsequent trace records from kernel
+hooks and application markers are discarded except assertions (99) and
+the capture terminal (100). Print the saved values after sealing, then
+emit terminal 100 with the same horizon in its last field. An attempted
+second seal or mismatched terminal horizon fails with error 7. Sealing
+does not stop guest instructions, the timer, or the scheduler; it merely
+closes the observation window. Use an appropriate critical section if
+sampling and sealing must occur atomically. Legacy captures without a
+seal remain valid; their console work is part of the observed interval.
+
+The two fixed startup routines pass the real return value from `main`
+via a separate MMIO word store at `0x10000008`. Worker
+`completionReason` is `main-return` with signed `exitCode` for a main
+return; status 1 for zero, status 2/error 8 otherwise. Return after a seal
+without a terminal capture is error 7. Completion via kind 100 is
+`capture-terminal` with null exit code. Other incomplete/faulted runs
+have neither reason nor exit code. A return from main in the actual
+kernel profile does not itself establish that the scheduler ever ran.
+
+### Console qualification (local Chromium)
+
+The generated Worker ran the following edited C in the model profile,
+with the native GCC-built console object receiving the TCC-generated
+variadic call (including arguments past the eight RV32 argument registers):
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = printf("%u %d %x %s %c %% | %u %d %x %s %c\n",
+        4294967295u, (-2147483647-1), 0xabcdu, "hello", 65,
+        42u, -7, 0u, "bye", 90);
+    printf("count=%d\n", n);
+    puts("line");
+    putchar(33);
+    return 0;
+}
+```
+
+Observed stdout (69 bytes, zero exit):
+
+```text
+4294967295 -2147483648 abcd hello A % | 42 -7 0 bye Z
+count=54
+line
+!
+```
+
+A separate actual-kernel program delayed a task for two ticks, saved and
+sealed its tick, printed the saved tick, delayed another two ticks,
+printed the current tick, and emitted kind 100 with the saved horizon.
+Observed stdout was `tick=2\nlater=4\n` and the last two captured
+records were `[90,0,2,0]` and `[100,0,0,2]`. Editing the first delay to
+three produced `tick=3\nlater=5\n` and horizon 3. The intermediate
+post-seal kernel switches did not enter the trace. Local browser probes
+also observed the exact stdout cap, overflow with partial bytes,
+unsupported conversion and nonzero main-return failures. This evidence
+is not hardware measurement or a general qualification of all C
+variadic argument types.
 
 ## Measured local browser baseline
 
@@ -246,15 +344,15 @@ inspection, but the worker uses only the selected profile.
 
 | Mode token | Fixed configuration / public support | Fixed linked objects | Time domain |
 | --- | --- | --- | --- |
-| `freertos-browser` | `/FreeRTOSConfig.h`, actual kernel headers, startup and support | `start.o support.o tasks.o queue.o list.o heap_4.o port.o portASM.o` | virtual FreeRTOS ticks (emulator steps separately describe the resource bound) |
-| `concept-model` | `/model/lab_model.h`, standalone startup/support and freestanding integer headers; no FreeRTOS headers | `model_start.o model_support.o` | logical model slots (not emulator steps or kernel ticks) |
+| `freertos-browser` | `/FreeRTOSConfig.h`, actual kernel headers, startup, support and shared console | `start.o support.o tasks.o queue.o list.o heap_4.o port.o portASM.o console.o` | virtual FreeRTOS ticks (emulator steps separately describe the resource bound) |
+| `concept-model` | `/model/lab_model.h`, standalone startup/support, shared console and freestanding headers; no FreeRTOS headers | `model_start.o model_support.o console.o` | logical model slots (not emulator steps or kernel ticks) |
 
 Both profiles compile the exact submitted learner C to its own object
 then link it with only the selected fixed objects. The model startup
-sets a stack and unexpected-trap handler, calls learner `main` and
-requires a terminal application marker; a return without kind 100 is an
-assertion failure. Its support object provides only freestanding memory
-helpers and the bounded event sink. No kernel API, task dispatcher,
+sets a stack and unexpected-trap handler and calls learner `main`. A
+program may stop at a terminal application marker, or return from main.
+Its support object provides freestanding memory helpers and the bounded
+event sink; the shared console object provides guest stdout. No kernel API, task dispatcher,
 tick configuration, context switch, or other scheduler implementation
 is included in the profile. Original C defines the simulated wait,
 polling, state transition or cooperative dispatch rules and explicitly

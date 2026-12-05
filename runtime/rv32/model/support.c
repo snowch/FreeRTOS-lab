@@ -50,6 +50,9 @@ void lab_assert(unsigned line)
 }
 void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b)
 {
-    if (kind == 1 || kind == 41 || kind == 42) lab_assert(1002);
+    if (kind == 1 || kind == 41 || kind == 42 || kind == 90) lab_assert(1002);
     emit(kind, id, a, b);
 }
+
+/* Seal capture, not execution or the underlying time source. */
+void lab_trace_seal(unsigned tick) { emit(90,0,tick,0); }
