@@ -66,7 +66,7 @@ export async function runPico2FirmwareTests(browser,base){
     if(existing.length)for(const name of existing)await rm(join(evidence,name),{recursive:true,force:true});
     await writeFile(marker,markerText);
     const expectedScenarios={};
-    const page=await browser.newPage({viewport:{width:390,height:820},acceptDownloads:true});
+    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820},acceptDownloads:true});
     const context=page.context(),requests=[],external=[],errors=[];
     context.on('request',request=>{
         const url=new URL(request.url());

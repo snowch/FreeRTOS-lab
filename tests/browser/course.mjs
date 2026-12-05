@@ -48,7 +48,7 @@ export function readZip(buffer) {
 }
 
 export async function runCourseTests(browser, base) {
-    const page = await browser.newPage({viewport:{width:375,height:800}, acceptDownloads:true});
+    const page = await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:800}, acceptDownloads:true});
     const external = [], outsidePath = [], pageErrors = [];
     const monitor = p => {
         p.on('request', request => {
@@ -534,7 +534,7 @@ export async function runCourseTests(browser, base) {
 
         // A separate emulated touch device with storage unavailable. Storage
         // fallback may lose persistence but must not make the experiment unusable.
-        const mobile = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+        const mobile = await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:812},isMobile:true,hasTouch:true});
         monitor(mobile);
         try {
             await mobile.addInitScript(()=>Object.defineProperty(window,'localStorage',{

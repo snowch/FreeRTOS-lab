@@ -12,12 +12,14 @@ import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools
 
 // Exercise the static project subpath, not merely the web server root.
 // BASE_URL allows exactly the same browser assertions on GitHub Pages.
-const root=resolve('site');
+// Test the exact staged publication when SITE_DIR is supplied. Legacy local
+// source-only regression remains available with explicit SITE_DIR=site.
+const root=resolve(process.env.SITE_DIR || 'site');
 const basePath='/FreeRTOS-lab/';
 let server;
 let base=process.env.BASE_URL;
 if(!base){
-    const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.o':'application/octet-stream','.md':'text/plain','.gz':'application/gzip','.xz':'application/x-xz'};
+    const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.o':'application/octet-stream','.md':'text/plain','.gz':'application/gzip','.xz':'application/x-xz','.woff2':'font/woff2','.svg':'image/svg+xml'};
     server=createServer(async(req,res)=>{
         try{
             const path=new URL(req.url,'http://localhost').pathname;
@@ -40,7 +42,7 @@ try{
         ...(process.env.PLAYWRIGHT_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE}:{}),
         headless:true,args:['--no-sandbox']
     });
-    const page=await browser.newPage({viewport:{width:375,height:800}});
+    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:800}});
     const external=[],outsidePath=[],pageErrors=[];
     page.on('request',request=>{
         const requested=new URL(request.url());

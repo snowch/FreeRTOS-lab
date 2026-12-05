@@ -17,7 +17,7 @@ const editDefines = (source, edits) => Object.entries(edits).reduce((code,[name,
 },source);
 
 export async function runCh23Tests(browser,base) {
-    const page=await browser.newPage({viewport:{width:375,height:800},acceptDownloads:true});
+    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:800},acceptDownloads:true});
     const errors=[],external=[],outside=[];
     page.on('pageerror',error=>errors.push(String(error)));
     page.on('request',request=>{
@@ -60,6 +60,9 @@ export async function runCh23Tests(browser,base) {
     }
     async function modeSetup(mode) {
         const label=await page.locator('#mode-label').innerText();
+        const modeDetails=page.locator('#execution-mode');
+        if(await modeDetails.evaluate(e=>e.tagName==='DETAILS'&&!e.open)) await modeDetails.locator(':scope > summary').click();
+        assert(await page.locator('#mode-description').isVisible(),'Execution-mode explanation is reachable');
         const description=await page.locator('#mode-description').innerText();
         await editorTools(page);
         const setupSummary=page.locator('#setup-heading');

@@ -42,7 +42,7 @@ function complete(r) {
 }
 
 export async function runCh45Tests(browser,base) {
-    const page=await browser.newPage({viewport:{width:390,height:820},acceptDownloads:true});
+    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820},acceptDownloads:true});
     const external=[],errors=[];
     page.on('request',r=>{const u=new URL(r.url()); if(!['blob:','data:'].includes(u.protocol)&&u.pathname!=='/favicon.ico'&&(u.origin!==base.origin||!u.pathname.startsWith(base.pathname)))external.push(u.href);});
     page.on('pageerror',e=>errors.push(String(e)));
