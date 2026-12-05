@@ -158,6 +158,7 @@ matrix = json.loads(Path('tests/firmware/lesson-matrix.json').read_text())
 rows = {row['id']:(row['source'],row['profile']) for row in matrix}
 if len(rows) != len(matrix) or rows != canonical_firmware_rows:
     raise ValueError('Pico 2 matrix must cover every canonical lesson exactly once')
+board_rv32_pins = json.loads(Path('firmware/pico2/browser-rv32/pins.json').read_text())
 pico2_profiles = {}
 for token in ('actual','model'):
     base = f'pico2-rv32/{token}/'
@@ -171,9 +172,10 @@ for token in ('actual','model'):
     config = headers[profile['configPath']]
     if hashlib.sha256(config.encode()).hexdigest() != profile['configSha256'] or profile['kernelLinked'] is not (token=='actual'):
         raise ValueError('Pico 2 profile/config binding mismatch')
+    if profile.get('portAssemblySha256') != (board_rv32_pins['portPatch']['patchedSha256'] if token == 'actual' else None):
+        raise ValueError('Pico 2 profile/port source binding mismatch')
     pico2_profiles[token] = profile
 board_pins = json.loads(Path('firmware/pico2/pins.json').read_text())
-board_rv32_pins = json.loads(Path('firmware/pico2/browser-rv32/pins.json').read_text())
 pico2 = {
     'target':'rp2350-riscv',
     'pins':{
@@ -182,6 +184,7 @@ pico2 = {
         'kernelRevision':board_pins['kernel']['commit'],
         'communityPortRevision':board_pins['community']['commit'],
         'port':'GCC/RP2350_RISC-V',
+        'portPatch':board_rv32_pins['portPatch'],
         'compiler':board_rv32_pins['compiler'],
     },
     'scenarios':canonical_modes,

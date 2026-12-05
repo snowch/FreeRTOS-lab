@@ -22,6 +22,8 @@ def verify(build, out, prefix, picotool, profile, source):
     symbols = {line.split()[-1] for line in nm.splitlines() if len(line.split()) == 3}
     require({"lesson_main", "lab_event", "lab_trace", "lab_assert_line", "stdio_init_all", "__vectors"} <= symbols,
             "missing actual application/adapter symbols")
+    require(not {"lab_capture_initial_irq", "lab_initial_irq_state"} & symbols,
+            "Arm source-project profile unexpectedly linked RISC-V-only startup repair")
     # SDK default printf implementation may expose a wrapped alias; all
     # currently supported lesson programs explicitly issue printf/puts.
     require(any("printf" in s or "puts" in s for s in symbols), "missing C text output symbols")

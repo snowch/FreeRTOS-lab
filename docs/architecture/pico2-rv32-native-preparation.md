@@ -87,3 +87,38 @@ emulation. The physical RP2350 boot ROM, flash, timing, USB serial behavior,
 real BOOTSEL file copy and actual hardware execution remain **NOT TESTED**.
 Board firmware ELF/UF2 structure and build success alone do not establish
 that execution or Android transfer will work on a specific connected device.
+
+
+## RP2350 RISC-V port repair candidate (#31)
+
+The board-specific native and browser-built RISC-V actual profile preserves
+a pre-port-constructor SDK interrupt-enable snapshot and restores it using
+the SDK API before `stdio_init_all`. It does not force MIE, alter FreeRTOS
+critical-nesting state, or affect Arm or model builds. The actual community
+port at the original pin discarded `xTaskIncrementTick`'s switch flag by
+overwriting a0 with the saved IRQ state before the void helper
+`callTaskExitCriticalFromISR`. In the exact single-core native build this
+helper returns without modifying a0, and the saved status is always zero,
+so the handler never switched on the tick decision. The isolated minimal
+assembly patch preserves that decision in s1 across the helper and branches
+on s1. The dispatcher already saves interrupted task registers and permits
+this handler to clobber s0/s1.
+
+The patched RISC-V community tree is materialized from the pristine pinned
+checkout using `tools/prepare-pico2-rv32-port.py` (identical source for native
+build, browser fixed relocatable and corresponding-port source archive);
+the exact original/patch/patched SHA-256 identities are in the RISC-V
+`pins.json`. No upstream kernel, SDK, Arm port or browser emulated CPU port
+is changed. The native board artifact receipt and browser board manifest
+identify the patched assembly SHA-256; the model contains no port.
+
+Owner-observed evidence: the native RISC-V standalone USB diagnostic and Arm
+actual FreeRTOS heartbeat worked physically; the original native RISC-V
+actual heartbeat did not enumerate normal CDC. The minimal IRQ-state
+diagnostic observed MIE before the port constructor=1, on main entry=0,
+after restoration=1 and reached actual heartbeat count=1/tick=0. The
+subsequent no-progress observation motivated the independently verified
+assembly correction. At this candidate stage the patched physical board
+result remains pending; build or disassembly evidence is not physical
+execution evidence. Hardware timing and full course compatibility remain
+unverified.

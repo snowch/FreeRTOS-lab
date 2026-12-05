@@ -101,6 +101,10 @@ self.onmessage=async({data})=>{
             checkedModule('pico2/uf2.js',board.converterSha256,131072)
         ]);
         validateProfile(profile,token);
+        const portPatch=board.pins?.portPatch;
+        if(portPatch?.file!=='preserve-tick-switch.patch'||!['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(portPatch[key]))||
+            (token==='actual'&&profile.portAssemblySha256!==portPatch.patchedSha256))
+            throw Error('Pico 2 pinned port source identity mismatch');
         const [headers,runtime,script,compiler,linker,createTcc,createLd]=await Promise.all([
             checkedAsset(manifest,profile.headers,4194304),checkedAsset(manifest,profile.runtime,4194304),
             checkedAsset(manifest,profile.script,1048576),checkedAsset(manifest,'tcc-rv32.wasm',4194304),

@@ -21,6 +21,21 @@ volatile struct lab_record lab_trace[TRACE_CAPACITY];
 volatile unsigned lab_trace_count, lab_trace_dropped, lab_trace_sealed, lab_assert_line;
 static unsigned lab_terminal;
 
+#if defined(LAB_ACTUAL) && defined(__riscv)
+/* The SDK preinit has established the interrupt state, but the pinned
+ * community RISC-V port's later constructor allocates an event group with
+ * the scheduler not started. Its critical section leaves MIE masked.
+ * Capture only the SDK interrupt-enable state before the port constructor;
+ * restore that exact state before USB setup, not a forced enable, and do
+ * not alter FreeRTOS's pre-scheduler nesting or any other CSR fields. */
+static uint32_t lab_initial_irq_state;
+static void __attribute__((constructor(101))) lab_capture_initial_irq(void)
+{
+    lab_initial_irq_state = save_and_disable_interrupts();
+    restore_interrupts(lab_initial_irq_state);
+}
+#endif
+
 static void emit(unsigned kind, unsigned id, unsigned a, unsigned b)
 {
     /* Single core. Preserve interrupt state when entered by either a task
@@ -71,6 +86,9 @@ void lab_delete(const void *tcb, unsigned tick, unsigned priority)
 int lesson_main(void);
 int main(void)
 {
+#if defined(LAB_ACTUAL) && defined(__riscv)
+    restore_interrupts(lab_initial_irq_state);
+#endif
     stdio_init_all();
     /* Give the host a chance to open the USB CDC serial port before the
        finite lesson begins. This is before scheduler start/model timing.

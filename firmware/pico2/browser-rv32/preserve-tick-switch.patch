@@ -1,0 +1,15 @@
+--- a/GCC/RP2350_RISC-V/portASM.S
++++ b/GCC/RP2350_RISC-V/portASM.S
+@@ -385,9 +385,11 @@
+     // we are also allowed to trash s1 by the caller
+     mv s1, a0
+     call xTaskIncrementTick
++    mv t0, a0
+     mv a0, s1
++    mv s1, t0
+     call callTaskExitCriticalFromISR
+-    beqz a0, exit_without_context_switch    /* Don't switch context if incrementing tick didn't unblock a task. */
++    beqz s1, exit_without_context_switch    /* Don't switch context if incrementing tick didn't unblock a task. */
+ 
+ #if configNUMBER_OF_CORES != 1
+     portcontextGET_CORE_ID a0 // vtTaskSwitch context takes coreID in SMP

@@ -29,5 +29,11 @@
       "name": "pico-rv32-toolchain-recipe-source.tar.gz",
       "sha256": "c94474276503cc85dbea316892d3cf248371c639a91198c83aa89611770b8c2a"
     }
+  },
+  "portPatch": {
+    "file": "preserve-tick-switch.patch",
+    "sha256": "cef33b8880b356e9f6041271659d796eb50822d5af139e7a6e2f2f57cc13c0eb",
+    "originalSha256": "c5b80cb6d68f57f4b9793ddfe3ec931ae8de14e8efbfe88f20869c8ffb83d9c8",
+    "patchedSha256": "aa464c1790743ad0346cfd48c3ef2603abdd5545e0f7bd87e03ce583bef672c8"
   }
 }

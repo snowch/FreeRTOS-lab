@@ -14,8 +14,15 @@ separate from build assets; they are not required on the learner device.
 - [FreeRTOS Kernel V11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386), MIT.
   [Complete source](FreeRTOS-Kernel-source.tar.gz) and [license](FreeRTOS-Kernel-LICENSE.md).
 - [FreeRTOS community ports, GCC/RP2350_RISC-V](https://github.com/FreeRTOS/FreeRTOS-Kernel-Community-Supported-Ports/tree/fa8a1ce2ef8b242eaf8fe0ea0915d94f88e4f3e8/GCC/RP2350_RISC-V),
-  MIT and BSD-3-Clause; [port source](pico-rv32-port-source.tar.gz), [license](pico-rv32-port-LICENSE.md).
-  The native port is built without source modifications. Its README explicitly
+  MIT and BSD-3-Clause; [corresponding patched port source](pico-rv32-port-source.tar.gz), [license](pico-rv32-port-LICENSE.md).
+  The pinned upstream source is materialized into a private build directory,
+  not modified in the download cache. A minimal local assembly patch
+  `preserve-tick-switch.patch` preserves the actual tick scheduling decision
+  across the critical-exit helper call. Patch and before/after source SHA-256
+  identities are pinned in `pins.json` and the actual built profile manifest.
+  The corresponding source archive contains the exact patched assembly, patch
+  and original notices; the lab runtime source archive contains the materializer,
+  pin and reproducible build recipe. No kernel source is modified. The port's README explicitly
   notes that Hazard3 IRQ preemption is not supported, even on one core; this
   profile cannot promise emulated and physical timing or interrupt behaviour match.
 - [Pico SDK 2.3.1](https://github.com/raspberrypi/pico-sdk/tree/079c6f39023649b154152db30f1d781e884879bc),
@@ -72,7 +79,8 @@ All original external notices are retained in the archives. The app shim retains
 upstream port notices, and explicitly forwards unsupported SDK inline assembly
 to native GCC-compiled functions using the same board port. It omits private
 SMP locks only for this pinned single-core profile. Actual kernel and port
-objects are compiled against their unmodified header tree. The standalone
+objects are compiled against their unmodified upstream header tree; only the
+port assembly described above is patched. The standalone
 model relocatable has no FreeRTOS code, port or scheduler symbols.
 
 ## Reproduce on the project CI/build host (not learner device)
