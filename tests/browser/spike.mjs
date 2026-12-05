@@ -5,6 +5,7 @@ import {resolve,extname,relative} from 'node:path';
 import {chromium} from 'playwright';
 import {runCourseTests} from './course.mjs';
 import {runCh23Tests} from './ch23.mjs';
+import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools} from './console.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
 // BASE_URL allows exactly the same browser assertions on GitHub Pages.
@@ -50,18 +51,20 @@ try{
     assert.equal(await page.evaluate(()=>crossOriginIsolated),false,'Pages-compatible no COOP/COEP');
     const selector=page.locator('#scenario'),editor=page.locator('#code'),status=page.locator('#status');
     async function select(name){await selector.selectOption(name);assert.equal(await status.innerText(),'Ready');}
-    async function reset(){await page.click('#reset');assert.equal(await status.innerText(),'Ready');}
+    async function reset(){await editorTools(page);await page.click('#reset');assert.equal(await status.innerText(),'Ready');}
     async function run(){
         await page.click('#run');
         await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});
         const result=await page.evaluate(()=>window.output);
         assert.equal(result.protocol,1);
         assert(Number.isSafeInteger(result.sequence));
+        await assertConsole(page,result);
+        await showTrace(page);
         return result;
     }
     function checkpoint(result){return result.events.filter(e=>e[0]===10).map(e=>e[2]);}
     function receive(result){return result.events.filter(e=>e[0]===2);}
-    async function edit(source){await editor.fill(source);assert.equal(await page.evaluate(()=>window.output),null);}
+    async function edit(source){await editor.fill(source);assert.equal(await page.evaluate(()=>window.output),null);await assertConsoleCleared(page);}
 
     // Complete two-task app: genuine queue values, increasing local counters.
     assert.equal(await selector.inputValue(),'starter');
@@ -120,11 +123,11 @@ try{
     assert.equal(busy.events.at(-1)[3],3);
     console.log('PASS equal-priority busy-loop preemption, actual MCAUSE=0x80000007, FromISR wake flag=1, counters',busy.events.at(-1));
 
-    for(const width of [320,375,430,1280]){
+    for(const width of [320,375,390,430,820,1280,1440]){
         await page.setViewportSize({width,height:800});
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow at '+width);
     }
-    console.log('PASS mobile/desktop widths 320/375/430/1280');
+    console.log('PASS mobile/desktop widths 320/375/390/430/820/1280/1440');
     await page.emulateMedia({colorScheme:'light'});
     const light=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
     await page.emulateMedia({colorScheme:'dark'});
@@ -150,6 +153,7 @@ try{
     await page.click('#stop');
     assert.equal(await status.innerText(),'Stopped');
     assert.equal(await page.evaluate(()=>window.output),null);
+    await assertConsoleCleared(page);
     await page.unroute('**/assets/tcc-rv32.wasm');
 
     await edit(starterSource+'\n#error intentional\n');
@@ -229,6 +233,7 @@ try{
     console.log('PASS same-origin project-path only, '+publicationFiles.length+' source and notice files accessible at',url.href);
     await runCourseTests(browser,url);
     await runCh23Tests(browser,url);
+    await runConsoleTests(browser,url);
 }finally{
     if(browser)await browser.close();
     if(server)await new Promise(resolve=>server.close(resolve));

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {readZip} from './course.mjs';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools} from './console.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const rows = (r,kind) => r.events.filter(e=>e[0]===kind);
@@ -36,8 +37,8 @@ export async function runCh23Tests(browser,base) {
     const sourcesBytes=await sourcesResponse.body(), sources=JSON.parse(sourcesBytes);
     assert.equal(sha(sourcesBytes),manifest.assets['sources.json'].sha256);
     assert.equal(manifest.version,2);
-    assert.deepEqual(manifest.profiles[MODEL].objects,['model_start.o','model_support.o']);
-    assert.deepEqual(manifest.profiles[ACTUAL].objects,['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']);
+    assert.deepEqual(manifest.profiles[MODEL].objects,['model_start.o','model_support.o','console.o']);
+    assert.deepEqual(manifest.profiles[ACTUAL].objects,['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']);
 
     const baseline=(chapter,id)=>{
         const source=sources['/'+scenario(chapter,id)+'.c'];
@@ -80,8 +81,10 @@ export async function runCh23Tests(browser,base) {
     async function set(source) {
         await editor.fill(source);
         assert.equal(await page.evaluate(()=>window.output),null,'Edit invalidates result');
+        await assertConsoleCleared(page);
     }
     async function reset(source) {
+        await editorTools(page);
         await page.click('#reset');
         assert.equal(await editor.inputValue(),source);
         assert.equal(await page.evaluate(()=>window.output),null);
@@ -92,6 +95,8 @@ export async function runCh23Tests(browser,base) {
         const result=await page.evaluate(()=>window.output);
         assert.equal(result.protocol,1);
         assert(Number.isSafeInteger(result.sequence));
+        await assertConsole(page,result);
+        await showTrace(page);
         return result;
     }
     function identity(result,source,sc,mode) {
@@ -156,7 +161,7 @@ export async function runCh23Tests(browser,base) {
         assert(i>=0&&j>i,message);
     }
     async function widths() {
-        for(const width of [320,375,430,1280]) {
+        for(const width of [320,375,390,430,820,1280,1440]) {
             await page.setViewportSize({width,height:800});
             assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'New lesson page overflow at '+width);
         }
@@ -182,6 +187,13 @@ export async function runCh23Tests(browser,base) {
         assert.deepEqual(rows(result,52),[[52,2,button,0]]);
         assert.deepEqual(rows(result,53),[[53,2,observed,0]]);
         assert.deepEqual(result.events.at(-1),[100,1,observed-button,10]);
+        assertSealedOutput(result);
+        const unit=mode===MODEL?'slot':'tick';
+        const expectedOutput=(mode===MODEL?'Concept model (logical slots, not kernel ticks)\n':'')+
+            'Conversion completed at '+unit+' '+finished+'\n'+
+            'Button pending at '+unit+' '+button+', observed at '+unit+' '+observed+'\n'+
+            'Button observation delay: '+(observed-button)+' '+unit+'s\n';
+        assert.equal(result.stdout,expectedOutput);
         order(result,e=>e[0]===52,e=>e[0]===53,'Pending event precedes first observation');
         if(policy==='polling'||policy==='state-machine'){
             const first=policy==='polling'?work:0;
@@ -286,9 +298,11 @@ export async function runCh23Tests(browser,base) {
         assert.equal(trace.submittedSource,modelEdit);
         assert.equal(trace.submittedSourceSha256,sha(modelEdit));
         assert.deepEqual(trace.result.events,modelResult.events);
+        assert.equal(trace.result.stdout,modelResult.stdout);
         assert.equal(trace.result.buildHash,modelResult.buildHash);
         assert.deepEqual(Object.keys(trace.fixedSetup).sort(),manifest.profiles[MODEL].setupPaths.slice().sort());
         for(const path of manifest.profiles[MODEL].setupPaths)assert.equal(trace.fixedSetup[path],sources[path]);
+        await editorTools(page);
         const [modelArchive]=await Promise.all([page.waitForEvent('download'),page.click('#download-bundle')]);
         const zip=readZip(await readFile(await modelArchive.path()));
         assert.equal(zip.get('main.c'),modelEdit);
@@ -339,6 +353,8 @@ export async function runCh23Tests(browser,base) {
             assert.deepEqual(rows(r,60).filter(e=>e[1]===1),expectedA);
             assert.deepEqual(rows(r,60).filter(e=>e[1]===2),expectedB);
             assert.deepEqual(r.events.at(-1),[100,6,0,10]);
+            assertSealedOutput(r);
+            assert.equal(r.stdout,[...expectedA,...expectedB].map(e=>'Task '+(e[1]===1?'A':'B')+': tick '+e[2]+', value '+e[3]).join('\n')+'\n');
             const a=mapping(r,1),b=mapping(r,2);
             assert.notEqual(a,b);
             assert(rows(r,1).some(e=>e[1]===a&&e[3]===3));
@@ -377,6 +393,10 @@ export async function runCh23Tests(browser,base) {
             ]);
             assert.deepEqual(rows(r,63),[[63,4,0,1],[63,4,delay,2]]);
             assert.deepEqual(r.events.at(-1),[100,5,0,8]);
+            assertSealedOutput(r);
+            const states=['Running','Ready','Blocked','Suspended','Deleted','Invalid'];
+            assert.equal(r.stdout,rows(r,61).map(e=>(e[1]===observer?'Observer':'Worker')+' at tick '+e[2]+': '+states[e[3]]).join('\n')+
+                '\nWorker entered delay at tick 0, continued at tick '+delay+'\n');
             order(r,e=>e[0]===61&&e[1]===worker&&e[2]===0,e=>e[0]===1&&e[1]===worker,'Ready sample precedes first worker dispatch');
             if(delay===4||delay===6)order(r,e=>e[0]===61&&e[1]===worker&&e[2]===delay&&e[3]===1,
                 e=>e[0]===1&&e[1]===worker&&e[2]===delay,'Ready sample before same-tick worker dispatch');
@@ -397,6 +417,10 @@ export async function runCh23Tests(browser,base) {
             assert.deepEqual(rows(r,63),[[63,4,0,1],[63,4,resume,2]]);
             assert.deepEqual(rows(r,41),[[41,worker,resume,2]]);
             assert.deepEqual(r.events.at(-1),[100,5,0,9]);
+            assertSealedOutput(r);
+            const states=['Running','Ready','Blocked','Suspended','Deleted','Invalid'];
+            assert.equal(r.stdout,rows(r,61).map(e=>'Worker at tick '+e[2]+': '+states[e[3]]).join('\n')+
+                '\nWorker entered delay at tick 0, continued at tick '+resume+'\nWorker requested self-delete at tick '+resume+'\n');
             order(r,e=>e[0]===61&&e[1]===worker&&e[2]===resume&&e[3]===1,
                 e=>e[0]===1&&e[1]===worker&&e[2]===resume,'Resume ready sample before lower task executes');
             order(r,e=>e[0]===62&&e[1]===worker&&e[3]===3,e=>e[0]===41&&e[1]===worker,'Self-delete request before immutable kernel delete');
@@ -425,6 +449,9 @@ export async function runCh23Tests(browser,base) {
             assert.deepEqual(rows(r,51),[[51,1,wait,0]]);
             assert.deepEqual(rows(r,21),Array.from({length:10-firstStatus},(_,i)=>[21,i+1,firstStatus+i,(i+1)%2]));
             assert.deepEqual(r.events.at(-1),[100,1,0,10]);
+            assertSealedOutput(r);
+            assert.equal(r.stdout,'Wait started at tick 0, completed at tick '+wait+'\n'+
+                rows(r,21).map(e=>'Status update at tick '+e[2]).join('\n')+'\nStatus updates before completion: '+(busy?0:wait)+'\n');
             const start=r.events.findIndex(e=>e[0]===50),finish=r.events.findIndex(e=>e[0]===51);
             const lowerDispatch=r.events.slice(start+1,finish).some(e=>e[0]===1&&e[1]===statusAddress);
             assert.equal(lowerDispatch,!busy,'Higher priority busy wait versus Blocked actual dispatch');

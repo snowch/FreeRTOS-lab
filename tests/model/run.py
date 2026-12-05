@@ -44,4 +44,23 @@ with tempfile.TemporaryDirectory(prefix="freertos-model-") as directory:
              "-I", HEADER, "-c", temp / "model.c", "-o", temp / "model.o"])
         run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
              ORACLE, temp / "model.o", "-o", temp / "check"])
-        run([temp / "check", policy, work, button, chunk, 10])
+        result = subprocess.run([str(temp / "check"), policy, str(work), str(button), str(chunk), "10"],
+                                check=True, timeout=15, text=True, capture_output=True)
+        # Compare the printed learner-facing values to independently computed
+        # logical slots, not merely to an event emitted by the same program.
+        observed, complete = button, work
+        if policy == "polling":
+            observed = max(work, button)
+        elif policy == "cooperative" and button < work:
+            observed = min(work, ((button + chunk - 1) // chunk) * chunk)
+            complete += int(observed < work)
+        expected = (
+            "Concept model (logical slots, not kernel ticks)\n"
+            f"Conversion completed at slot {complete}\n"
+            f"Button pending at slot {button}, observed at slot {observed}\n"
+            f"Button observation delay: {observed - button} slots\n"
+            f"PASS: model {policy} work={work} input={button} chunk={chunk} observed={observed} "
+            f"delay={observed - button} complete={complete} horizon=10\n"
+        )
+        assert result.stdout == expected, repr(result.stdout)
+        print(result.stdout, end="")

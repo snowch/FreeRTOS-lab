@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+
+// Optional disclosures must be reached through the visible UI rather than
+// forcing their open state in evaluate().
+export async function openDisclosure(page, id) {
+    const details=page.locator('#'+id);
+    if(!await details.evaluate(e=>e.open)) await details.locator(':scope > summary').click();
+    assert(await details.evaluate(e=>e.open),id+' disclosure opens');
+}
+export const showTrace=page=>openDisclosure(page,'trace-details');
+export const editorTools=page=>openDisclosure(page,'editor-tools');
+
+// Compare the Console DOM to the actual worker payload, not trace rows.
+export async function assertConsole(page,result) {
+    const pre=page.locator('#stdout');
+    assert.equal(await pre.count(),1);
+    assert.equal(await pre.textContent(),result.stdout??'','Console is solely guest stdout');
+    if(result.events) {
+        assert.equal(typeof result.stdout,'string');
+        assert(Number.isSafeInteger(result.stdoutBytes)&&result.stdoutBytes>=0);
+        assert.equal(result.stdoutLimit,16384);
+        assert(result.stdoutBytes<=result.stdoutLimit);
+        assert.equal(typeof result.stdoutTruncated,'boolean');
+    }
+}
+export async function assertConsoleCleared(page) {
+    assert.equal(await page.locator('#stdout').textContent(),'','Stale Console cleared');
+}
+export function assertSealedOutput(result) {
+    assert.equal(result.status,1);
+    const seals=result.events.filter(row=>row[0]===90);
+    if(result.kernelLinked) {
+        assert.equal(seals.length,1,'Actual lesson explicitly seals the evidence window');
+        assert.deepEqual(seals[0],[90,0,result.events.at(-1)[3],0]);
+        assert.deepEqual(result.events.at(-2),seals[0],'No app/kernel records in reporting window');
+    } else assert.equal(seals.length,0,'Logical model clock has stopped before reporting');
+    assert(result.stdout.length>0,'Canonical lesson prints actual guest stdout');
+    assert.equal(result.stdoutBytes,Buffer.byteLength(result.stdout,'utf8'));
+    assert.equal(result.stdoutTruncated,false);
+}
+export async function setTheme(page,choice) {
+    const selection=page.locator('#theme-select');
+    if(!await selection.isVisible()) await page.locator('#runner-control').click();
+    assert(await selection.isVisible(),'Theme selector reachable from runner settings');
+    await selection.selectOption(choice);
+    if(await page.locator('#runner-dialog').isVisible()) await page.keyboard.press('Escape');
+}
+
+// Independently authored probes use actual compiled C in the same browser
+// worker as lessons. Never invent stdout from a marker or substitute a mock
+// response. Exact results are calculated here from C literal semantics.
+export async function runConsoleTests(browser, base) {
+    const page=await browser.newPage({viewport:{width:390,height:820}});
+    const external=[],errors=[];
+    page.on('request',r=>{
+        const u=new URL(r.url());
+        if(!['blob:','data:'].includes(u.protocol)&&u.pathname!=='/favicon.ico'&&
+            (u.origin!==base.origin||!u.pathname.startsWith(base.pathname)))external.push(u.href);
+    });
+    page.on('pageerror',e=>errors.push(String(e)));
+    const open=async(ch,id)=>{
+        await page.goto(new URL('chapters/'+ch+'/'+id+'/',base).href);
+        await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
+        assert.equal(await page.locator('#trace-details').evaluate(e=>e.open),false,'Trace is secondary by default');
+        assert(await page.locator('#console').isVisible());
+        assert(await page.locator('#runner-control').isVisible());
+    };
+    const set=async source=>{
+        await page.locator('#code').fill(source);
+        assert.equal(await page.evaluate(()=>window.output),null);
+        await assertConsoleCleared(page);
+    };
+    const run=async source=>{
+        await set(source);
+        await page.locator('#run').click();
+        await page.waitForFunction(()=>window.output!==null,{}, {timeout:35000});
+        const result=await page.evaluate(()=>window.output);
+        await assertConsole(page,result);
+        if(result.identity) assert.equal(result.sourceHash,createHash('sha256').update(source).digest('hex'));
+        return result;
+    };
+    const output=(r,expected)=>{
+        assert.equal(r.stdout,expected);
+        assert.equal(r.stdoutBytes,Buffer.byteLength(expected,'utf8'));
+        assert.equal(r.stdoutTruncated,false);
+    };
+    const prefix=actual=>actual
+        ? '#include "FreeRTOS.h"\n#include <stdio.h>\nextern void lab_event(unsigned,unsigned,unsigned,unsigned);\nextern void lab_trace_seal(unsigned);\nvoid vApplicationTickHook(void){}\n'
+        : '#include "lab_model.h"\n#include <stdio.h>\n';
+    const custom=(actual,body)=>prefix(actual)+'int main(void){'+body+'}\n';
+    try {
+        for(const actual of [false,true]) {
+            await (actual?open('01','first-run'):open('02','polling-superloop'));
+            const input=custom(actual,
+                'printf("guest %u %d %x %s %c %%\\n",4294967295u,-2147483647-1,0xabcdefu,"hello",65); puts("zero=0"); putchar(33); putchar(10); lab_event(100,1,0,0);return 0;');
+            let r=await run(input);
+            assert.equal(r.status,1);
+            assert.equal(r.kernelLinked,actual);
+            output(r,'guest 4294967295 -2147483648 abcdef hello A %\nzero=0\n!\n');
+            assert.equal(await page.locator('#trace-details').evaluate(e=>e.open),false,'Output does not automatically replace Console with trace');
+            const first=r;
+            r=await run(input.replace('"hello"','"device 573"'));
+            output(r,'guest 4294967295 -2147483648 abcdef device 573 A %\nzero=0\n!\n');
+            assert.notEqual(r.elfHash,first.elfHash);
+            assert.notEqual(r.buildHash,first.buildHash);
+            assert.deepEqual(r.events,first.events,'Editing only output changes text without changing unrelated event records');
+            r=await run(custom(actual,'puts("normal return");return 0;'));
+            assert.equal(r.status,1);
+            assert.equal(r.completionReason,'main-return');assert.equal(r.exitCode,0);
+            output(r,'normal return\n');assert(!r.events.some(e=>e[0]===100));
+            r=await run(custom(actual,'puts("nonzero return");return -9;'));
+            assert.equal(r.status,2);assert.equal(r.error,8);
+            assert.equal(r.completionReason,'main-return');assert.equal(r.exitCode,-9);
+            output(r,'nonzero return\n');
+            await run(prefix(actual)+'int main(void){puts("stale output"); lab_event(100,1,0,0);return 0;}');
+            r=await run(prefix(actual)+'int main(void){lab_event(50,1,0,6);lab_event(51,1,6,0);lab_event(100,1,0,6);return 0;}');
+            assert.equal(r.status,1);output(r,''); // no fabricated output from records
+            assert.equal(r.completionReason,'capture-terminal');assert.equal(r.exitCode,null);
+            await showTrace(page);
+            assert(await page.locator('#trace-table tbody tr').count()>=3);
+            r=await run(prefix(actual)+'int main(void){puts("partial output");for(;;){}}');
+            assert.equal(r.status,0);assert.equal(r.stepCount,r.stepLimit);output(r,'partial output\n');
+            assert.match(await page.locator('#console-note').innerText(),/partial|incomplete|limit/i);
+            r=await run(custom(actual,'printf("prefix");printf("%q",1);return 0;'));
+            assert.equal(r.status,2);assert.equal(r.error,99);output(r,'prefix');
+            assert(r.events.some(e=>e[0]===99&&e[2]===1004),'Unsupported format is an actual guest assertion');
+            r=await run(custom(actual,'puts("before seal");lab_event(50,1,0,6);lab_trace_seal(6);lab_event(51,1,6,0);puts("after seal");lab_event(100,1,0,6);return 0;'));
+            assert.equal(r.status,1);output(r,'before seal\nafter seal\n');
+            assert.deepEqual(r.events,[[50,1,0,6],[90,0,6,0],[100,1,0,6]]);
+            r=await run(custom(actual,'lab_trace_seal(6);puts("bad horizon");lab_event(100,1,0,7);return 0;'));
+            output(r,'bad horizon\n');assert.equal(r.status,2);assert.equal(r.error,7);
+            assert(!r.events.some(e=>e[0]===100));
+            r=await run(custom(actual,'lab_trace_seal(6);puts("duplicate seal");lab_trace_seal(6);return 0;'));
+            output(r,'duplicate seal\n');assert.equal(r.status,2);assert.equal(r.error,7);
+            r=await run(custom(actual,'lab_trace_seal(6);puts("return without terminal");return 0;'));
+            output(r,'return without terminal\n');assert.equal(r.status,2);assert.equal(r.error,7);
+            assert.equal(r.completionReason,'main-return');assert.equal(r.exitCode,0);
+            r=await run(custom(actual,'for(unsigned i=0;i<16384;i++)putchar(120);return 0;'));
+            assert.equal(r.status,1);output(r,'x'.repeat(16384));
+            r=await run(custom(actual,'for(unsigned i=0;i<20000;i++)putchar(120);return 0;'));
+            assert.equal(r.status,2);assert.equal(r.error,6);assert.equal(r.stdoutTruncated,true);
+            assert.equal(r.stdoutBytes,16384);assert.equal(r.stdout,'x'.repeat(16384));
+            assert.match(await page.locator('#console-note').innerText(),/truncat|limit|partial/i);
+            const syntax=await run(custom(actual,'puts("not executed");return 0;')+'\n#error console_compile_failure\n');
+            assert.equal(typeof syntax.error,'string');assert(!syntax.events);
+            assert(syntax.diagnostics.some(d=>d.includes('console_compile_failure')));
+            assert(await page.locator('#compiler-diagnostics').evaluate(e=>e.open),'Real compile errors reveal diagnostics');
+            assert.match(await page.locator('#diagnostics-output').textContent(),/console_compile_failure/);
+            await assertConsoleCleared(page);
+            console.log('PASS genuine '+(actual?'kernel-linked':'model')+' guest stdout format/edit/no-synthesis/partial/unsupported/seal/cap/compiler diagnostics');
+        }
+
+        // Real scheduler continues during the reporting window, but the
+        // sealed trace and terminal horizon must not include that window.
+        await open('01','first-run');
+        const source=prefix(true)+'#include "task.h"\nstatic void reporter(void *p){(void)p;vTaskDelay(1);unsigned h=xTaskGetTickCount();lab_trace_seal(h);vTaskDelay(2);printf("report after %u ticks; evidence horizon %u\\n",(unsigned)xTaskGetTickCount(),h);lab_event(100,1,0,h);for(;;)vTaskDelay(1);}\nint main(void){if(xTaskCreate(reporter,"reporter",256,0,3,0)!=pdPASS)return 1;vTaskStartScheduler();return 1;}';
+        const sealed=await run(source);
+        assert.equal(sealed.status,1);
+        output(sealed,'report after 3 ticks; evidence horizon 1\n');
+        assert.deepEqual(sealed.events.slice(-2),[[90,0,1,0],[100,1,0,1]]);
+        assert(sealed.events.some(e=>e[0]===1&&e[3]===0),'Actual idle dispatch before seal');
+        assert(sealed.events.some(e=>e[0]===1&&e[3]===3),'Actual reporter dispatch before seal');
+
+        // Real worker startup delayed so Stop reliably cancels in-flight
+        // compilation; no old or stalled result may appear in Console.
+        await set(source);
+        let releaseIntercept;
+        const intercepted=new Promise(resolve=>releaseIntercept=resolve);
+        await page.route('**/assets/tcc-rv32.wasm',async route=>{
+            releaseIntercept(); await new Promise(resolve=>setTimeout(resolve,700));
+            try{await route.continue();}catch{}
+        });
+        await page.locator('#run').click();
+        let timer;
+        try {await Promise.race([intercepted,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Compiler request not observed')),10000);})]);}
+        finally{clearTimeout(timer);}
+        await page.locator('#stop').click();
+        await page.waitForTimeout(850);
+        assert.equal(await page.evaluate(()=>window.output),null);
+        await assertConsoleCleared(page);
+        assert.match(await page.locator('#status').innerText(),/stopped/i);
+        await page.unroute('**/assets/tcc-rv32.wasm');
+        output(await run(source),'report after 3 ticks; evidence horizon 1\n');
+
+        for(const width of [320,390,820,1440]){
+            await page.setViewportSize({width,height:820});
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Console page overflow '+width);
+            assert(await page.locator('#console').isVisible());
+        }
+        await page.locator('#runner-control').focus();
+        await page.keyboard.press('Enter');
+        assert(await page.locator('#runner-dialog').isVisible(),'Runner settings keyboard-accessible');
+        await page.keyboard.press('Escape');
+        assert(!await page.locator('#runner-dialog').isVisible());
+        assert.deepEqual(external,[]);
+        assert.deepEqual(errors,[]);
+        console.log('PASS actual sealed trace/reporting separation, real Stop/no stale output, 320/390/820/1440 and keyboard runner controls');
+    } finally {await page.close();}
+}
