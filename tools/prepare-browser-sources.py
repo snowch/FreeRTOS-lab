@@ -138,8 +138,18 @@ for token in ('actual','model'):
     if hashlib.sha256(config.encode()).hexdigest() != profile['configSha256'] or profile['kernelLinked'] is not (token=='actual'):
         raise ValueError('Pico 2 profile/config binding mismatch')
     pico2_profiles[token] = profile
+board_pins = json.loads(Path('firmware/pico2/pins.json').read_text())
+board_rv32_pins = json.loads(Path('firmware/pico2/browser-rv32/pins.json').read_text())
 pico2 = {
     'target':'rp2350-riscv',
+    'pins':{
+        'sdkRevision':board_pins['sdk']['commit'],
+        'tinyusbRevision':board_pins['tinyusb']['commit'],
+        'kernelRevision':board_pins['kernel']['commit'],
+        'communityPortRevision':board_pins['community']['commit'],
+        'port':'GCC/RP2350_RISC-V',
+        'compiler':board_rv32_pins['compiler'],
+    },
     'scenarios':canonical_modes,
     'profiles':pico2_profiles,
     'workerSha256':digest(Path('site/pico2-worker.js')),
