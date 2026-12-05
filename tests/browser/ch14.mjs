@@ -157,7 +157,7 @@ export async function runCh14Tests(browser,base){
             assert.deepEqual([172,1,+q.lastReturnTick,+q.attemptCount],rows(r,172)[0]);
             assert.deepEqual([173,1,+q.success,+q.completedWindow],rows(r,173)[0]);
             assert.deepEqual([177,1,+q.exitTick,+q.attemptLimit],rows(r,177)[0]);
-            assert.deepEqual(signal.map(e=>[+e.kind,2,+e.tick,+e.value]),r.events.filter(e=>[174,175].includes(e[0])));
+            assert.deepEqual(signal.map(e=>[+e.kind,+e.kind===176?0:2,+e.tick,+e.value]),r.events.filter(e=>[174,175,176].includes(e[0])));
             assert.deepEqual(states.map(e=>[+e.taskTag,+e.tick,+e.stateCode]),rows(r,61).map(e=>[2,e[2],e[3]]));
             for(const [field,value] of [['mode',rows(r,170)[0][1]],['attempt-count',r.events.at(-1)[1]],['success',r.events.at(-1)[2]],['completed-window',rows(r,173)[0][3]],['exit-tick',rows(r,177)[0][2]],['final-count',rows(r,176).at(-1)[3]]])assert.equal(+await view.getAttribute('data-'+field),value);
         }else{
