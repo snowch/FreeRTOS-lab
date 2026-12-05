@@ -33,7 +33,16 @@ npx playwright install chromium
 node tests/browser/spike.mjs
 ```
 
-Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`; to serve locally:
+Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`. To stage and test the same immutable release that includes verified Offline support:
+
+```sh
+node tools/build-offline.mjs site .build/site --commit "$(git rev-parse HEAD)"
+node tools/build-offline.mjs --verify .build/site
+SITE_DIR=.build/site node tests/browser/spike.mjs
+SITE_DIR=.build/site node tests/browser/offline.mjs
+```
+
+The published **Offline** header control explicitly saves the verified learning runtime (all lessons, actual WASM C execution and Pico 2 UF2 builds). Optional large source archives and external links still need internet; browser storage may be evicted. To serve the ordinary development tree locally:
 
 ```sh
 python3 -m http.server 3000 --directory site
