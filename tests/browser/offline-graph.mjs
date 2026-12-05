@@ -92,6 +92,27 @@ memorySources[memoryConfig]=memorySources[memoryConfig].replace('#define configU
 memoryManifest.profiles[memory].configSha256=createHash('sha256').update(memorySources[memoryConfig]).digest('hex');
 await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(memoryManifest))],['assets/sources.json',Buffer.from(JSON.stringify(memorySources))]])}),/memory profile configuration mismatch/);
 await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles.actual.runtime];},/missing runtime dependency/);
+await bad('assets/manifest.json',m=>{delete m.pico2.scenarioProfiles;},/invalid board manifest/);
+await bad('assets/manifest.json',m=>{delete m.pico2.scenarioProfiles['ch1-first-run'];},/board scenario\/profile coverage mismatch/);
+await bad('assets/manifest.json',m=>{m.pico2.scenarioProfiles['ch1-first-run']='actual-memory';},/board scenario\/profile mismatch/);
+await bad('assets/manifest.json',m=>{m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue']='actual';},/board scenario\/profile mismatch/);
+await bad('assets/manifest.json',m=>{m.pico2.scenarioProfiles['ch15-fragmentation-and-heap-strategies']='actual-memory';},/board scenario\/profile mismatch/);
+await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles['actual-memory'].runtime];},/missing runtime dependency/);
+await bad('assets/manifest.json',m=>{m.pico2.profiles['actual-memory'].consoleStartPolicy='immediate';},/board console start policy mismatch/);
+await bad('assets/manifest.json',m=>{m.pico2.profiles['actual-memory'].portAssemblySha256=null;},/board pinned port source identity mismatch/);
+for (const key of ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark']) {
+  await bad('assets/manifest.json',m=>{delete m.pico2.profiles['actual-memory'][key];},/board memory capability mismatch/);
+  await bad('assets/manifest.json',m=>{m.pico2.profiles.actual[key]=true;},/board memory capability mismatch/);
+}
+const changedBoardManifest=await asJson('assets/manifest.json');
+const changedBoardProfile=changedBoardManifest.pico2.profiles['actual-memory'];
+const changedBoardHeaders=await asJson('assets/'+changedBoardProfile.headers);
+changedBoardHeaders[changedBoardProfile.configPath]=changedBoardHeaders[changedBoardProfile.configPath].replace('#define configUSE_MALLOC_FAILED_HOOK 1','#define configUSE_MALLOC_FAILED_HOOK 0');
+changedBoardProfile.configSha256=createHash('sha256').update(changedBoardHeaders[changedBoardProfile.configPath]).digest('hex');
+await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(changedBoardManifest))],['assets/'+changedBoardProfile.headers,Buffer.from(JSON.stringify(changedBoardHeaders))]])}),/board fixed config mismatch/);
+await bad('assets/pico2-kit.json',kit=>{delete kit.profiles['actual-memory'];},/invalid native source export kit/);
+await bad('assets/pico2-kit.json',kit=>{delete kit.files['firmware/pico2/lesson/memory/FreeRTOSConfig.h'];},/missing native source export member/);
+await bad('assets/pico2-kit.json',kit=>{kit.files['firmware/pico2/FreeRTOSConfig.h']+='\n';},/native source export configuration mismatch/);
 await bad('assets/manifest.json',m=>{delete m.pico2.consoleStartPolicy;},/board console start policy mismatch/);
 await bad('assets/manifest.json',m=>{m.pico2.profiles.model.consoleStartPolicy='start-immediately';},/board console start policy mismatch/);
 await bad('assets/sources.json',m=>{delete m['/'+first.scenario+'.c'];},/missing source\/config/);

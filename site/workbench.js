@@ -275,7 +275,9 @@ function showProfile() {
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
     ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(modelIndexLabel(item))+' are still conceptual, not physical time. No desktop tools needed.'
-    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, timer service priority 4 and command queue 8, independent of the selected browser configuration. No desktop tools needed.';
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. ' +
+      (BOARD_MEMORY_SCENARIOS.has(item.scenario) ? 'The separate memory board profile enables static and dynamic allocation, a 64 KiB heap_4, the required malloc-failed hook and stack watermark. ' : '') +
+      'Board builds use fixed 100 Hz, preemption and time slicing enabled, timer service priority 4 and command queue 8, independent of the browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
     : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling. Browser configuration-only contrasts do not transfer to the fixed board builds.';
@@ -434,6 +436,18 @@ function sourceBundle() {
 }
 
 const FIRMWARE_TARGET = 'rp2350-riscv';
+const BOARD_CONFIG_SHA=Object.freeze({actual:'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164',model:'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc','actual-memory':'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089'});
+const BOARD_MEMORY_FIELDS=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
+const BOARD_MEMORY_SCENARIOS=new Set(['ch15-static-or-dynamic-queue','ch15-bounded-heap-allocation-failure','ch15-stack-headroom-and-watermark']);
+function expectedBoardProfile(scenario,mode,profiles) {
+  if (!Array.isArray(profiles) || !profiles.length) return null;
+  if (BOARD_MEMORY_SCENARIOS.has(scenario))
+    return mode==='freertos-browser' && profiles.length===1 && profiles[0]==='freertos-memory-100hz' ? 'actual-memory' : null;
+  if (profiles.includes('freertos-memory-100hz')) return null;
+  return mode==='freertos-browser' ? 'actual' :
+    mode==='concept-model' && profiles.length===1 && profiles[0]==='concept-model' ? 'model' : null;
+}
+
 const MAX_FIRMWARE_ELF_BYTES = 2 * 1024 * 1024;
 const MAX_FIRMWARE_UF2_BYTES = 8 * 1024 * 1024 + 512;
 const FIRMWARE_TIME_LIMIT_MS = 30000;
@@ -450,15 +464,19 @@ function validAssetDescriptor(name, maxBytes = Number.MAX_SAFE_INTEGER) {
 function firmwareProfileDescriptor() {
   if (!sources || !expectedManifestHash || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
   const mode = starters[selected].mode;
-  const profile = mode === 'concept-model' ? 'model' : 'actual';
   const board = verifiedManifest?.pico2;
+  const profile = board?.scenarioProfiles?.[selected];
+  const expected = expectedBoardProfile(selected, mode, starters[selected].profiles);
+  if (!expected || profile !== expected || JSON.stringify(verifiedManifest.scenarioProfiles?.[selected]) !== JSON.stringify(starters[selected].profiles)) return undefined;
   const config = board?.profiles?.[profile];
   const prefix = 'pico2-rv32/' + profile + '/';
   if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
       board.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || config?.consoleStartPolicy !== board.consoleStartPolicy ||
       !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
-      !config || !validSha256(config.configSha256) || config.kernelLinked !== (profile === 'actual') ||
-      config.configPath !== (profile === 'actual' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
+      !config || config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
+      BOARD_MEMORY_FIELDS.some(field=>profile==='actual-memory'?config[field]!==true:Object.hasOwn(config,field)) ||
+      config.configPath !== (profile !== 'model' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
+      (profile !== 'model' ? !validSha256(config.portAssemblySha256)||config.portAssemblySha256!==board.pins?.portPatch?.patchedSha256 : config.portAssemblySha256!==null) ||
       config.headers !== prefix + 'headers.json' || config.runtime !== prefix + 'runtime.o' || config.script !== prefix + 'runtime.ld' ||
       !validAssetDescriptor(config.headers,4194304) || !validAssetDescriptor(config.runtime,4194304) ||
       !validAssetDescriptor(config.script,1048576) || !validAssetDescriptor('tcc-rv32.mjs',262144) ||
@@ -546,7 +564,8 @@ function showFirmwareDetails(receipt) {
   const {identity} = receipt;
   for (const [label, value] of [
     ['Target', 'Pico 2 / RP2350 RISC-V'],
-    ['Kernel linked', identity.profile === 'actual' ? 'Yes' : 'No — standalone concept model'],
+    ['Board profile', identity.profile],
+    ['Kernel linked', identity.profile !== 'model' ? 'Yes' : 'No — standalone concept model'],
     ['Console startup', 'Connect USB serial (DTR) to begin'],
     ['Submitted C SHA-256', identity.sourceHash],
     ['Runtime manifest SHA-256', identity.manifestHash],
@@ -638,7 +657,7 @@ async function buildFirmware() {
           Object.entries(identity).every(([key, value]) => receiptIdentity[key] === value);
         if (!sameIdentity || data.buildHash !== buildHash || data.target !== FIRMWARE_TARGET || data.profile !== profile ||
             data.sourceHash !== sourceHash || data.configHash !== config.configSha256 || data.manifestHash !== manifestHash ||
-            data.kernelLinked !== (profile === 'actual') || data.consoleStartPolicy !== config.consoleStartPolicy || data.physicalExecutionVerified !== false ||
+            data.kernelLinked !== (profile !== 'model') || data.consoleStartPolicy !== config.consoleStartPolicy || data.physicalExecutionVerified !== false ||
             !Number.isSafeInteger(data.entry) || data.entry % 2 !== 0 || data.entry < 0x10000000 || data.entry >= 0x10400000 ||
             !Number.isSafeInteger(data.loadedBytes) || data.loadedBytes <= 0 || data.loadedBytes > 4 * 1024 * 1024 ||
             !(elf instanceof Uint8Array) || elf.length === 0 || elf.length > MAX_FIRMWARE_ELF_BYTES ||
@@ -662,7 +681,7 @@ async function buildFirmware() {
       }
     };
     ui['firmware-status'].textContent = 'Loading the verified compiler and board runtime…';
-    firmwareWorker.postMessage({protocol:1,runId:id,scenario,mode,source,expectedManifestHash:manifestHash,baseUrl:assetBase.href});
+    firmwareWorker.postMessage({protocol:1,runId:id,scenario,mode,profile,source,expectedManifestHash:manifestHash,baseUrl:assetBase.href});
   } catch (error) {
     if (id === firmwareRunId) firmwareFailure('Could not build firmware: ' + error.message);
   }
@@ -691,8 +710,12 @@ async function picoBundle() {
   const draft = ui.code.value;
   const projectScenario = selected;
   const projectManifestHash = expectedManifestHash;
-  const token = starters[selected].mode;
-  const profile = token === 'concept-model' ? 'model' : 'actual';
+  const selection = firmwareProfileDescriptor();
+  if (!selection) {
+    ui['hardware-status'].textContent = 'No verified board profile for this lesson. Reload the matching course release.';
+    return;
+  }
+  const {profile} = selection;
   ui['hardware-status'].textContent = 'Loading Pico 2 project kit…';
   try {
     const bytes = await fetchBytes('assets/pico2-kit.json');
@@ -701,6 +724,16 @@ async function picoBundle() {
     }
     const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     if (kit.schema !== 1 || kit.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || !kit.files || typeof kit.files !== 'object' || Array.isArray(kit.files) || !kit.profiles || !Object.hasOwn(kit.profiles, profile)) throw new Error('Unsupported Pico 2 kit');
+    const configPaths = profile==='model'?['runtime/rv32/model/lab_model.h']:
+      [profile==='actual-memory'?'firmware/pico2/lesson/memory/FreeRTOSConfig.h':'firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/FreeRTOSConfig.h'];
+    const configs = kit.profileConfigs?.[profile];
+    const expectedHashes = profile==='model'?[BOARD_CONFIG_SHA.model]:
+      [profile==='actual-memory'?'b67db8a84a6251b0acf149915df83c9ff645da02531f5dcc5e6be74d28ac86d8':'59c6e8e9055025fd48f336ca4dd01d0ffb31865251a58d7a2fbb0fdb036bfa7b','ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'];
+    if (!configs || Object.keys(configs).length!==configPaths.length ||
+        configPaths.some((path,i)=>configs[path]!==expectedHashes[i]||typeof kit.files[path]!=='string'))
+      throw new Error('Native Arm project profile mismatch');
+    for (const path of configPaths) if (await digestBytes(new TextEncoder().encode(kit.files[path]))!==configs[path])
+      throw new Error('Native Arm project configuration integrity mismatch');
     const entries = Object.entries(kit.files);
     if (entries.some(([name,value]) => typeof value !== 'string' || name.startsWith('/') || name.includes('\\') ||
         name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))

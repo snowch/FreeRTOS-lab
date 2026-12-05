@@ -2,8 +2,8 @@
 # Build one exact local C file; never flashes hardware.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ $# -lt 2 || $# -gt 4 || ! -f "$1" || ( "$2" != actual && "$2" != model ) ]]; then
-  echo "Usage: $0 SOURCE.c [actual|model] [CACHE] [EMPTY_ARTIFACT_DIRECTORY]" >&2; exit 2
+if [[ $# -lt 2 || $# -gt 4 || ! -f "$1" || ( "$2" != actual && "$2" != model && "$2" != actual-memory ) ]]; then
+  echo "Usage: $0 SOURCE.c [actual|model|actual-memory] [CACHE] [EMPTY_ARTIFACT_DIRECTORY]" >&2; exit 2
 fi
 source="$(realpath "$1")"
 profile="$2"

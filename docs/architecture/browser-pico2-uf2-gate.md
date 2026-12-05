@@ -92,3 +92,35 @@ claiming reliable physical enumeration or capture: actual board behavior
 still requires a physical run with the exact firmware. A successful UF2
 build and the independent static ELF gate checks do not prove physical
 timing or Android USB behavior.
+
+### Separate actual memory firmware profile
+
+The board build manifest maps each canonical lesson scenario explicitly
+to exactly one board profile, rather than selecting a generic target by
+execution mode. Only the three named Chapter 15 actual memory lessons
+map to `actual-memory`; all other actual lessons keep `actual` and
+standalone conceptual models keep `model`. The profile is independent
+of the browser emulator profile. Missing or mismatched mapping fails
+closed in the builder and native source export.
+
+Both actual board profiles retain single-core 100 Hz preemption/time
+slicing, SDK-required software timer service priority 4/queue 8/stack
+256, the audited RISC-V port repair, and the wait-for-USB-CDC-DTR
+console start policy. The memory profile adds static allocation,
+kernel-provided static idle/timer task memory, the required
+application-defined returning malloc failure callback and task stack
+watermark. The dynamic allocator still uses heap_4 with its 64 KiB pool.
+The SDK port's memory-profile constructor uses the actual static event
+group path. The same-source board kernel build is separate from
+emulation; physical heap accounting, stack usage and scheduling
+measurements are not inferred from a successful build.
+
+The original and memory Arm project headers are selected independently
+and their exact wrapper/common SHA256 values are recorded in the export
+kit and native build receipt; the existing RISC-V board headers,
+relocatables, startup/SDK sources and pinned port provenance are
+disclosed by profile. Static/dynamic learner queue behavior is not
+replaced by a synthetic board-side result. Build-only verification
+checks independent native ELFs, the exact RP2350 UF2 bytes, repaired
+port and console gate on actual memory builds, and static provider
+symbols/storage. No physical execution is claimed.

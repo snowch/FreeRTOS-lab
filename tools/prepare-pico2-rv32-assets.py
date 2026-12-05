@@ -14,8 +14,10 @@ import subprocess
 import sys
 
 root, cache, build, out, source = map(Path, sys.argv[1:6])
+sys.dont_write_bytecode = True
+from board_profiles import TOKENS, MEMORY, MODEL, MEMORY_CAPABILITIES, verify_rv32_profile, verify_prior_assets
 profile, ninja = sys.argv[6:8]
-if profile not in ('actual', 'model'):
+if profile not in TOKENS:
     raise ValueError('Unknown board profile')
 out.mkdir(parents=True, exist_ok=True)
 
@@ -91,12 +93,24 @@ for symbol in ('vTaskStartScheduler', 'xTaskCreate', 'xTaskGetTickCount', 'xPort
                'xTimerCreate', 'xTimerGenericCommandFromTask', 'xTimerIsTimerActive',
                'pvTimerGetTimerID', 'xTimerGetTimerDaemonTaskHandle'):
     present = bool(re.search(r'^[0-9a-f]+ [Tt] ' + symbol + r'$', symbols, re.MULTILINE))
-    if present != (profile == 'actual'):
+    if present != (profile != MODEL):
         raise ValueError(f'Wrong kernel/profile identity: {symbol}')
+
+# Memory-specific native symbols must exist in this exact learner-free
+# relocatable, nowhere in the other fixed actual/model artifacts.
+for symbol in ('xQueueGenericCreateStatic', 'uxTaskGetStackHighWaterMark',
+               'vApplicationGetIdleTaskMemory', 'vApplicationGetTimerTaskMemory',
+               'xEventGroupCreateStatic'):
+    present = bool(re.search(r'^[0-9a-f]+ [Tt] ' + symbol + r'$', symbols, re.MULTILINE))
+    if present != (profile == MEMORY):
+        raise ValueError(f'Wrong memory capability: {symbol}')
+hook = re.search(r'^\s+U vApplicationMallocFailedHook$', symbols, re.MULTILINE)
+if bool(hook) != (profile == MEMORY):
+    raise ValueError('Memory malloc-failure callback must be supplied by learner source')
 
 port_patch = json.loads((root/'firmware/pico2/browser-rv32/pins.json').read_text())['portPatch']
 port_assembly = build/'patched-community-port/GCC/RP2350_RISC-V/portASM.S'
-if profile == 'actual':
+if profile != MODEL:
     port_assembly_sha = hashlib.sha256(port_assembly.read_bytes()).hexdigest()
     if port_assembly_sha != port_patch['patchedSha256']:
         raise ValueError('Compiled board port source identity mismatch')
@@ -112,11 +126,12 @@ for p in sorted((root / 'runtime/rv32/headers').glob('*.h')):
 headers['/headers/stdio.h'] = headers['/headers/stdio.h'].replace(
     'Bounded freestanding browser console; no files, input or hosted libc.\n * printf supports only %u %d %x %s %c %% without modifiers.',
     'Pico SDK USB console; the course uses the portable %u %d %x %s %c %% subset.\n * Files, input and arbitrary hosted libc services are not qualified.')
-if profile == 'actual':
+if profile != MODEL:
     for p in sorted((cache / 'kernel/include').glob('*.h')):
         headers['/FreeRTOS/include/' + p.name] = p.read_text()
     config = '/FreeRTOSConfig.h'
-    headers[config] = (root / 'firmware/pico2/browser-rv32/FreeRTOSConfig.h').read_text()
+    config_name = 'memory/FreeRTOSConfig.h' if profile == MEMORY else 'FreeRTOSConfig.h'
+    headers[config] = (root / 'firmware/pico2/browser-rv32' / config_name).read_text()
     # Preserve the upstream actual board port ABI/types, including TickType_t,
     # priority and stack alignment; only application-facing unsupported SDK
     # inline assembly is forwarded to the same native port compiled above.
@@ -184,8 +199,12 @@ prefix = 'pico2-rv32/' + profile + '/'
 meta = {'headers': prefix + 'headers.json', 'runtime': prefix + 'runtime.o',
         'script': prefix + 'runtime.ld', 'includePaths': includes, 'wrapSymbols': wrap_symbols,
         'configPath': config, 'configSha256': hashlib.sha256(headers[config].encode()).hexdigest(),
-        'kernelLinked': profile == 'actual', 'portAssemblySha256': port_assembly_sha,
+        'kernelLinked': profile != MODEL, 'portAssemblySha256': port_assembly_sha,
         'consoleStartPolicy': 'wait-for-usb-cdc-dtr'}
+if profile == MEMORY:
+    meta.update(MEMORY_CAPABILITIES)
+verify_rv32_profile(meta, profile, headers[config], port_patch['patchedSha256'])
 (out / 'profile.json').write_text(json.dumps(meta, indent=2) + '\n')
+verify_prior_assets(out, profile)
 print(f'PASS: {profile} board-only relocatable: {len(objects)} objects, ' +
       f'{(out / "runtime.o").stat().st_size} bytes; excludes learner object')

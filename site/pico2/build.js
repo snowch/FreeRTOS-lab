@@ -7,19 +7,22 @@ const FLASH_END = 0x10400000; // non-wireless Pico 2, 4 MiB XIP flash
 const RAM_START = 0x20000000;
 const RAM_END = 0x20082000; // RP2350 SRAM incl. scratch banks
 
+const BOARD_CONFIG_SHA=Object.freeze({actual:'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164',model:'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc','actual-memory':'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089'});
+const BOARD_MEMORY_FIELDS=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
+const WRAP_SYMBOLS=['__ctzdi2','malloc','calloc','realloc','free','sprintf','snprintf','vsnprintf','printf','vprintf','puts','putchar','getchar'];
+
 export function validateProfile(profile, token) {
-    if (!profile || !['actual','model'].includes(token)) throw Error('Unsupported Pico 2 build profile');
+    if (!profile || !['actual','model','actual-memory'].includes(token)) throw Error('Unsupported Pico 2 build profile');
     const prefix = `pico2-rv32/${token}/`;
     if (profile.headers !== prefix+'headers.json' || profile.runtime !== prefix+'runtime.o' ||
-        profile.script !== prefix+'runtime.ld' || profile.kernelLinked !== (token==='actual') ||
-        profile.configPath !== (token==='actual'?'/FreeRTOSConfig.h':'/model/lab_model.h') ||
-        !/^[a-f0-9]{64}$/.test(profile.configSha256) ||
+        profile.script !== prefix+'runtime.ld' || profile.kernelLinked !== (token!=='model') ||
+        profile.configPath !== (token!=='model'?'/FreeRTOSConfig.h':'/model/lab_model.h') ||
+        profile.configSha256!==BOARD_CONFIG_SHA[token] ||
+        BOARD_MEMORY_FIELDS.some(field=>token==='actual-memory'?profile[field]!==true:Object.hasOwn(profile,field)) ||
         profile.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' ||
-        (token==='actual'?!/^[a-f0-9]{64}$/.test(profile.portAssemblySha256):profile.portAssemblySha256!==null) ||
-        !Array.isArray(profile.includePaths) || !profile.includePaths.length || profile.includePaths.length>20 ||
-        profile.includePaths.some(path=>typeof path!=='string'||!/^\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*$/.test(path)||path.split('/').includes('..')) ||
-        !Array.isArray(profile.wrapSymbols) || profile.wrapSymbols.length>100 ||
-        profile.wrapSymbols.some(name=>typeof name!=='string'||!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)))
+        (token!=='model'?!/^[a-f0-9]{64}$/.test(profile.portAssemblySha256):profile.portAssemblySha256!==null) ||
+        JSON.stringify(profile.includePaths)!==JSON.stringify(token!=='model'?['/headers','/FreeRTOS/include','/port','/']:['/headers','/model']) ||
+        JSON.stringify(profile.wrapSymbols)!==JSON.stringify(WRAP_SYMBOLS))
         throw Error('Invalid pinned Pico 2 build profile');
     return profile;
 }
