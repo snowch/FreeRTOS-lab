@@ -191,9 +191,12 @@ board builds and 42 native Arm/RISC-V SDK builds. Independent exact
 Ch15-stage rerun reproduced all original observations plus the two
 unseen valid cases above, including all 23 independent browser-built
 ELF/UF2 checks with pinned picotool, and six actual host kernel cases.
-The board verifier uses exact captured sources, target-specific
-native SDK builds (46 on the extended matrix) and independent
-binary/UF2/port/console checks; these do not execute the binaries.
+The integrated historical reproduction against the exact Ch15 stage
+passed all 31 browser variants, 23 independent browser-board binary
+checks and the complete extended matrix of 46 target-specific native
+Arm/RISC-V SDK builds. The board verifier uses exact captured sources
+and independent binary/UF2/port/console checks; these do not execute
+the binaries.
 No stage mutation or external learner resource. Stop the local server
 after the tests.
 
