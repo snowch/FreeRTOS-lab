@@ -54,6 +54,11 @@ export async function runPico2FirmwareTests(browser,base){
     const existing=await readdir(evidence);
     const markerText='Generated browser firmware QA artifacts; never flashed.\n';
     const matrix=JSON.parse(await readFile('tests/firmware/lesson-matrix.json','utf8'));
+    const commonPins=JSON.parse(await readFile('firmware/pico2/pins.json','utf8'));
+    const rvPins=JSON.parse(await readFile('firmware/pico2/browser-rv32/pins.json','utf8'));
+    const expectedPins={sdkRevision:commonPins.sdk.commit,tinyusbRevision:commonPins.tinyusb.commit,
+        kernelRevision:commonPins.kernel.commit,communityPortRevision:commonPins.community.commit,
+        port:rvPins.port,compiler:rvPins.compiler};
     const owned=new Set(['.pico2-browser-test-evidence','manifest.json','manifest-hash.txt','verification.json',...matrix.map(item=>item.id)]);
     assert(existing.length===0||(existing.includes('.pico2-browser-test-evidence')&&
         await readFile(marker,'utf8')===markerText&&existing.every(name=>owned.has(name))),
@@ -93,6 +98,9 @@ export async function runPico2FirmwareTests(browser,base){
             if(manifestHash)assert.equal(sha(bytes),manifestHash,'All lessons use same asset publication');
             manifest=JSON.parse(bytes.toString('utf8'));manifestHash=sha(bytes);manifestBytes=bytes;
             assert.equal(manifest.pico2.target,'rp2350-riscv');
+            assert.deepEqual(manifest.pico2.pins,expectedPins,'Pinned physical SDK/port/compiler build inputs');
+            assert.equal(manifest.pico2.profiles.actual.kernelLinked,true);
+            assert.equal(manifest.pico2.profiles.model.kernelLinked,false);
             assert.equal(manifest.pico2.scenarios[scenario],mode);
             const configHash=manifest.pico2.profiles[item.profile].configSha256;
             assert.match(configHash,/^[0-9a-f]{64}$/);
@@ -160,6 +168,10 @@ export async function runPico2FirmwareTests(browser,base){
         await writeFile(join(evidence,'manifest-hash.txt'),manifestHash+'\n');
 
         const item=matrix[0];await open(item);
+        await openDisclosure(page,'firmware-transfer');
+        const instructions=await page.locator('#firmware-transfer').textContent();
+        for(const phrase of [/BOOTSEL/,/USB host\/OTG/,/file manager/,/If it mounts/,/does not flash the board directly/,/not verified/])
+            assert.match(instructions,phrase,'Truthful Android BOOTSEL scope');
         const source=await page.locator('#code').inputValue();
         const runtimePath=manifest.pico2.profiles.actual.runtime;
         const assetURL=new URL('assets/'+runtimePath,base).href;
@@ -176,6 +188,13 @@ export async function runPico2FirmwareTests(browser,base){
         await page.locator('#build-pico2').click();
         assert.match(await waitResult(page),/HTTP 503/i);await assertUnavailable(page);
         await page.unroute('**/assets/'+runtimePath);
+        const workerURL=new URL('pico2-worker.js?v='+manifestHash,base).href;
+        const workerReply=await page.request.get(workerURL);assert(workerReply.ok());
+        const workerBytes=await workerReply.body();workerBytes[workerBytes.length-1]^=1;
+        await page.route('**/pico2-worker.js?*',route=>route.fulfill({status:200,contentType:'text/javascript',body:workerBytes}));
+        await page.locator('#build-pico2').click();
+        assert.match(await waitResult(page),/worker integrity/i);await assertUnavailable(page);
+        await page.unroute('**/pico2-worker.js?*');
 
         await page.route('**/assets/manifest.json',async route=>{
             const response=await route.fetch();await route.fulfill({response,body:(await response.text())+' '});
@@ -244,7 +263,8 @@ export async function runPico2FirmwareTests(browser,base){
             });}
             const request={protocol:1,runId:1,scenario:'ch1-first-run',mode:'freertos-browser',source,expectedManifestHash:manifestHash};
             return Promise.all([invoke({...request,mode:'concept-model'}),invoke({...request,scenario:'ch1-unknown-lesson'}),
-                invoke({...request,source:''}),invoke({...request,source:' '.repeat(65537)+'x'}),invoke({...request,protocol:999})]);
+                invoke({...request,source:''}),invoke({...request,source:' '.repeat(65537)+'x'}),invoke({...request,protocol:999}),
+                invoke({...request,baseUrl:'https://unavailable.invalid/'})]);
         },{root:base.href,manifestHash,source});
         for(const result of invalid){assert(result.done&&typeof result.error==='string');assert(!result.uf2&&!result.elf);}
         assert.deepEqual(external,[]);assert.deepEqual(errors,[]);

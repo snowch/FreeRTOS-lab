@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import re
 
-from verify_rv32 import digest, inspect_elf, inspect_uf2, require, verify
+from verify_rv32 import command, digest, inspect_elf, inspect_uf2, require, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -45,6 +45,14 @@ def verify_matrix(args):
     manifest = json.loads(manifest_bytes)
     board = manifest["pico2"]
     require(board["target"] == "rp2350-riscv", "unexpected board firmware target")
+    common = json.loads((ROOT / "firmware/pico2/pins.json").read_text())
+    rv32 = json.loads((ROOT / "firmware/pico2/browser-rv32/pins.json").read_text())
+    pins = {"sdkRevision": common["sdk"]["commit"], "tinyusbRevision": common["tinyusb"]["commit"],
+            "kernelRevision": common["kernel"]["commit"], "communityPortRevision": common["community"]["commit"],
+            "port": rv32["port"], "compiler": rv32["compiler"]}
+    require(board["pins"] == pins, "board manifest pins do not match pinned source/compiler inputs")
+    require(board["profiles"]["actual"]["kernelLinked"] is True and
+            board["profiles"]["model"]["kernelLinked"] is False, "board profile kernel identity mismatch")
     matrix = list(canonical_matrix())
     expected = {"ch" + str(int(lesson["source"].split("/")[0])) + "-" + lesson["id"]:
                 {"actual": "freertos-browser", "model": "concept-model"}[lesson["profile"]]
@@ -52,7 +60,7 @@ def verify_matrix(args):
     require(board["scenarios"] == expected, "manifest board scenario set differs from canonical matrix")
     require({path.name for path in evidence.iterdir() if path.is_dir()} ==
             {lesson["id"] for lesson, _ in matrix}, "extra or missing browser evidence lesson")
-    report = {"manifest_sha256": manifest_hash, "target": "rp2350-riscv", "lessons": {},
+    report = {"manifest_sha256": manifest_hash, "target": "rp2350-riscv", "pins": pins, "lessons": {},
               "physical_execution_verified": False, "physical_measurements": []}
     for lesson, sources in matrix:
         profile = lesson["profile"]
@@ -90,6 +98,17 @@ def verify_matrix(args):
             (directory / "independent-picotool-info.txt").write_text(metadata)
             (directory / "independent-readelf.txt").write_text(abi)
             variant_report = lesson_report[variant] = {"browser": verified}
+            if lesson["id"] == "first-run":
+                # Confirm the actual learner function's machine instruction
+                # carries the edit, rather than relying on image hashes alone.
+                disassembly = command(args.prefix + "objdump", "-d", "--disassemble=sensor_task",
+                                      directory / "firmware.elf")
+                literal = re.search(rb"^#define READING_BASE ([0-9]+)$", source, re.M)
+                require(literal and re.search(r"\baddi\s+[a-z0-9]+,[a-z0-9]+," + literal.group(1).decode() +
+                                              r"(?:\s|$)", disassembly), "learner reading edit absent from actual machine instruction")
+                for symbol in ("xTaskGetTickCount", "vTaskDelay", "__wrap_printf", "lab_event"):
+                    require("<" + symbol + ">" in disassembly, "learner function lacks actual call " + symbol)
+                (directory / "independent-sensor-disassembly.txt").write_text(disassembly)
             if args.native:
                 native = args.native / lesson["id"] / variant
                 native_app = native / "lesson.c"
@@ -100,6 +119,26 @@ def verify_matrix(args):
                 require(native_receipt["sourceSha256"] == source_hash and
                         native_receipt["profile"] == profile and native_receipt["target"] == "rp2350-riscv",
                         "native profile/source metadata mismatch")
+                require(native_receipt["physical_execution_verified"] is False and
+                        native_receipt["sdkRevision"] == pins["sdkRevision"] and
+                        native_receipt["tinyusbRevision"] == pins["tinyusbRevision"] and
+                        native_receipt["compiler"] == pins["compiler"] and
+                        native_receipt["kernelRevision"] == (pins["kernelRevision"] if profile == "actual" else None) and
+                        native_receipt["communityPortRevision"] == (pins["communityPortRevision"] if profile == "actual" else None),
+                        "native candidate pin/mode metadata mismatch")
+                native_profile = json.loads((native / "profile.json").read_text())
+                require(native_profile == board["profiles"][profile], "native fixed board configuration differs from browser")
+                # Verify the independent native candidate checksums, not just
+                # the three artifact digests compared above.
+                expected_files = {"lesson.c", "pico2_lesson.elf", "pico2_lesson.uf2", "profile.json", "manifest.json",
+                                  "readelf.txt", "nm.txt", "picotool.txt"}
+                checked = set()
+                for line in (native / "SHA256SUMS").read_text().splitlines():
+                    checksum, name = line.split("  ", 1)
+                    require(name in expected_files and name not in checked, "unexpected native checksum path")
+                    require(digest((native / name).read_bytes()) == checksum, "native candidate checksum mismatch")
+                    checked.add(name)
+                require(checked == expected_files, "missing native candidate checksum")
                 variant_report["native"] = native_verified
             print(f"PASS: {lesson['id']} {variant} ({profile}), {verified['matched_elf_bytes']} ELF bytes and exact picotool UF2")
         for key in ("browser", "native") if args.native else ("browser",):

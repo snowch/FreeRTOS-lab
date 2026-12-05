@@ -139,6 +139,14 @@ def negative_probes(elf, uf2, backed):
 
     rejected(inspect_elf, changed(elf, 16, 40 << 16 | 2), "not an ELF32 RISC-V")
     rejected(inspect_elf, changed(elf, 24, 0x80000000), "entry outside flash")
+    headers = struct.unpack_from("<I", elf, 28)[0]
+    count = struct.unpack_from("<H", elf, 44)[0]
+    first_flash_header = next(headers + index * 32 for index in range(count)
+                              if struct.unpack_from("<I", elf, headers + index * 32)[0] == 1 and
+                                 struct.unpack_from("<I", elf, headers + index * 32 + 16)[0] > 0)
+    rejected(inspect_elf, changed(elf, first_flash_header + 12, 0x80000000),
+             "file-backed PT_LOAD physical range outside flash")
+    rejected(inspect_elf, changed(elf, first_flash_header + 16, 0xFFFFFFFF), "malformed PT_LOAD")
     check = lambda value: inspect_uf2(value, backed)
     rejected(check, changed(uf2, 288, 0), "E10 ignore extension")
     rejected(check, changed(uf2, BLOCK_BYTES + 28, 0xE48BFF59), "RISC-V family")
