@@ -10,13 +10,14 @@
 /* Lab helper: record a checkpoint from the running C program. */
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 
-/* Wait until a chosen tick rather than adding time spent doing work. */
+/* Bounded, no-wrap demonstration: fail if a target tick is missed. */
 static void delay_until(TickType_t target)
 {
     TickType_t now = xTaskGetTickCount();
     configASSERT(now <= target);
     if (now < target)
         vTaskDelay(target - now);
+    configASSERT(xTaskGetTickCount() == target);
 }
 
 static void sensor_task(void *parameter)
@@ -49,6 +50,9 @@ static void status_task(void *parameter)
 int main(void)
 {
     TaskHandle_t sensor, status;
+    configASSERT(READING_COUNT > 0 && READING_COUNT <= 80);
+    configASSERT(READING_PERIOD_TICKS > 0 && READING_PERIOD_TICKS <= 80);
+    configASSERT(HORIZON_TICKS <= 80);
     configASSERT(STATUS_PERIOD_TICKS > 0 && STATUS_PERIOD_TICKS <= HORIZON_TICKS);
     configASSERT(xTaskCreate(sensor_task, "sensor", 256, NULL, 3, &sensor) == pdPASS);
     configASSERT(xTaskCreate(status_task, "status", 256, NULL, 2, &status) == pdPASS);
@@ -56,6 +60,7 @@ int main(void)
     lab_event(40, (unsigned)sensor, 1, 0);
     lab_event(40, (unsigned)status, 2, 0);
     vTaskStartScheduler();
+    configASSERT(0); /* Unexpected: the scheduler must not return. */
     return 0;
 }
 

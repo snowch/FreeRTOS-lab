@@ -10,12 +10,14 @@
 
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 
+/* Bounded, no-wrap demonstration: fail if a release target is missed. */
 static void delay_until(TickType_t target)
 {
     TickType_t now = xTaskGetTickCount();
     configASSERT(now <= target);
     if (now < target)
         vTaskDelay(target - now);
+    configASSERT(xTaskGetTickCount() == target);
 }
 
 static void sensor_task(void *parameter)
@@ -56,7 +58,9 @@ int main(void)
     TaskHandle_t sensor, status;
     /* Keep this experiment bounded: each job fits its release period,
        even when it misses its shorter deadline. */
-    configASSERT(JOB_PERIOD_TICKS > 0 && HORIZON_TICKS <= 80);
+    configASSERT(JOB_COUNT > 0 && JOB_COUNT <= 80);
+    configASSERT(JOB_PERIOD_TICKS > 0 && JOB_PERIOD_TICKS <= 80);
+    configASSERT(HORIZON_TICKS <= 80);
     configASSERT(DEADLINE_TICKS > 0 && DEADLINE_TICKS <= JOB_PERIOD_TICKS);
     configASSERT(WORK_TICKS > 0 && WORK_TICKS < JOB_PERIOD_TICKS);
     configASSERT(STATUS_PERIOD_TICKS > 0);
@@ -65,6 +69,7 @@ int main(void)
     lab_event(40, (unsigned)sensor, 1, 0);
     lab_event(40, (unsigned)status, 2, 0);
     vTaskStartScheduler();
+    configASSERT(0); /* Unexpected: the scheduler must not return. */
     return 0;
 }
 
