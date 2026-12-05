@@ -467,7 +467,7 @@ export async function runCourseTests(browser, base) {
         await assertConsole(page,narrowResult);
         assert.equal(await page.locator('#trace-details').evaluate(e=>e.open),false,'Trace starts collapsed on narrow page');
         assert.equal(await status.innerText(),'Completed');
-        assert.equal(await page.locator('#results-status').innerText(),'Completed');
+        assert.equal(await page.locator('#results-status').textContent(),'Completed');
         assert.equal(await page.locator('#results-status').getAttribute('role'),null,'One live status region');
         assert.equal(await page.locator('#results-status').getAttribute('aria-live'),null,'Mirror does not announce twice');
         const afterRun=await page.evaluate(()=>({scrollY, focus:document.activeElement?.id, tag:document.activeElement?.tagName}));
