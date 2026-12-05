@@ -6,6 +6,7 @@ import {chromium} from 'playwright';
 import {runCourseTests} from './course.mjs';
 import {runPico2FirmwareTests} from './pico2-firmware.mjs';
 import {runCh23Tests} from './ch23.mjs';
+import {runCh45Tests} from './ch45.mjs';
 import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools,assertSealedOutput} from './console.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
@@ -242,6 +243,7 @@ try{
     console.log('PASS same-origin project-path only, '+publicationFiles.length+' source and notice files accessible at',url.href);
     await runCourseTests(browser,url);
     await runCh23Tests(browser,url);
+    await runCh45Tests(browser,url);
     await runConsoleTests(browser,url);
     await runPico2FirmwareTests(browser,url);
 }finally{

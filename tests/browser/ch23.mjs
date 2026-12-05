@@ -107,9 +107,10 @@ export async function runCh23Tests(browser,base) {
     }
     function identity(result,source,sc,mode) {
         const profile=manifest.profiles[mode];
-        const expected={protocol:1,scenario:sc,mode,sourceHash:sha(source),
+        const expected={protocol:1,scenario:sc,mode,profileId:mode,sourceHash:sha(source),
             manifestHash:sha(manifestBytes),configHash:sha(sources[profile.configPath])};
         assert.deepEqual(result.identity,expected);
+        assert.equal(result.profileId,mode);
         assert.equal(result.sourceHash,expected.sourceHash);
         assert.equal(result.configHash,expected.configHash);
         assert.equal(result.buildHash,sha(JSON.stringify(expected)));

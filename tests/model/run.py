@@ -64,3 +64,30 @@ with tempfile.TemporaryDirectory(prefix="freertos-model-") as directory:
         )
         assert result.stdout == expected, repr(result.stdout)
         print(result.stdout, end="")
+
+# Independently verify monotonic slots against the actual authored modular
+# arithmetic C model, including wrap and non-wrap cases. No kernel linked.
+with tempfile.TemporaryDirectory(prefix="freertos-wrap-model-") as directory:
+    temp = Path(directory)
+    wrap_source = (ROOT / "content/chapters/05/wrap-safe-elapsed.c").read_text(encoding="utf-8")
+    for start, wait in [(250, 8), (250, 4), (254, 8), (253, 4), (8, 3), (255, 12)]:
+        source = define(define(wrap_source, "START_COUNTER", start), "WAIT_STEPS", wait)
+        (temp / "model.c").write_text(source, encoding="utf-8")
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-Dmain=model_main",
+             "-I", HEADER, "-c", temp / "model.c", "-o", temp / "model.o"])
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+             ORACLE.with_name("wrap-reference.c"), temp / "model.o", "-o", temp / "check"])
+        result = subprocess.run([str(temp / "check"), str(start), str(wait)], text=True,
+                                check=True, timeout=15, capture_output=True)
+        target = (start + wait) % 256
+        naive_first = next(slot for slot in range(13) if (start + slot) % 256 >= target)
+        expected = ("Concept model (logical slots, not kernel ticks)\n"
+                    f"Start counter: {start}; wait: {wait} slots; target: {target}\n")
+        expected += "".join(f"Slot {slot}: counter {(start + slot) % 256}, modular elapsed {slot}, "
+                            f"naive {int((start + slot) % 256 >= target)}, safe {int(slot >= wait)}\n"
+                            for slot in range(13))
+        expected += f"First naive true: slot {naive_first}; first safe true: slot {wait}\n"
+        expected += (f"PASS: native wrap reference start={start} wait={wait} target={target} "
+                     f"naive={naive_first} safe={wait}\n")
+        assert result.stdout == expected, repr(result.stdout)
+        print(result.stdout, end="")
