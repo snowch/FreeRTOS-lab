@@ -250,10 +250,11 @@ export async function runCourseTests(browser, base) {
         await openLesson('meeting-deadlines');
         const deadlineSource = baseline('meeting-deadlines');
         assert.equal(await editor.inputValue(),deadlineSource);
-        async function deadlines(result, demand, source, deadline=3) {
+        async function deadlines(result, demand, source, deadline=3, period=8) {
             assertComplete(result);
             verifyIdentity(result,source,scenarioOf('meeting-deadlines'));
-            const releases = [0,8,16,24];
+            const releases = Array.from({length:4}, (_,i)=>i*period);
+            const horizon = 4*period;
             const jobRows = releases.map((release,i)=>({
                 id:i+1,release,due:release+deadline,start:release,completion:release+demand,
                 response:demand,missed:demand>deadline
@@ -265,13 +266,13 @@ export async function runCourseTests(browser, base) {
                 const indices = [30,31,32].map(kind=>result.events.findIndex(e=>e[0]===kind&&e[1]===j.id));
                 assert(indices.every(i=>i>=0)&&indices[0]<indices[1]&&indices[1]<indices[2], 'Job release/start/finish capture sequence');
             }
-            assert.deepEqual(result.events.at(-1),[100,4,demand,32]);
+            assert.deepEqual(result.events.at(-1),[100,4,demand,horizon]);
             const summary=page.locator('#deadline-summary');
             assert.equal(await summary.getAttribute('data-complete-jobs'),'4');
             assert.equal(await summary.getAttribute('data-misses'),demand>deadline?'4':'0');
-            assert.equal(await summary.getAttribute('data-horizon'),'32');
+            assert.equal(await summary.getAttribute('data-horizon'),String(horizon));
             assert.equal(await summary.getAttribute('data-successful-capture'),'true');
-            assert.equal(Number(await summary.getAttribute('data-throughput')),4/32);
+            assert.equal(Number(await summary.getAttribute('data-throughput')),4/horizon);
             assert.equal(await page.locator('#deadline-table tbody tr').count(),4);
             for (const j of jobRows) {
                 const row=page.locator('#deadline-table [data-job-id="'+j.id+'"]');
@@ -298,6 +299,9 @@ export async function runCourseTests(browser, base) {
         const deadlineTransfer=replace(replace(deadlineSource,'DEADLINE_TICKS 3','DEADLINE_TICKS 4'),'WORK_TICKS 2','WORK_TICKS 4');
         await edit(deadlineTransfer);
         await deadlines(await run(),4,deadlineTransfer,4);
+        const changedPeriod=replace(replace(replace(deadlineSource,'JOB_PERIOD_TICKS 8','JOB_PERIOD_TICKS 6'),'DEADLINE_TICKS 3','DEADLINE_TICKS 2'),'WORK_TICKS 2','WORK_TICKS 3');
+        await edit(changedPeriod);
+        await deadlines(await run(),3,changedPeriod,2,6);
         const partial = replace(deadlineSource,'while (xTaskGetTickCount() - start < WORK_TICKS)','while (job == 3 || xTaskGetTickCount() - start < WORK_TICKS)');
         await edit(partial);
         const partialResult=await run();
@@ -316,7 +320,14 @@ export async function runCourseTests(browser, base) {
         assert.equal(await unfinished.getAttribute('data-response-ticks'),'');
         assert.equal(await unfinished.getAttribute('data-missed'),'');
         assert.match(await unfinished.innerText(),/incomplete/i);
-        console.log('PASS chapter1 deadline responses 2/5/3, misses 0/4/0, same throughput and honest incomplete capture');
+        const outsideWorkload=replace(deadlineSource,'WORK_TICKS 2','WORK_TICKS 8');
+        await edit(outsideWorkload);
+        const guard=await run();
+        assert.equal(guard.status,2);
+        assert.equal(guard.error,99);
+        assert.equal(rows(guard,100).length,0);
+        assert.equal(rows(guard,99).length,1);
+        console.log('PASS chapter1 deadline responses 2/5/3, misses 0/4/0, same throughput, transfer and honest incomplete/invalid capture');
 
         await edit(deadlineSource+'\n#error chapter1_invalid_source\n');
         const syntax=await run();
