@@ -89,7 +89,7 @@ Board firmware ELF/UF2 structure and build success alone do not establish
 that execution or Android transfer will work on a specific connected device.
 
 
-## RP2350 RISC-V port repair candidate (#31)
+## RP2350 RISC-V port repair (#31)
 
 The board-specific native and browser-built RISC-V actual profile preserves
 a pre-port-constructor SDK interrupt-enable snapshot and restores it using
@@ -118,10 +118,12 @@ actual heartbeat did not enumerate normal CDC. The minimal IRQ-state
 diagnostic observed MIE before the port constructor=1, on main entry=0,
 after restoration=1 and reached actual heartbeat count=1/tick=0. The
 subsequent no-progress observation motivated the independently verified
-assembly correction. At this candidate stage the patched physical board
-result remains pending; build or disassembly evidence is not physical
-execution evidence. Hardware timing and full course compatibility remain
-unverified.
+assembly correction. The later owner report on the unchanged corrected
+browser-built Lesson 1 with both #34 and the #37 startup gate includes
+all expected lines through tick 16; see [exact physical validation and
+public UF2 byte match](pico2-lesson1-physical-validation.md). The build
+and disassembly evidence alone would not establish physical execution.
+Hardware timing and full course compatibility remain unverified.
 
 ## Console attachment before finite lessons (#36)
 
@@ -135,6 +137,8 @@ opening the terminal. Reconnecting after a completed run does not
 replay the old report. An OS/terminal that does not assert DTR may
 leave the board waiting indefinitely. The browser run remains
 independent and does not wait for USB. See the firmware source README
-for the same policy on the native Arm export. Physical confirmation of
-this release is still required; the startup gate is verified statically
-against actual ELF machine code.
+for the same policy on the native Arm export. The startup gate is verified
+statically against actual ELF machine code. The later identical-public-UF2
+Lesson 1 owner run is [physical execution evidence](pico2-lesson1-physical-validation.md)
+for the tested corrected RISC-V combination, not general USB behavior
+or physical validation of arbitrary builds.

@@ -41,8 +41,12 @@ volume via a data-capable USB cable or OTG adapter, its file manager can copy a
 downloaded UF2 to the volume. Browser code should download the verified file,
 not assume it can mount or program a USB device directly. Board reset/USB serial
 observation, transfer on a physical Android device, and physical firmware timing
-remain **unverified** until recorded actual hardware evidence is supplied. A
-successful file copy alone is not evidence of program behavior.
+remain **unverified** by build-only checks. The later [owner-reported
+physical Lesson 1 run](pico2-lesson1-physical-validation.md) establishes
+exact corrected RISC-V starter execution and USB serial output for one
+reported Pico 2/Android combination, independently matched to the public
+UF2 by SHA-256. A successful file copy alone is not evidence of program
+behavior; the worker itself still cannot observe physical execution.
 
 ## Reproducible software evidence
 
@@ -91,7 +95,11 @@ This addresses the observed late terminal-attachment problem without
 claiming reliable physical enumeration or capture: actual board behavior
 still requires a physical run with the exact firmware. A successful UF2
 build and the independent static ELF gate checks do not prove physical
-timing or Android USB behavior.
+timing or Android USB behavior. One [exact corrected starter physical
+record](pico2-lesson1-physical-validation.md) is now available; new
+generated receipts remain `Physical execution: Not verified`. Record
+physical observations separately. A historical matching artifact does
+not observe the learner's own hardware.
 
 ### Separate actual memory firmware profile
 
