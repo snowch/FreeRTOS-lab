@@ -4,10 +4,14 @@
 'use strict';
 
 const SCHEMA = 1;
-const PREFIX = 'freertos-lab:offline:v1:';
+const BASE = new URL(self.registration.scope);
+// Cache Storage is shared by the entire origin, not restricted to the
+// registration scope. A normalized, encoded scope pathname prevents a
+// second installation under a sibling project path from sharing or
+// deleting this installation's verified data.
+const PREFIX = 'freertos-lab:offline:v1:' + encodeURIComponent(BASE.pathname) + ':';
 const META = PREFIX + 'meta';
 const RELEASE_PREFIX = PREFIX + 'release:';
-const BASE = new URL(self.registration.scope);
 const STATE = new URL('__freertos_offline__/state.json', BASE).href;
 const HEX = /^[a-f0-9]{64}$/;
 const MAX_FILES = 3000;
@@ -28,10 +32,11 @@ function emptyState() {
 function emptyStatus() {
     return {active:null, ready:false, activeReady:false, activeBytes:0,
         totalFiles:0, partial:null, busy:false, progress:null, savedCopies:0,
-        savedBytes:0};
+        savedBytes:0, hasStoredData:false};
 }
 function isID(value) { return typeof value === 'string' && HEX.test(value); }
 function releaseCache(id) { return RELEASE_PREFIX + id; }
+function ownCache(name) { return name === META || name.startsWith(RELEASE_PREFIX) && isID(name.slice(RELEASE_PREFIX.length)); }
 function releaseURL(id, path) { return new URL('releases/' + id + '/' + path, BASE).href; }
 function plainPath(path) {
     return typeof path === 'string' && path.length > 0 && path.length <= 300 &&
@@ -182,11 +187,14 @@ function validateManifest(value, id) {
     }
     return {...value,index:files};
 }
-async function cachedManifest(rec) {
+async function cachedManifest(rec, signal) {
+    checkCanceled(signal);
     const response = await caches.match(releaseURL(rec.id,'release.json'), {cacheName:releaseCache(rec.id)});
     if (!response) fail('Saved release manifest is missing');
-    const bytes = await readBytes(response,MAX_MANIFEST_BYTES);
-    if (await sha(bytes) !== rec.manifestHash) fail('Saved release manifest is corrupt');
+    const bytes = await readBytes(response,MAX_MANIFEST_BYTES,signal);
+    const hash = await sha(bytes);
+    checkCanceled(signal);
+    if (hash !== rec.manifestHash) fail('Saved release manifest is corrupt');
     return {bytes,manifest:validateManifest(parseJSON(bytes,'immutable release manifest'),rec.id)};
 }
 async function fetchManifest(id, signal) {
@@ -214,31 +222,40 @@ async function cachedFile(id, entry, signal) {
 function progressFor(manifest, doneFiles=0, doneBytes=0) {
     return {id:manifest.id,doneBytes,totalBytes:manifest.bytes,doneFiles,totalFiles:manifest.files.length};
 }
-async function verifyFiles(rec, knownManifest = null) {
-    const manifest = knownManifest || (await cachedManifest(rec)).manifest;
+async function verifyFiles(rec, knownManifest = null, signal) {
+    checkCanceled(signal);
+    const manifest = knownManifest || (await cachedManifest(rec,signal)).manifest;
     let count = 0, bytes = 0;
     for (const entry of manifest.files) {
-        if (await cachedFile(rec.id, entry) !== null) {
+        checkCanceled(signal);
+        if (await cachedFile(rec.id, entry, signal) !== null) {
             count++;
             bytes += entry.bytes;
         }
+        checkCanceled(signal);
     }
     return {progress:progressFor(manifest,count,bytes), ready:count === manifest.files.length && bytes === manifest.bytes};
 }
 
 // A percentage or an old "complete" bit is never accepted as readiness.
 // Re-read and hash all active entries for each explicit status inspection.
-async function inspect(state = null) {
+async function inspect(state = null, signal) {
     const snapshot = emptyStatus();
     try {
+        checkCanceled(signal);
+        const stored = (await caches.keys()).filter(ownCache);
+        snapshot.hasStoredData = stored.length > 0;
+        checkCanceled(signal);
         state = state || await readState();
+        if (stored.some(name => name !== META && !state.entries.some(rec => releaseCache(rec.id) === name)))
+            snapshot.error = 'Unreferenced offline data remains. Remove saved copies or save a release again.';
         snapshot.active = state.active;
         snapshot.partial = state.partial;
         snapshot.savedCopies = state.entries.filter(rec => rec.complete).length;
         if (state.active) {
             const rec = state.entries.find(rec => rec.id === state.active);
             try {
-                const verified = await verifyFiles(rec);
+                const verified = await verifyFiles(rec,null,signal);
                 snapshot.activeBytes = verified.progress.totalBytes;
                 snapshot.totalFiles = verified.progress.totalFiles;
                 snapshot.ready = snapshot.activeReady = verified.ready;
@@ -248,35 +265,40 @@ async function inspect(state = null) {
                     snapshot.partial = state.partial || state.active;
                 }
             } catch(error) {
+                checkCanceled(signal);
                 snapshot.error = message(error);
                 snapshot.partial = state.partial || state.active;
             }
         }
         if (state.partial && state.partial !== state.active) {
             try {
-                snapshot.progress = (await verifyFiles(state.entries.find(rec => rec.id === state.partial))).progress;
+                snapshot.progress = (await verifyFiles(state.entries.find(rec => rec.id === state.partial),null,signal)).progress;
             } catch(error) {
+                checkCanceled(signal);
                 snapshot.error = snapshot.error || message(error);
             }
         } else if (state.partial && !snapshot.progress) {
             try {
-                snapshot.progress = (await verifyFiles(state.entries.find(rec => rec.id === state.partial))).progress;
+                snapshot.progress = (await verifyFiles(state.entries.find(rec => rec.id === state.partial),null,signal)).progress;
             } catch(error) {
+                checkCanceled(signal);
                 snapshot.error = snapshot.error || message(error);
             }
         }
         for (const rec of state.entries.filter(rec => rec.complete)) {
-            try { snapshot.savedBytes += (await cachedManifest(rec)).manifest.bytes; }
-            catch { /* corrupted manifest already fails readiness where active */ }
+            checkCanceled(signal);
+            try { snapshot.savedBytes += (await cachedManifest(rec,signal)).manifest.bytes; }
+            catch { checkCanceled(signal); /* corrupted manifest already fails readiness where active */ }
         }
     } catch(error) {
+        checkCanceled(signal);
         snapshot.error = message(error);
     }
     return snapshot;
 }
 function busyStatus() {
     return {...lastStatus,busy:!!job,...(job?.kind === 'save' ?
-        {partial:job.id,progress:job.progress} : {})};
+        {partial:job.id,progress:job.progress,hasStoredData:lastStatus.hasStoredData || !!job.progress} : {})};
 }
 async function status() {
     if (job) return busyStatus();
@@ -298,8 +320,11 @@ async function fetchFile(id, entry, signal) {
     return bytes;
 }
 
-async function save(id, emit) {
+async function save(id, expectedBytes, expectedManifestSha256, emit) {
     if (!isID(id)) fail('Invalid release id');
+    if (!Number.isSafeInteger(expectedBytes) || expectedBytes <= 0 || expectedBytes > MAX_TOTAL_BYTES)
+        fail('Invalid advertised release size');
+    if (!isID(expectedManifestSha256)) fail('Invalid advertised release manifest hash');
     if (job) fail('An offline operation is already running');
     const own = {kind:'save',id,controller:new AbortController(),progress:null};
     job = own;
@@ -307,7 +332,7 @@ async function save(id, emit) {
     const signal = own.controller.signal;
     try {
         let state = await readState();
-        lastStatus = await inspect(state); // prior copy remains usable during download
+        lastStatus = await inspect(state,signal); // prior copy remains usable during download
         checkCanceled(signal);
         let rec = state.entries.find(entry => entry.id === id);
         // Saving or repairing is an explicit online operation. Do not hide a
@@ -315,6 +340,10 @@ async function save(id, emit) {
         // cached manifest. Offline status verification requires no network.
         const fetched = await fetchManifest(id,signal);
         checkCanceled(signal);
+        if (fetched.manifest.bytes !== expectedBytes)
+            fail('Immutable release size differs from the advertised download. Check for updates before saving.');
+        if (fetched.hash !== expectedManifestSha256)
+            fail('Immutable release manifest differs from the advertised download. Check for updates before saving.');
         if (rec && rec.manifestHash !== fetched.hash)
             fail('Immutable release changed. Existing offline copy was kept.');
         const abandoned = state.partial && state.partial !== id &&
@@ -350,12 +379,13 @@ async function save(id, emit) {
         checkCanceled(signal);
         // Verify storage itself, not just the downloaded or previously read
         // buffers. A failed write/quota eviction never promotes partial work.
-        const checkedManifest = await cachedManifest(rec);
-        const finished = await verifyFiles(rec, checkedManifest.manifest);
+        const checkedManifest = await cachedManifest(rec,signal);
+        const finished = await verifyFiles(rec,checkedManifest.manifest,signal);
         checkCanceled(signal);
         if (!finished.ready) fail('Saved release failed verification. Retry while online.');
         state = {...state,entries:state.entries.map(entry =>
             entry.id === id ? {...entry,complete:true} : entry),active:id,partial:null};
+        own.committing = true; // cancellation can no longer reverse this atomic pointer write
         await writeState(state); // promotion is last and atomic
     } finally {
         if (job === own) job = null;
@@ -372,8 +402,7 @@ async function remove() {
         // saved copy. Only exact names in this app's namespace are removed.
         await caches.delete(META);
         for (const name of await caches.keys()) {
-            if (name.startsWith(RELEASE_PREFIX) && isID(name.slice(RELEASE_PREFIX.length)))
-                await caches.delete(name);
+            if (ownCache(name)) await caches.delete(name);
         }
         lastStatus = emptyStatus();
     } finally {
@@ -422,7 +451,10 @@ async function immutable(request,id,path) {
     catch { return unavailable(); }
 }
 async function navigation(request,url,path) {
-    try { return await fetch(request); }
+    // A genuine HTTP response (including 4xx or 5xx) remains authoritative.
+    // Only a transport exception can select the saved copy. Bypass HTTP cache
+    // here so an unsaved stale document is never mistaken for saved navigation.
+    try { return await fetch(request,{cache:'no-store'}); }
     catch {
         try {
             const state = await readState();
@@ -489,10 +521,13 @@ self.addEventListener('message',event => {
     event.waitUntil((async () => {
         let error;
         try {
-            if (action === 'save') await save(data.id, progress => {
+            if (action === 'save') await save(data.id, data.expectedBytes, data.expectedManifestSha256, progress => {
                 port.postMessage({schema:SCHEMA,type:'progress',...progress});
             });
-            else if (action === 'cancel' && job?.kind === 'save') job.controller.abort();
+            else if (action === 'cancel' && job?.kind === 'save') {
+                if (job.committing) fail('Offline copy is being committed; wait for completion');
+                job.controller.abort();
+            }
             else if (action === 'remove') await remove();
         } catch(cause) { error = message(cause); }
         const snapshot = await status();
