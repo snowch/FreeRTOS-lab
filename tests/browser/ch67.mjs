@@ -304,6 +304,11 @@ export async function runCh67Tests(browser,base) {
         assert.equal(badFree.status,2);assert.equal(badFree.error,99);assert.equal(rows(badFree,100).length,0);
         assert(!badFree.stdout.includes('Verified distinct free slots'));assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
 
+        await open(7,ch7[2],editDefines(baseline(7,ch7[2]),{QUEUE_DEPTH:1,CONSUMER_GAP:2,SEND_WAIT_TICKS:3}));
+        const pressure=baseline(7,ch7[2]),wrongConcurrentFinal=pressure.replace('lab_event(88, 0, xTaskGetTickCount(), remaining);','lab_event(88, 0, xTaskGetTickCount(), remaining + 1);');
+        assert.notEqual(wrongConcurrentFinal,pressure);await set(wrongConcurrentFinal);const badConcurrent=await run();
+        assert.equal(badConcurrent.status,1);assert.equal(rows(badConcurrent,100).length,1);assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
+
         // An actual C run can contain a marker without the expected evidence.
         // Derived summaries must mark it incomplete, never fabricate rows.
         await open(7,ch7[0],editDefines(baseline(7,ch7[0]),{THIRD_VALUE:73}));
