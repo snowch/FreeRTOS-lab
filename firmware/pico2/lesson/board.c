@@ -1,0 +1,88 @@
+/* Pico 2 USB console and bounded optional debugger trace. Neither program
+ * output nor time is synthesized here. No printf is called in a trace hook
+ * or tick ISR. Build-only; physical execution has not been verified. */
+#include <stdint.h>
+#include "pico/stdlib.h"
+#include "pico/stdio_usb.h"
+#include "pico/binary_info.h"
+#include "hardware/clocks.h"
+#include "hardware/sync.h"
+
+#ifdef LAB_ACTUAL
+bi_decl(bi_program_description("FreeRTOS Lab actual single-core kernel lesson"));
+#else
+bi_decl(bi_program_description("FreeRTOS Lab standalone C conceptual model"));
+#endif
+
+#define TRACE_CAPACITY 4096u
+struct lab_record { unsigned kind, id, a, b; };
+/* Debugger-readable; no automatic dumping into the learner console. */
+volatile struct lab_record lab_trace[TRACE_CAPACITY];
+volatile unsigned lab_trace_count, lab_trace_dropped, lab_trace_sealed, lab_assert_line;
+static unsigned lab_terminal;
+
+static void emit(unsigned kind, unsigned id, unsigned a, unsigned b)
+{
+    /* Single core. Preserve interrupt state when entered by either a task
+       or an ISR, and do bounded work; do not allocate or touch USB here. */
+    uint32_t irq = save_and_disable_interrupts();
+    if (!lab_terminal && (!lab_trace_sealed || kind == 99 || kind == 100)) {
+        if (lab_trace_count < TRACE_CAPACITY) {
+            unsigned i = lab_trace_count++;
+            lab_trace[i] = (struct lab_record){kind, id, a, b};
+        } else {
+            ++lab_trace_dropped;
+        }
+        if (kind == 90) lab_trace_sealed = 1;
+        if (kind == 100 || kind == 99) lab_terminal = 1;
+    }
+    restore_interrupts(irq);
+}
+
+void lab_trace_seal(unsigned tick) { emit(90, 0, tick, 0); }
+
+void lab_assert(unsigned line)
+{
+    lab_assert_line = line;
+    emit(99, 0, line, 0);
+    /* An assertion may occur in ISR or while USB locks are held. Do not
+       attempt blocking output; inspect lab_assert_line using a debugger. */
+    save_and_disable_interrupts();
+    for (;;) tight_loop_contents();
+}
+
+void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b)
+{
+    if (kind == 1 || kind == 41 || kind == 42 || kind == 90) lab_assert(1002);
+    emit(kind, id, a, b);
+}
+
+#ifdef LAB_ACTUAL
+unsigned lab_system_clock_hz(void) { return clock_get_hz(clk_sys); }
+void lab_assert_failed(unsigned line) { lab_assert(line); }
+void lab_switch(const void *tcb, unsigned tick, unsigned priority)
+{ emit(1, (unsigned)(uintptr_t)tcb, tick, priority); }
+void lab_create(const void *tcb, unsigned tick, unsigned priority)
+{ emit(42, (unsigned)(uintptr_t)tcb, tick, priority); }
+void lab_delete(const void *tcb, unsigned tick, unsigned priority)
+{ emit(41, (unsigned)(uintptr_t)tcb, tick, priority); }
+#endif
+
+int lesson_main(void);
+int main(void)
+{
+    stdio_init_all();
+    /* Give the host a chance to open the USB CDC serial port before the
+       finite lesson begins. This is before scheduler start/model timing.
+       No external hardware or wiring is required. */
+    absolute_time_t deadline = make_timeout_time_ms(15000);
+    while (!stdio_usb_connected() && !time_reached(deadline)) {
+        /* Before the scheduler starts, don't use an SDK RTOS-aware sleep. */
+        busy_wait_ms(20);
+    }
+    (void)lesson_main();
+    /* Standalone model main returns. Keep USB alive afterwards. For an
+       actual lesson the scheduler normally never returns to this wrapper. */
+    stdio_flush();
+    for (;;) tight_loop_contents();
+}
