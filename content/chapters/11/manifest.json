@@ -1,0 +1,163 @@
+{
+  "chapter": 11,
+  "title": "Notifications and events",
+  "provenance": "Original FreeRTOS Lab C programs, explanations, experiments and assessments. Task notification APIs and pending/value semantics reference FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/task.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c . Event group semantics reference https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/event_groups.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/event_groups.c (especially matching waiters, accumulated clear mask, wait return and timeout path). All experiments use task-context API calls on the actual pinned FreeRTOS single-core browser profile; console text and optional observation records are produced by executing C, not predictions. Task-state samples and event group bits are discrete observations, not continuous kernel state or physical measurements. Board builds use the independently fixed Pico 2 profile. Physical execution and timing are unverified. No interrupt-context or software-timer API is demonstrated here.",
+  "lessons": [
+    {
+      "id": "notification-burst-count",
+      "title": "Count signals to one task",
+      "goal": "Send three signals to one task. Change `CLEAR_COUNT_ON_EXIT` from 1 to 0 to consume one count at a time.",
+      "firstRun": "Build & run. Compare the four Take lines: a positive return reports the pending count before it is consumed.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["binary-semaphore-signal", "counting-semaphore-permits", "queue-backpressure-and-loss"],
+      "objectives": [
+        "Use checked task notification gives and four bounded takes to observe an accumulated count and timeout.",
+        "Explain the difference between clearing the whole count and decrementing one, without summing pre-decrement return values.",
+        "Choose a count, latched signal or queued message for a one-to-one event-delivery problem."
+      ],
+      "context": "Imagine a task maintaining a tally of completed units of work. A different task can notify it directly using its task handle, without creating a separate queue or semaphore. Receiver has higher priority, but deliberately delays to tick 3. Sender makes a burst of three actual xTaskNotifyGive calls at tick 1 while Receiver is delayed. When Receiver resumes, it makes four calls to ulTaskNotifyTake with a one-tick wait budget. A higher-priority Reporter samples Receiver at tick 2, then prints the completed records at tick 8. Receiver's first wake-up comes from its ordinary delay, not the notification.",
+      "definitions": [
+        {"term": "Task notification", "meaning": "A notification associated with a particular task. This example uses the default notification slot, which has a value (a 32-bit unsigned integer) and notification state. Sending requires the recipient's task handle."},
+        {"term": "Pending count", "meaning": "In this use each xTaskNotifyGive increments the recipient's notification value. ulTaskNotifyTake can wait for a nonzero value and returns the value before clearing or decrementing it."},
+        {"term": "Burst", "meaning": "Several signals sent in quick succession, here before the recipient makes any takes."},
+        {"term": "Consume", "meaning": "After a nonzero take, the clear-on-exit argument selects clearing the count to zero or decrementing it by one. Clearing can handle the whole accumulated batch; decrementing handles one occurrence at a time."},
+        {"term": "Zero return", "meaning": "No positive count was obtained by that take. In this experiment the bounded wait expires and the result is zero."}
+      ],
+      "source": "notification-burst-count.c",
+      "scenario": "ch11-notification-burst-count",
+      "events": "notifications",
+      "taskLabels": {"0": "Idle", "1": "Receiver", "2": "Sender", "3": "Reporter"},
+      "prediction": "Start with BURST_COUNT = 3 and CLEAR_COUNT_ON_EXIT = 1. Receiver has not started taking notifications when Sender gives three times. What value will the first take return? What remains available to the other three takes?",
+      "run": "Build & run. In sender, find the checked xTaskNotifyGive call with Receiver's handle. In receiver, find the four calls to ulTaskNotifyTake; its first argument is the clear-or-decrement choice, and the second is a wait budget in ticks. The application records actual API values and call/return ticks before reporting. Read Console first; no notification count is invented by the browser.",
+      "inspect": "Compare the three Give lines with Take 1 through Take 4. In the starter Take 1 returns at tick 3 and the others return zero at ticks 4, 5 and 6. Reporter's Observer tick 2 line shows Receiver Blocked in its ordinary delay. In the optional Trace, timeline and metrics compare actual API call and return records and the policy. These returned values do not show the notification value continuously.",
+      "edit": "Change only #define CLEAR_COUNT_ON_EXIT 1 to #define CLEAR_COUNT_ON_EXIT 0. Predict all four returned counts and the ticks at which the takes finish. Build & run and compare Successful takes and zero returns.",
+      "interpret": "The starter's first take returns count 3 and clears it; the next three takes find no new count and time out. With a zero clear flag the returned counts are 3, 2, 1, then 0. The first three edited takes all finish at tick 3, each decrementing one pending count; only the last waits to tick 4. The numbers 3, 2 and 1 are successive counts before each decrement, not six occurrences. This use is different from the Chapter 9 binary semaphore that rejects a give when its single token is already available. There is still a finite 32-bit notification value; do not assume an unlimited lossless signal count. These actual browser observations are not physical Pico 2 timing measurements.",
+      "exercise": "Reset to starter and change BURST_COUNT from 3 to 1. Build & run in clear mode, then set CLEAR_COUNT_ON_EXIT to 0 and run again. Explain why the four returned values agree with only one pending signal.",
+      "hint": "Look at the initial count available after the burst, and how each successful take changes the count. A take need not wait if a count is already nonzero.",
+      "assessment": {
+        "prompt": "Three task notifications arrive before the receiver takes with decrement-on-exit. Its first two positive return values are 3 and 2. How many individual occurrences has it consumed? What if each occurrence must carry its own reading value?",
+        "answer": "Two occurrences: each successful decrement consumes only one. The previous-count values are not separate numbers of arrivals to add. For distinct reading payloads, choose a queue or another explicit bounded message protocol and handle capacity and delivery."
+      },
+      "transfer": "Reset to starter and set BURST_COUNT to 4. Run with CLEAR_COUNT_ON_EXIT = 1, then = 0. Compare whether all four takes obtain positive returns. For a single known consumer, choose notification counting to represent accumulated occurrences; a binary latched signal may suffice if only 'work changed' matters; use a queue when each occurrence must carry distinct data. Explain what capacity or overflow handling each choice needs."
+    },
+    {
+      "id": "notification-bit-flags",
+      "title": "Notify a task with named flags",
+      "goal": "Send two kinds of signals as bits in one task's notification value. Change `CLEAR_MASK` from 3 to 1.",
+      "firstRun": "Build & run. Compare the first and third Wait masks; notice that the second Wait gets no new notification.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["notification-burst-count"],
+      "objectives": [
+        "Observe how set-bits notifications combine named bits, without counting duplicate sets.",
+        "Compare actual successful values with a timeout even when part of an earlier value remains stored.",
+        "Distinguish notification pending state from a saved value and choose which bits to clear after receipt."
+      ],
+      "context": "One receiver needs alerts for a sample and for status. Each alert is represented by a bit: SAMPLE is the value 1 and STATUS is 2. Sender sets SAMPLE twice and STATUS once at tick 1 while Receiver deliberately delays until tick 3. It sends another SAMPLE notification at tick 6. Receiver waits three times with a two-tick budget per call. This time the same notification slot is used for bits, not the count protocol of the previous program. A Reporter measures actual outcomes after both tasks finish.",
+      "definitions": [
+        {"term": "Bit mask", "meaning": "An integer identifying selected bits. In this program bit 0 has value 1 (SAMPLE), bit 1 value 2 (STATUS); mask 3 represents both. The C expression value & SAMPLE_BIT tests whether SAMPLE is set."},
+        {"term": "Bitwise OR", "meaning": "The C operator | combines set bits. 1 | 2 is 3, but 1 | 1 is still 1. xTaskNotify with eSetBits ORs the offered bits into the recipient's notification value."},
+        {"term": "Pending notification state", "meaning": "Whether a notification has arrived and has not yet been received by the wait API. It is separate from the value's stored bits; a previously retained bit does not itself mean a new notification is pending."},
+        {"term": "Clear-on-exit mask", "meaning": "Which stored bits xTaskNotifyWait clears on successful receipt. The output value reports the received snapshot before those clears. This example requests no clear-on-entry."},
+        {"term": "Coalescing", "meaning": "Several sets of the same bit can leave only that one bit set. A set bit represents a named condition or alert, not the number of times it was set."}
+      ],
+      "source": "notification-bit-flags.c",
+      "scenario": "ch11-notification-bit-flags",
+      "events": "notifications",
+      "taskLabels": {"0": "Idle", "1": "Receiver", "2": "Sender", "3": "Reporter"},
+      "prediction": "Begin with CLEAR_MASK = 3 and SAMPLE_REPEAT = 2. What union of bits should Wait 1 receive? If both bits are cleared on successful receipt, what will Wait 2 do before the next set at tick 6? Which flags should Wait 3 receive?",
+      "run": "Build & run. In set_bits find xTaskNotify(receiver_handle, bits, eSetBits) and its checked status. In receiver find xTaskNotifyWait(0, CLEAR_MASK, &value, 2). The program tests the return status and only decodes value when the wait succeeds. It ignores the output argument as a new notification on timeout. The Console prints all offers, waits and decoded flags.",
+      "inspect": "Find Wait 1's received mask 3 and both decoded flags. Wait 2 starts at 3 and fails at 5. Wait 3 starts at 5 and returns a mask at 6 after another actual notification. Compare Set 1 and Set 2: both offer mask 1, but the first received value contains only one SAMPLE bit. The optional Trace shows genuine call/return status and successful value records, not a reconstructed pending flag. State samples at ticks 2 and 4 both show a blocked receiver, but the source explains two different reasons for blocking.",
+      "edit": "Change only #define CLEAR_MASK 3 to #define CLEAR_MASK 1. Build & run. Compare Wait 2's timeout and the mask and STATUS flag returned by Wait 3.",
+      "interpret": "The first union is 1 | 1 | 2 = 3. In the starter a successful receive clears both bits, so the next SAMPLE notification at tick 6 gives mask 1. With CLEAR_MASK = 1, the first successful receipt clears SAMPLE but retains STATUS in the stored value; nevertheless Wait 2 still times out, since no new notification is pending. When SAMPLE is newly set at tick 6, it is ORed with the retained STATUS, giving mask 3. A retained bit is not a second notification, and a repeated set of SAMPLE is not a reliable occurrence count. This experiment records returned values and status rather than reconstructing hidden notification state. Results are for the actual emulated kernel; physical board timing remains unverified.",
+      "exercise": "Reset to starter and set CLEAR_MASK to 0. Predict masks for Wait 1 and Wait 3, and whether Wait 2 succeeds. Build & run and explain why retaining both stored bits does not produce a new notification.",
+      "hint": "xTaskNotifyWait tests whether a notification is pending, not merely whether the value is nonzero. The successful call can leave bits stored while consuming the pending notification.",
+      "assessment": {
+        "prompt": "An earlier successful notification left STATUS set. No sender has notified the task since then. Will the next xTaskNotifyWait automatically succeed just because the stored STATUS bit is one? Does repeating SAMPLE twice preserve an occurrence count?",
+        "answer": "No: the stored bit is separate from notification pending state. With no new notification, the wait can block and time out. Repeating the same bit leaves the bit set once. Use a counting protocol for repeated occurrences or a queue for distinct messages."
+      },
+      "transfer": "Reset to starter and change SAMPLE_REPEAT from 2 to 1. Build & run and compare the first received mask and the actual number of Set lines. Explain why sending one fewer early SAMPLE notification produces the same union. Choose bit flags for one recipient that needs named conditions, counting for an occurrence tally, and a queue for per-event payloads."
+    },
+    {
+      "id": "event-group-any-or-all",
+      "title": "Wait for any or all shared conditions",
+      "goal": "Wait on two flags in one shared event group. Change `WAIT_ALL` from 1 to 0.",
+      "firstRun": "Build & run. Compare the Wait return tick and mask, then look at the final group bits.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["notification-bit-flags"],
+      "objectives": [
+        "Use the actual event group wait with an all-bits or any-bit condition and a finite wait budget.",
+        "Interpret the returned flags by testing the requested condition, including a partial timeout snapshot.",
+        "Distinguish an offered set mask, returned wait snapshot and later group-bit sample."
+      ],
+      "context": "A worker may need a sample, storage to be ready, or both. Unlike a task notification directed to one recipient, an event group is a shared kernel object that multiple tasks can use. This group starts empty. Waiter begins waiting at tick 0. Setter sets SAMPLE at tick 2, repeats it at 3, and sets STORAGE_READY at 4. A priority-4 Observer samples Waiter's task state and group flags at ticks 1 and 6, then reports the actual recorded values. No physical sample or storage device is connected.",
+      "definitions": [
+        {"term": "Event group", "meaning": "A shared FreeRTOS object holding a set of event bits. Here xEventGroupCreate creates an initially clear group. xEventGroupSetBits sets selected bits; setting an already-set bit does not increase a count. This lesson uses only two low application bits, not the reserved kernel control bits."},
+        {"term": "Wanted mask", "meaning": "The flags this particular wait tests: BIT_SAMPLE | BIT_STORAGE_READY, or mask 3. It does not supply application payload data."},
+        {"term": "Any / all", "meaning": "Any means at least one wanted bit is set; all means every wanted bit is set. xEventGroupWaitBits selects the condition with its wait-for-all argument."},
+        {"term": "Clear on success", "meaning": "If requested and the wait condition is met, clear the wanted bits as part of the wait protocol. The wait returns the observed mask before that clear; a return mask is not a pdPASS result."},
+        {"term": "Timeout snapshot", "meaning": "When the wait budget expires without satisfying the requested condition, the returned mask can contain some or none of the wanted bits. Test the actual condition with the returned mask instead of assuming the value must be zero."},
+        {"term": "Sampled group bits", "meaning": "The group mask returned by a separate xEventGroupGetBits query. It can differ from an earlier wait snapshot."}
+      ],
+      "source": "event-group-any-or-all.c",
+      "scenario": "ch11-event-group-any-or-all",
+      "events": "event-group",
+      "taskLabels": {"0": "Idle", "1": "Waiter", "2": "Setter", "3": "Observer"},
+      "prediction": "Start with WAIT_ALL = 1, CLEAR_ON_EXIT = 1 and WAIT_TICKS = 5. Waiter requests mask 3. At tick 2 only SAMPLE is set. Is the all condition satisfied? What must happen before Waiter finishes, and what group bits should remain after the final set?",
+      "run": "Build & run. In waiter locate the actual xEventGroupWaitBits call. The code tests its returned bits using & with the wanted mask and the chosen any/all condition, rather than comparing the return to pdPASS. In set_bits find the actual xEventGroupSetBits return and later xEventGroupGetBits sample. Read Console.",
+      "inspect": "Compare the Wait call/return ticks and mask with the three Set lines and Final group bits. At tick 1 the Observer samples Waiter Blocked and group bits 0. The optional Trace shows actual returned masks, separate later sampled group masks and task-state observations. The setter may be preempted by an unblocked waiter before it records its own return; do not assume its returned or sampled mask is exactly the offered mask.",
+      "edit": "Change only #define WAIT_ALL 1 to #define WAIT_ALL 0. Predict when the wanted condition becomes true, the returned mask and the final group flags after the other sets. Build & run and compare the actual observation.",
+      "interpret": "The starter needs both wanted bits; the repeated SAMPLE set at tick 3 still leaves only SAMPLE, then STORAGE_READY at tick 4 satisfies the all condition. Waiter returns mask 3 at 4, and both wanted bits are cleared; final group bits are 0. In any mode Waiter finishes at tick 2 with mask 1, then the later sets at 3 and 4 remain visible: final group bits are 3. These are discrete API observations and fixed actual kernel scheduling, not continuous group state or measured hardware timing. A notification goes to a known task's own slot; an event group can represent conditions shared by different tasks.",
+      "exercise": "Reset to starter and shorten WAIT_TICKS from 5 to 3, leaving WAIT_ALL = 1. Predict whether both conditions can arrive before the wait ends. Build & run: inspect the returned partial mask, whether the requested condition is met, and the final group bits. The later STORAGE_READY set cannot retrospectively turn the earlier wait into a match.",
+      "hint": "In all mode the expression (snapshot & requested) == requested must be true. The return may include only one wanted bit. The clear-on-exit action is for a satisfied condition, not merely a nonzero mask.",
+      "assessment": {
+        "prompt": "A task waits for all of mask 3 and receives mask 1 after its bounded wait. Did it satisfy the condition? Would mask 1 satisfy an any-wait? Why can a later xEventGroupGetBits sample differ from that returned mask?",
+        "answer": "Mask 1 does not contain both wanted bits but satisfies the any condition. A successful wait can clear requested bits, and other tasks can change flags before a later sample. Check the actual wanted condition against the returned mask, not the later sample or a boolean status convention."
+      },
+      "transfer": "Reset to starter and change CLEAR_ON_EXIT from 1 to 0 while leaving WAIT_ALL = 1. Build & run and compare the returned wait mask and the final sampled group bits. Explain why seeing those bits remain set does not imply another setter call. Choose an any-wait for a worker able to act on either flag and an all-wait if it requires both."
+    },
+    {
+      "id": "event-group-shared-flags",
+      "title": "One shared flag, two waiting tasks",
+      "goal": "See one event-group set release two waiting tasks. Change `CLEAR_ON_EXIT` from 1 to 0.",
+      "firstRun": "Build & run. Both first waits return the SAMPLE bit; compare High Wait 2 and the one Set line.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["event-group-any-or-all", "notification-burst-count", "shorten-mutex-hold"],
+      "objectives": [
+        "Observe both actual waiters returning a matching mask from one shared set, even when the group then clears.",
+        "Distinguish a newly satisfied condition from a retained flag that makes a later wait return immediately.",
+        "Select appropriate synchronization and data-transfer mechanisms using observed evidence from Chapters 7–11."
+      ],
+      "context": "Two monitor tasks both want to react to an available SAMPLE condition. They do not share a mutable reading or consume an item. High and Low start waiting for the same event-group bit at tick 0. A lower-priority Setter sets it once at tick 2. Both initial waits can match that set. High then delays one tick and waits again for up to two ticks; Low does no further waits. An Observer samples both task states and the group at tick 1, then reports at tick 7 once everyone has finished. The optional second setter call lets you compare a newly set flag with a retained one.",
+      "definitions": [
+        {"term": "Shared flag", "meaning": "A bit held in a group that multiple tasks can wait on. It is a condition, not an item or a permit assigned exclusively to one taker."},
+        {"term": "Matching waiters", "meaning": "Tasks whose wanted conditions are met. In the pinned kernel, setting bits checks the waiting tasks against the group mask, records a clear mask for all matching clear-on-exit waits, and applies those clears after the matching checks. This lets several waiters match one set."},
+        {"term": "Retained flag", "meaning": "A bit left set when a successful wait does not request clearing it. A later wait may immediately match that already-set bit even without a new set call."},
+        {"term": "Matching snapshot", "meaning": "The flags returned to a waiter for evaluating its condition. A set bit in a returned snapshot does not guarantee the group's current mask is still set."}
+      ],
+      "source": "event-group-shared-flags.c",
+      "scenario": "ch11-event-group-shared-flags",
+      "events": "event-group",
+      "taskLabels": {"0": "Idle", "1": "High", "2": "Low", "3": "Setter", "4": "Observer"},
+      "prediction": "Start with CLEAR_ON_EXIT = 1 and SECOND_SET_TICK = 0 (disabled). Both tasks wait for SAMPLE. Does one set allow only the first selected task to match, or both? What will High's later wait find if the bit was cleared?",
+      "run": "Build & run. Follow wait_for_sample and set_sample: both tasks use xEventGroupWaitBits with the same group and mask 1, and Setter calls xEventGroupSetBits once. Each wait tests the returned flags rather than assuming a new event. The Observer checks completion before printing actual snapshots, call/return ticks and group bits.",
+      "inspect": "Find the Observer at tick 1, both tasks Blocked and group bits 0. Compare High Wait 1 and Low Wait 1: their returned masks each include SAMPLE. Compare High Wait 2 and Setter calls. In the optional Trace, use actual call/return records, state samples and kernel switch-in hooks to explore the same-tick handoff. A returned mask is not proof the group's current bit is still set, and a matching condition is not a consumed exclusive permit.",
+      "edit": "Change only #define CLEAR_ON_EXIT 1 to #define CLEAR_ON_EXIT 0. Build & run. Compare the number of Setter calls, High Wait 2's elapsed wait and the final group bits.",
+      "interpret": "In the starter, both initial wait calls return mask 1 at tick 2 from one set; the pinned xEventGroupSetBits implementation evaluates all matching waiters and collects requested clears before clearing the group. High's second wait starts at 3 and returns mask 0 with condition not met at 5. With clearing disabled, both initial waits still match at 2, but High's second wait matches immediately at 3 because the bit remains set. The setter count is still one; there has been no new event. A queue item, by contrast, can be removed successfully only once, and a semaphore permit is consumed by a successful take. Event group flags do not guarantee that later waits see every transient event or know how many times it was set. This is actual FreeRTOS on the fixed browser profile, without a physical input or hardware timing measurement.",
+      "exercise": "Reset to starter and set SECOND_SET_TICK from 0 to 4. Run with CLEAR_ON_EXIT = 1: compare High Wait 2 with the original timeout. Then change CLEAR_ON_EXIT to 0 and run again. Explain why in this last run the second match happens before the second Set line's tick.",
+      "hint": "The event group tests shared conditions. Both initially waiting tasks can match a set before the kernel clears the requested mask; clearing affects later waits, not those already given a matched snapshot.",
+      "assessment": {
+        "prompt": "Synchronization milestone: design a monitor with two producers, two tasks reacting to readiness, a shared count and checksum, and a high-priority service request with a deadline. Choose (1) protection and a short owning interval for the record, (2) a bounded exchange for distinct readings including buffer lifetime and failure handling, (3) a mechanism for one consumer tallying repeated completions, and (4) a mechanism for both already-waiting tasks observing a shared readiness flag. For each choice cite an observed result from Chapters 7–11. Explain why a zero-tick response is not zero physical latency.",
+        "answer": "A strong design protects both record fields with a same-owner mutex and keeps independent preparation outside it (the Chapter 10 shortened lock preserves count 5/checksum 10 while reducing High's wait). A bounded queue copies reading values, or transfers buffer ownership through checked free/ready queues; failed sends/receives and lifetime must be handled (Chapter 7 finite capacity/timeout and pool restoration). A notification count suits one known recipient: Chapter 11 decrement returns successive pre-decrement counts 3, 2, 1, not six occurrences. A shared event group suits a readiness condition that both already-waiting tasks can match: one set yields two initial mask-1 returns here; no-clear later match is not another event. For a real per-consumer event record, define a separate delivery protocol. The actual captured ticks are coarse emulated checkpoints, not physical scheduling, USB or CPU latency; more evidence on the intended hardware is needed for a deadline guarantee."
+      },
+      "transfer": "Imagine one task checks a storage status and another updates a display when a shared sample-ready condition arrives. Explain when both may simply inspect that shared flag. If each instead needs to process every sample exactly once, design bounded separate per-recipient delivery or explicit shared-data ownership and acknowledgements; a sticky flag is not a reliable occurrence count. Contrast that with a two-consumer queue (one receive removes an item), counting semaphore permits, and one-to-one task notifications."
+    }
+  ]
+}
