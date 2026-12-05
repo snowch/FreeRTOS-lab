@@ -2,6 +2,7 @@
 // graph. They do not replace browser execution/board build or integrity tests.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {resolve,join} from 'node:path';
 import {verifyStage,pinDocument} from '../../tools/build-offline.mjs';
 import {verifyLearnerGraph,verifyDocumentNetwork,verifyStylesheet} from '../../tools/verify-offline-graph.mjs';
@@ -54,6 +55,24 @@ await bad('assets/manifest.json',m=>{m.profiles['freertos-browser'].objects=m.pr
 await bad('assets/manifest.json',m=>{assert(m.profiles['freertos-browser'].objects.includes('event_groups.o'));m.profiles['freertos-browser'].objects=m.profiles['freertos-browser'].objects.filter(n=>n!=='event_groups.o');},/incomplete fixed profile/);
 await bad('assets/manifest.json',m=>{const p=m.profiles['freertos-preemptive-200hz'];assert(p.objects.some(n=>n.endsWith('/event_groups.o')));p.objects=p.objects.filter(n=>!n.endsWith('/event_groups.o'));},/incomplete fixed profile/);
 await bad('assets/sources.json',m=>{assert(Object.hasOwn(m,'/kernel112/include/event_groups.h'));delete m['/kernel112/include/event_groups.h'];},/missing source\/config/);
+const timer1='freertos-timers-daemon-1-100hz',timer3='freertos-timers-daemon-3-100hz';
+for(const id of [timer1,timer3]){
+  await bad('assets/manifest.json',m=>{const p=m.profiles[id];assert(p.objects.some(n=>n.endsWith('/timers.o')));p.objects=p.objects.filter(n=>!n.endsWith('/timers.o'));},/incomplete fixed profile/);
+  await bad('assets/manifest.json',m=>{delete m.assets[m.profiles[id].objects.find(n=>n.endsWith('/timers.o'))];},/missing runtime dependency/);
+  await bad('assets/manifest.json',m=>{m.profiles[id].timerQueueLength=4;},/timer profile metadata mismatch/);
+}
+await bad('assets/sources.json',m=>{assert(Object.hasOwn(m,'/kernel112/include/timers.h'));delete m['/kernel112/include/timers.h'];},/missing source\/config/);
+await bad('assets/manifest.json',m=>{m.profiles['freertos-browser'].timersEnabled=true;},/timer profile metadata mismatch/);
+await bad('assets/manifest.json',m=>{m.scenarioProfiles['ch13-timer-callback-under-load']=[timer3,timer1];},/scenario\/profile mismatch/);
+await bad('assets/manifest.json',m=>{m.scenarioProfiles['ch1-first-run'].push(timer1);},/scenario\/profile mismatch/);
+// Even internally consistent digests cannot silently alter the qualified
+// preset's semantic configuration.
+const alteredManifest=await asJson('assets/manifest.json'),alteredSources=await asJson('assets/sources.json');
+const timerConfig=alteredManifest.profiles[timer1].configPath;
+assert.match(alteredSources[timerConfig],/^#define configTIMER_QUEUE_LENGTH 3$/m);
+alteredSources[timerConfig]=alteredSources[timerConfig].replace(/^#define configTIMER_QUEUE_LENGTH 3$/m,'#define configTIMER_QUEUE_LENGTH 9');
+alteredManifest.profiles[timer1].configSha256=createHash('sha256').update(alteredSources[timerConfig]).digest('hex');
+await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(alteredManifest))],['assets/sources.json',Buffer.from(JSON.stringify(alteredSources))]])}),/timer profile configuration mismatch/);
 await bad('assets/manifest.json',m=>{m.profiles['freertos-preemptive-200hz'].setupPaths=m.profiles['freertos-preemptive-200hz'].setupPaths.filter(n=>n!=='/support.c');},/incomplete fixed profile/);
 await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles.actual.runtime];},/missing runtime dependency/);
 await bad('assets/sources.json',m=>{delete m['/'+first.scenario+'.c'];},/missing source\/config/);

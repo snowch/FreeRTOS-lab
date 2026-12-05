@@ -86,7 +86,10 @@ if not re.search(r'^\s+U lesson_main$', symbols, re.MULTILINE):
 for symbol in ('vTaskStartScheduler', 'xTaskCreate', 'xTaskGetTickCount', 'xPortStartScheduler',
                'uxTaskPriorityGet', 'uxTaskBasePriorityGet', 'ulTaskGenericNotifyTake',
                'xTaskGenericNotifyWait', 'xTaskGenericNotify', 'xEventGroupCreate',
-               'xEventGroupWaitBits', 'xEventGroupSetBits', 'xEventGroupClearBits'):
+               'xEventGroupWaitBits', 'xEventGroupSetBits', 'xEventGroupClearBits',
+               'xTaskGetTickCountFromISR', 'vTaskGenericNotifyGiveFromISR', 'xQueueGenericSendFromISR',
+               'xTimerCreate', 'xTimerGenericCommandFromTask', 'xTimerIsTimerActive',
+               'pvTimerGetTimerID', 'xTimerGetTimerDaemonTaskHandle'):
     present = bool(re.search(r'^[0-9a-f]+ [Tt] ' + symbol + r'$', symbols, re.MULTILINE))
     if present != (profile == 'actual'):
         raise ValueError(f'Wrong kernel/profile identity: {symbol}')

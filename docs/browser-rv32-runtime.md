@@ -892,3 +892,166 @@ outside the qualified TinyCC subset may compile incorrectly or fail
 truthfully; the lesson must not simulate missing kernel behavior.
 This is local runtime qualification pending exact chapter integration,
 independent review, CI and public/offline verification.
+
+### Chapters 10–11 public acceptance and observed compiler limitation
+
+The exact merged public tree for #27 / PR #28 is
+`d0cbcb29beb6595b78030ecc209a085a22e34371` (production run
+[47544477493](https://github.com/snowch/FreeRTOS-lab/actions/runs/47544477493)).
+An independent public Offline save and four fresh unvisited edited
+priority, notification and shared-event lessons executed against the actual
+kernel with no external dependency or successful network response after
+browser offline. Matching four browser-built physical-target UF2s passed
+independent pinned picotool conversion. No physical board data.
+
+A narrow TinyCC code-generation limitation was observed during the Ch10
+lesson's development: the false branch of
+`if (tag == 1 && !WORK_INSIDE_LOCK)` with fixed macro
+`WORK_INSIDE_LOCK=1` emitted zero illegal instruction words
+(at update_job+0x48 in that investigated ELF), actual emulator error 2
+(illegal instruction, not a kernel assertion). The equivalent separate
+nested conditions in the reviewed starter were compiled and executed
+successfully. This is an observed limitation of that specific constant
+condition/code arrangement, **not** proof that logical conjunction in
+general is unsupported. Do not claim arbitrary C compiler conformance;
+check source changes with actual build/run and expose failures honestly.
+
+## Chapters 12–13 actual tick-hook and software timer qualification (#29)
+
+This local qualification retains the exact kernel V11.2.0 revision
+`0adc196d4bd52a2d91102b525b0aafc1e14a2386`. It does not emulate an
+RP2350 GPIO edge or other external device. Actual browser timer interrupt
+context is established in the pinned
+[RISC-V trap handler](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V/portASM.S#L350-L366):
+machine timer trap 0x80000007 advances the compare value, calls
+xTaskIncrementTick, and switches only when its return requests it.
+[tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L4880-L4920)
+invokes vApplicationTickHook before checking the pending yield.
+The actual [notify FromISR implementation](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L8209-L8333)
+and [queue send FromISR implementation](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1160-L1327)
+set that decision when they unblock a higher-priority task. No second
+yield/context switch is called from this tick hook; a generic external
+ISR must follow its own port-specific yield contract.
+
+All previous actual profiles still have configUSE_TIMERS=0. The exact
+configuration SHA-256 and every linked object descriptor/hash for those
+four profiles, and the standalone model, were independently compared
+against the previous generated publication and are unchanged. The two
+new immutable, separately compiled actual profiles are
+`freertos-timers-daemon-1-100hz` and
+`freertos-timers-daemon-3-100hz`: same preemptive, time-slicing 100 Hz,
+single-core target with configUSE_TIMERS=1, daemon priority 1 or 3,
+command queue length 3, timer task stack 256 words. Each compiles the
+real pinned [timers.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/timers.c)
+as timers.o and a matching set including tasks.o (which creates the
+actual daemon). The previous profiles do not link timers.o; model remains
+kernel-free. The new timer profile config SHA-256s before chapter
+integration are respectively
+`40c10fd9d3c0255e9dea38b1f9d9132eb762211be87046b9c7c0db7b7775238f`,
+`bc3fe19d4fe11e8981b026049f04ecd1c77a989bc809afe7443c49599baa88a4`.
+The matching timers.o SHA-256s are
+`6e5ea1eac4d93052abc90391887eac3135c201c35712056fd2b2f707545fbbb5`,
+`7b8a43658b1816c928cad6660cdcbd384c8be56a8ab0a4c35f02ad873e85235b`.
+The generated pre-chapter manifest SHA-256 was
+`b275924014bdfa95443b355bb3f5b15fe512fea58381ff3b3e673c25da863b86`;
+the integrated manifest will also bind new lesson sources. The mode token
+remains freertos-browser, while the first allowed fixed preset is the
+lesson default (timer lessons never silently fall back to the timer-off
+configuration). Worker, workbench, source bundle, generator and offline
+graph validate exact scenario/profile mapping independently. The internal
+timer_probe is a qualification scenario, not a learner route.
+
+Reproduce independent actual probes, separate from authored lessons:
+
+```sh
+bash tools/prepare-browser-runtime.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+# In a separate terminal (optionally set PLAYWRIGHT_EXECUTABLE):
+PROBE_BOARD_EVIDENCE=/tmp/lab-ch1213-board node tests/runtime-probes/ch1213/run.mjs http://127.0.0.1:8000/
+tests/native/run.sh
+```
+
+The actual worker runner verifies exact source, manifest, config, build
+and separate ELF identities, real console and application/kernel records,
+bounded step count, and independently expected outcomes. Local proof
+includes **21 genuine browser executions with 21 distinct ELF hashes**,
+all below the step limit (98,471–188,864 steps), plus rejected invalid
+timer-profile selections. Observed default IRQ transitions:
+- One authored input request at actual tick-hook tick2 notifies the
+  p3 waiting task while p2 background is running: real higher-priority
+  wake flag1 and actual worker switch and return at2. With p1 worker
+  same notification returns at6 after p2 background finishes, wake flag0.
+  Moving injection to4 or background finish to4 changes actual return.
+  Neither hook checkpoint nor Ready is an invented continuous IRQ trace.
+- Single hook bounded by-value queue burst: depths1/2/3 and burst2/3
+  produce actual full failures and matching ordered received payloads
+  with genuine finite receive waits. First wait budget3 when injection
+  is at2 yields actual wake flag1 from blocked worker. **Equality
+  boundary:** when first budget2 ends at injection tick2, pinned tick
+  processing has already made the waiter eligible before the hook;
+  actual wake flag0 but it still receives the queued value at2. This
+  is precisely why status and actual wake-request flag are not equated.
+  The lesson uses budget3 first, subsequent waits2; a single hook offers
+  all messages before task processing, no retry/block/printf in hook.
+- Real timer daemon priority3: one-shot period3 callback at3, periodic
+  period2 callbacks2/4/6; second timer as one-shot only callback2.
+  Period3 tie returns two callbacks at3 and repeating6; no universal
+  ordering assumed. Callback actual current task equals actual queried
+  daemon handle. Stop enqueue at7 followed by separately sampled
+  inactive state after service. No blocking, printf or lengthy job in
+  callback; actual callback invocation distinct from nominal expiry.
+- Under same-source background p2 load ending6/4/2, daemon1 delays
+  actual callback to6/4/3 respectively; daemon3 invokes at3 for all.
+  Separate p1 notification worker processes at6/4/3 in both presets.
+  Timer service selection, callback, and deferred task processing are
+  separate actual observations.
+- Five distinct one-shot starts while p3 producer remains runnable
+  under daemon1 depth3: zero-wait first3 accepted, final2 fail, actual
+  callbacks for only accepted IDs. Positive wait2 accepts all5 and
+  all5 actual callbacks; nominal call/return may share a tick, not proof
+  of no blocking. Two starts with zero wait both accepted; unstarted
+  timers inactive. Actual API status is not an inferred queue length.
+
+The separate board runtime actual profile remains fixed 100 Hz,
+preemptive/slicing, timer daemon4, queue8, stack256. Both board native
+ports already include timers and the ISR-safe APIs. The board extractor
+now requires actual symbols for the new APIs and rejects their presence
+in the standalone model. Same-source learner C must report actual
+accepted outcomes, callback/selection ticks, and active state; it
+must not assert browser daemon1/3 or queue3 behavior on the board.
+All 18 distinct same-source physical-target ELF/UF2 outputs from the
+probe passed independent pinned native picotool conversion and corruption
+probes; same C across browser daemon profiles yields the same separate
+fixed-board binary. Three representative C probe sources also compiled
+and passed pinned native RP2350 RISC-V SDK and separate Arm builds.
+Board artifacts and all timings remain build-only; no flashes, Android
+USB runs or serial measurements.
+
+The preliminary immutable graph with all six actual presets and model
+passed the exact-byte/closure/negative checks (163 core files, 11,537,450
+bytes). Independently, after explicit Save offline, shutting down the
+local origin and setting Chromium offline, the actual immutable worker
+compiled the same load-end4 C with both new profiles: daemon1 callback4
+and worker4, daemon3 callback3 and worker4; zero origin requests after
+shutdown. This pre-chapter probe verifies cached executable dependencies,
+not complete authored route coverage; all new learner routes and
+selectable profiles must also pass the #25 exhaustive matrix.
+
+Ten independent new native POSIX variants in tests/native/isr-timers.c
+exercise actual tick-hook notify/queue wake, full/FIFO status, real timer
+daemon handle and one-shot/repeat processed inactive, relative ordering
+under background interference, timer command queue acceptance/callback
+correspondence. Native test-local timer configs and C11 lock-free host
+atomics are not learner compiler/hardware capability claims. Full native
+prior/model suite and watchdog passed. Numerical tick values are not
+compared across host, browser or board.
+
+Boundaries: only the demonstrated timer-hook input fixture and bounded
+ISR-safe task-notify/queue APIs; no arbitrary external IRQ, GPIO edge,
+nested preemption, arbitrary ISR priorities/masks, timers FromISR, or
+timer-deferred event-group calls. No I/O/locking/allocation/blocking inside
+hook, no duplicate yield in this selected tick handler. No timer
+callback deadline/physical latency or guaranteed count under arbitrary
+overload. Timer command acceptance is not execution. All statements
+remain local qualification pending integrated exact chapter, CI, whole
+course Offline and publicly verified deployment.

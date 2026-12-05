@@ -18,10 +18,21 @@ const json = (bytes,name) => {
 const sharedRuntimeAssets = ['sources.json','tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','emulator.wasm','pico2-kit.json'];
 const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zip.js','workbench.js','workbench.css',
   'worker.js','pico2-worker.js','pico2/build.js','pico2/uf2.js','course-inventory.json','index.html','playground/index.html','experiment/index.html'];
-const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz'];
+const timerProfiles={'freertos-timers-daemon-1-100hz':1,'freertos-timers-daemon-3-100hz':3};
+const timerScenarios={
+  timer_probe:Object.keys(timerProfiles),
+  'ch13-one-shot-and-periodic-timers':['freertos-timers-daemon-3-100hz'],
+  'ch13-timer-callback-under-load':Object.keys(timerProfiles),
+  'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
+};
+const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz',...Object.keys(timerProfiles)];
+function configInteger(text,name) {
+  const vals=[...text.matchAll(new RegExp('^#define '+name+' ([0-9]+)$','gm'))];
+  return vals.length===1?Number(vals[0][1]):null;
+}
 const coreSourcePaths = ['/image.ld','/console.c','/headers/stddef.h','/headers/stdint.h','/headers/stdio.h',
   '/headers/stdlib.h','/headers/string.h','/kernel112/include/FreeRTOS.h','/kernel112/include/task.h',
-  '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h','/kernel112/include/event_groups.h',
+  '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h','/kernel112/include/event_groups.h','/kernel112/include/timers.h',
   '/kernel112/portable/GCC/RISC-V/portmacro.h'];
 const sourceKitFiles = ['README.md','build.sh','firmware/pico2/lesson/README.md','firmware/pico2/lesson/CMakeLists.txt',
   'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/pins.json',
@@ -105,6 +116,7 @@ export async function verifyLearnerGraph({names,read}) {
   const needSource=name=>{if(typeof name!=='string'||!name.startsWith('/')||!relativePath(name.slice(1))||!textMember(sources,name)) fail('missing source/config '+String(name));};
   for(const name of coreSourcePaths) needSource(name);
   for(const fixed of [...fixedActualProfiles,'concept-model']) if(!own(runtime.profiles,fixed)) fail('missing fixed profile '+fixed);
+  if(Object.keys(runtime.profiles).length!==fixedActualProfiles.length+1) fail('unexpected fixed profile set');
   for (const [id,profile] of Object.entries(runtime.profiles)) {
     if(!token(id)||!object(profile)||!['freertos-browser','concept-model'].includes(profile.modeToken)||
         !list(profile.objects)||!list(profile.setupPaths)||!profile.setupPaths.includes(profile.configPath)) fail('invalid profile '+id);
@@ -113,19 +125,29 @@ export async function verifyLearnerGraph({names,read}) {
     // The fixed profiles are independent complete builds. A pruned object
     // list or omitted setup file would otherwise pass the manifest's own
     // asset-index check but break compilation or the source/config ZIP.
-    const model=profile.modeToken==='concept-model';
+    const model=id==='concept-model', timer=Object.hasOwn(timerProfiles,id)?timerProfiles[id]:null;
+    if(profile.modeToken!==(model?'concept-model':'freertos-browser')) fail('profile mode mismatch '+id);
     const prefix=id==='freertos-browser'?'':'profiles/'+id+'/';
     const config=model?'/model/lab_model.h':'/'+prefix+'FreeRTOSConfig.h';
     const objects=model?['model_start.o','model_support.o','console.o']:
-      ['start.o','support.o','tasks.o','queue.o','event_groups.o','list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
+      ['start.o','support.o','tasks.o','queue.o','event_groups.o',...(timer===null?[]:['timers.o']),'list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
     const setup=[config,model?'/model/start.S':'/start.S',model?'/model/support.c':'/support.c','/image.ld','/console.c'];
     if(profile.configPath!==config || JSON.stringify(profile.objects)!==JSON.stringify(objects) ||
         JSON.stringify(profile.setupPaths)!==JSON.stringify(setup)) fail('incomplete fixed profile '+id);
     if(sha(sources[profile.configPath])!==profile.configSha256) fail('profile config mismatch '+id);
+    const enabled=model?null:timer!==null;
+    if(profile.timersEnabled!==enabled||profile.timerDaemonPriority!==timer||
+      profile.timerQueueLength!==(timer===null?null:3)||profile.timerStackDepthWords!==(timer===null?null:256))
+      fail('timer profile metadata mismatch '+id);
+    if(!model&&(configInteger(sources[config],'configUSE_TIMERS')!==Number(enabled)||
+      (enabled&&[['configTIMER_TASK_PRIORITY',timer],['configTIMER_QUEUE_LENGTH',3],['configTIMER_TASK_STACK_DEPTH',256]]
+        .some(([key,value])=>configInteger(sources[config],key)!==value)))) fail('timer profile configuration mismatch '+id);
   }
   const verifyScenario=(scenario,mode,profiles)=>{
     if(!token(scenario)||!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode||
-        !list(profiles)||profiles[0]!==mode||profiles.some(id=>!own(runtime.profiles,id)||runtime.profiles[id].modeToken!==mode)||
+        !list(profiles)||profiles.some(id=>!own(runtime.profiles,id)||runtime.profiles[id].modeToken!==mode)||
+        (own(timerScenarios,scenario)?mode!=='freertos-browser'||JSON.stringify(profiles)!==JSON.stringify(timerScenarios[scenario]):
+            profiles[0]!==mode||profiles.some(id=>own(timerProfiles,id)))||
         JSON.stringify(profiles)!==JSON.stringify(runtime.scenarioProfiles[scenario])) fail('scenario/profile mismatch '+scenario);
     needSource('/'+scenario+'.c');
   };
@@ -143,6 +165,8 @@ export async function verifyLearnerGraph({names,read}) {
     }
     const headers=await jsonFile('assets/'+profile.headers);
     if(!textMember(headers,profile.configPath)||sha(headers[profile.configPath])!==profile.configSha256) fail('board config mismatch '+id);
+    if(id==='actual'&&[['configUSE_TIMERS',1],['configTIMER_TASK_PRIORITY',4],['configTIMER_QUEUE_LENGTH',8],['configTIMER_TASK_STACK_DEPTH',256]]
+      .some(([key,value])=>configInteger(headers[profile.configPath],key)!==value)) fail('fixed board timer configuration mismatch');
   }
   for(const [scenario, mode] of Object.entries(board.scenarios))
     if(!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode) fail('board scenario mismatch '+scenario);
@@ -169,7 +193,7 @@ export async function verifyLearnerGraph({names,read}) {
   if(Object.keys(board.scenarios).length!==scenarios.size) fail('board scenario coverage differs from course inventory');
   // The internal probes are not selectable lesson activities but still
   // exist in the runtime as test and qualification inputs.
-  const runtimeScenarios=[...scenarios,...experiments,'lifecycle_probe','model_probe'];
+  const runtimeScenarios=[...scenarios,...experiments,'lifecycle_probe','model_probe','timer_probe'];
   if(Object.keys(runtime.scenarios).length!==runtimeScenarios.length||runtimeScenarios.some(id=>!own(runtime.scenarios,id)))
     fail('runtime scenario coverage differs from inventory and explicit probes');
   for(const name of files) {

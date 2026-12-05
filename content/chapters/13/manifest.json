@@ -1,0 +1,125 @@
+{
+  "chapter": 13,
+  "title": "Software timers",
+  "provenance": "Original FreeRTOS Lab C programs, explanations, experiments and assessments. Timer creation, command queue, service task, expiry and active-state semantics reference FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/timers.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/timers.c (timer command API and private timer daemon processing paths), and the same revision's tasks.c and queue.c. These actual C experiments link the real timer implementation in qualified fixed timer-enabled browser profiles (single emulated CPU, preemptive 100 Hz, time slicing on, service priority 1 or 3, command queue length 3). The application records actual command return status, callback invocation/check of the actual service task handle, separate active state samples and deferred task observations; nominal first targets are arithmetic from recorded Start requests, not observed internal expiry records. No hidden queue count, exact physical latency or CPU-demand measurement is synthesized. Pico 2 firmware builds independently with its own fixed timer task priority 4 and queue length 8; its actual timing, queue saturation behavior and physical execution remain unverified. All callbacks are deliberately short, with no delays, blocking calls or console printing.",
+  "lessons": [
+    {
+      "id": "one-shot-and-periodic-timers",
+      "title": "Run a callback once or repeatedly",
+      "goal": "Use two software timers. Change `REPEATING_AUTO_RELOAD` from 1 to 0 to make the second timer fire once.",
+      "firstRun": "Build & run. Compare the callback ticks and the number of recorded callbacks for each timer.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-timers-daemon-3-100hz"],
+      "prerequisites": ["relative-vs-periodic", "isr-queue-deferred-work"],
+      "objectives": [
+        "Create actual one-shot and auto-reload timers and identify their observed callback ticks and service-task context.",
+        "Distinguish accepting a start or stop command from executing its action, and inspect independently sampled inactive states.",
+        "Choose a short callback or a periodic task for different recurring work."
+      ],
+      "context": "Suppose one short action is needed after a timeout and another after every sampling interval. Rather than dedicating a waiting task to each timing operation, FreeRTOS can manage software timers in a shared timer service task. This program creates a one-shot timer with period 3 ticks and a repeating timer with period 2. A priority-4 Reporter submits both start commands at the beginning and both stop commands at offset 7. It waits with a finite confirmation budget for both timers to become inactive before printing the bounded records. The fixed browser timer service task has priority 3 and command queue length 3.",
+      "definitions": [
+        {"term": "Software timer", "meaning": "A kernel object that schedules a callback (a C function supplied to FreeRTOS to invoke later) according to elapsed kernel ticks. It is not a dedicated hardware timer interrupt and does not create a new task per timer."},
+        {"term": "Period", "meaning": "The requested number of kernel ticks in a timer interval. A nominal first target here is the recorded Start call tick plus the period; the actual callback invocation may occur later."},
+        {"term": "One-shot and auto-reload", "meaning": "A one-shot timer normally becomes inactive after one expiry. An auto-reload timer schedules further expiries at its period while it remains in service."},
+        {"term": "Timer service task (daemon)", "meaning": "A FreeRTOS task that processes timer commands and invokes callbacks in task context. The callbacks share this task; they do not run in separate timer tasks or in the tick interrupt."},
+        {"term": "Command queue", "meaning": "The bounded internal queue that carries timer commands to the service task. A successful xTimerStart or xTimerStop reports acceptance of its command, not immediate execution or callback completion."},
+        {"term": "Active state sample", "meaning": "A discrete query using xTimerIsTimerActive. It describes whether the timer is active at that query, not when a particular command was serviced."}
+      ],
+      "source": "one-shot-and-periodic-timers.c",
+      "scenario": "ch13-one-shot-and-periodic-timers",
+      "events": "software-timers",
+      "taskLabels": {"0": "Idle", "1": "Reporter", "2": "Timer service"},
+      "prediction": "Begin with REPEATING_PERIOD = 2 and REPEATING_AUTO_RELOAD = 1. Both Start calls occur at tick 0 in this browser case. Predict the one-shot callback tick and the repeating callback ticks before Stop at 7.",
+      "run": "Build & run. In main find xTimerCreate in the loop; it creates both timers. Each timer ID is the address of a static TimerSpec object, so it remains valid for the callback. In on_expiry, pvTimerGetTimerID identifies the timer, and the code compares the actually running task handle against the timer daemon handle obtained after scheduler start. This callback only records bounded data; all console output is deferred until the Reporter has confirmed inactivity.",
+      "inspect": "Compare the Start lines (accepted commands and nominal first targets) with the ordered Callback lines. The starter records timer 2 at 2, timer 1 at 3, and timer 2 again at 4 and 6. Every context is daemon, meaning the actual task handle matched. Both Stop lines are accepted at 7, and both timers are sampled inactive at 8. The optional Trace, timeline and metrics show actual command brackets, nominal first targets, callback records, kernel selection and active samples, not continuous timer-list contents.",
+      "edit": "Change only #define REPEATING_AUTO_RELOAD 1 to #define REPEATING_AUTO_RELOAD 0. Build & run. Compare timer 2's callback count and ticks with the starter. Timer 1 is unchanged; both stops are still submitted.",
+      "interpret": "With auto-reload, timer 2 is called at 2, 4 and 6. As a one-shot it is called at 2 only. Timer 1 is one-shot at 3 in both captures. A callback says the service task has invoked that function; it is not an interrupt entry, and accepting Stop is not proof the timer has already stopped. The Reporter explicitly waits for and samples actual inactivity before reporting. Both timers use one real daemon task. These exact observations refer to the selected browser profile, not measured Pico 2 timing. The separately fixed board has timer task priority 4 and command queue length 8.",
+      "exercise": "Reset to starter with REPEATING_AUTO_RELOAD = 1. Change REPEATING_PERIOD from 2 to 3, predict the callback ticks, and build & run. Both timers now have nominal target 3; inspect their actual same-tick order in the recorded callback sequence. The repeating timer also invokes at 6. Same nominal targets do not promise a universal execution order.",
+      "hint": "The timer handle identifies a kernel timer object; its ID is the application pointer used to choose which timer's callback is being reported. Timer 2's auto-reload option is independent of timer 1.",
+      "assessment": {
+        "prompt": "The program accepts xTimerStop but the next active-state sample still says active. Is that contradictory? Does a software timer callback execute in the timer interrupt just because it uses ticks?",
+        "answer": "No. Stop queues a request which the daemon must still process. Querying active state later supplies separate evidence. A software timer callback is invoked by the shared timer daemon task, which must be selected to execute it; it is not the tick ISR."
+      },
+      "transfer": "For periodic sampling that may block on a sensor or queue, compare a dedicated task using xTaskDelayUntil from Chapter 5 with a short software timer callback that notifies a worker. Explain why the callback should not perform blocking sampling itself: it would delay other callbacks and command service."
+    },
+    {
+      "id": "timer-callback-under-load",
+      "title": "Compare callback timing with deferred work",
+      "goal": "See a timer callback and its notified worker run under load. Compare timer service priorities 1 and 3.",
+      "firstRun": "Build & run with service priority 1. Compare the callback's tick 6 and the nominal target 3; then select priority 3 in Browser configuration.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-timers-daemon-1-100hz", "freertos-timers-daemon-3-100hz"],
+      "prerequisites": ["one-shot-and-periodic-timers", "scheduling-time-milestone"],
+      "objectives": [
+        "Compare nominal target tick, actual callback invocation and worker completion under two fixed timer service priorities.",
+        "Use an ordinary task-context notification from a short callback and observe the worker's actual wait return.",
+        "Explain why increasing daemon priority can reduce dispatch delay without guaranteeing the lower-priority deferred task runs immediately."
+      ],
+      "context": "A timer callback can signal a worker to process an action later. A one-shot timer requests nominal target tick 3. Background (priority 2) becomes eligible at 1 and runs a synthetic bounded elapsed-tick loop until tick 6; its work is deliberately not a measurement of a physical workload. Worker (priority 1) waits for a notification with a ten-tick budget. The callback logs its actual invocation and sends a task-context xTaskNotifyGive to Worker; only Worker performs the tiny local result calculation. Reporter (priority 4) checks all completed records and the one-shot's inactive state at tick 12. Two separately built browser configurations keep the same learner C but fix daemon priority to either 1 or 3 (command queue length 3, 100 Hz, preemptive).",
+      "definitions": [
+        {"term": "Nominal target", "meaning": "Here the recorded Start request tick plus the period. It is a planned tick, not a trace of the kernel's exact expiry processing instruction."},
+        {"term": "Callback invocation", "meaning": "The actual tick at which the timer service task executes the callback's checkpoint. Observed lateness is this tick minus the nominal target."},
+        {"term": "Deferred worker", "meaning": "A separate task that waits for a signal, then does its own work. This timer callback runs in ordinary task context, so it uses xTaskNotifyGive, not the ISR API from Chapter 12."},
+        {"term": "Eligible background work", "meaning": "A bounded task loop that remains ready until its planned elapsed-tick endpoint or finite iteration guard, allowing the scheduler to prioritize other ready tasks. The iteration count is a safety bound, not a physical CPU-cost measurement."},
+        {"term": "Fixed profile", "meaning": "A separately compiled kernel configuration chosen in Browser configuration. The priority setting is not an edit to the application C or to a running task's priority."}
+      ],
+      "source": "timer-callback-under-load.c",
+      "scenario": "ch13-timer-callback-under-load",
+      "events": "software-timers",
+      "taskLabels": {"0": "Idle", "1": "Reporter", "2": "Timer service", "3": "Background", "4": "Worker"},
+      "prediction": "Keep BACKGROUND_END_TICK = 6. Use browser configuration with timer service priority 1. Background priority 2 remains ready when the nominal target at 3 arrives. Can the service task or Worker execute then? Predict what changes if the service task instead has priority 3 while Worker stays priority 1.",
+      "run": "Build & run using the profile labelled 100 Hz · timer service priority 1 · command queue 3. In on_expiry observe the actual running task handle check and nonblocking notification. In deferred_worker find the bounded ulTaskNotifyTake and its own result calculation. Read the Console's reported service priority, start target, callback tick and Worker complete tick.",
+      "inspect": "The nominal target is 3, the priority-1 callback actually invokes at 6 and Worker completes at 6. Select the profile labelled 100 Hz · timer service priority 3 · command queue 3, without editing the C, and build & run. The callback invokes at 3 but Worker completes at 6. Compare Observed callback lateness and Callback-to-worker completion. In the optional Trace compare actual switch-in records and the background start/end, callback notify and worker take/complete checkpoints. A zero-tick difference means both checkpoints were recorded in the same tick, not that physical latency was zero.",
+      "edit": "Change only #define BACKGROUND_END_TICK 6 to #define BACKGROUND_END_TICK 2. In each of the two browser configurations, build & run. Predict and compare the observed callback and worker-completion ticks. The Start nominal target is still 3.",
+      "interpret": "In the starter with daemon priority 1, Background at priority 2 prevents the daemon from running while it remains eligible. The callback invokes at 6, three ticks after the nominal target, and the worker completes at 6. With daemon priority 3, that task can run at 3 and send the notification, but Worker priority 1 cannot run ahead of Background; its completion is still at 6. With background ending at 2, both profiles record callback and worker at 3. This does not promise the same timing for other programs, physical work durations, or the independently fixed Pico 2 configuration (daemon priority 4, queue length 8). A higher daemon priority changes interference for other tasks; a long callback still prevents the same daemon from servicing other timers promptly.",
+      "exercise": "Reset to starter. Set BACKGROUND_END_TICK from 6 to 4. Build & run with both daemon priorities. Predict the priority-1 callback at 4, the priority-3 callback at 3 and Worker at 4 in both. Compare the two kinds of delay, rather than only the nominal target.",
+      "hint": "A signal sent to Worker can make it ready but cannot guarantee it gets the CPU immediately. Compare Worker priority 1 to the still-eligible Background priority 2.",
+      "assessment": {
+        "prompt": "The callback now invokes at the nominal target, but the deferred worker finishes one tick later. Does the timer itself guarantee the entire action completed on time? Would putting the whole blocking action in the callback solve the problem?",
+        "answer": "No. The timer service task's priority controls when its callbacks are selected; the worker has its own scheduling priority, work and dependencies. Blocking inside the shared timer callback could hold up other timers and commands. Use brief callbacks and design the deferred task and its deadline separately."
+      },
+      "transfer": "Suppose several software timers notify tasks, and background work causes excessive callback lateness. Explain when raising the timer service priority helps, what other tasks it may delay and why the daemon still needs short callbacks. Use the observed callback and worker times to choose which part of the design to examine first, instead of assuming the timer meets a hardware deadline."
+    },
+    {
+      "id": "timer-command-queue",
+      "title": "Handle a full timer command queue",
+      "goal": "Submit five distinct timer start requests to a bounded queue. Increase `COMMAND_WAIT_TICKS` from 0 to 2.",
+      "firstRun": "Build & run. Compare Accepted starts, failed starts and callbacks; only timers whose commands were accepted should invoke.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-timers-daemon-1-100hz"],
+      "prerequisites": ["timer-callback-under-load", "queue-backpressure-and-loss"],
+      "objectives": [
+        "Compare actual accepted and rejected start commands at a finite command queue, and match accepted timer IDs to actual callbacks.",
+        "Observe how a bounded positive command wait allows a higher-priority producer to let the lower-priority daemon process requests.",
+        "Choose suitable error handling and deferred execution mechanisms for periodic actions, interrupt events and timer commands."
+      ],
+      "context": "A controller needs to start several independent one-shot timers. All five timer objects are created before the scheduler and begin dormant. Producer (priority 3) waits until tick 1, then attempts to start each timer in one short loop. Each has period 3 ticks and can generate at most one callback in this experiment. The fixed browser daemon priority is 1 and its command queue length is 3. With zero wait, Producer keeps running while submitting all five requests; with a positive bounded wait it can block when the command queue is full, so the daemon can run. The Reporter checks the actual decisions and callback IDs at offset 9, and reports incomplete capture if an accepted timer has not invoked, the timers are not inactive, or the record is inconsistent.",
+      "definitions": [
+        {"term": "Command acceptance", "meaning": "The pdPASS result of xTimerStart means the Start command was placed in the timer command queue, not that the callback has executed. A failed command was not placed in the queue."},
+        {"term": "Command wait budget", "meaning": "The ticks a task-context timer API can wait for room in the command queue. Zero wait can fail immediately. A positive wait permits blocking, not a guarantee of success."},
+        {"term": "Dormant timer", "meaning": "A created timer that is not active. Creating a timer object does not itself start its countdown."},
+        {"term": "Per-timer evidence", "meaning": "The program records each distinct timer's actual Start status and callback identifier, and separately checks final active state. It does not inspect the private command queue's occupancy."},
+        {"term": "Backpressure", "meaning": "A producer encounters a bounded destination that cannot accept another request. The producer must decide whether to wait, retry later, report failure or otherwise handle the rejected request."}
+      ],
+      "source": "timer-command-queue.c",
+      "scenario": "ch13-timer-command-queue",
+      "events": "software-timers",
+      "taskLabels": {"0": "Idle", "1": "Reporter", "2": "Timer service", "3": "Producer"},
+      "prediction": "Begin with START_COUNT = 5 and COMMAND_WAIT_TICKS = 0. The browser command queue can hold 3 commands and Producer has higher priority than the daemon. Which requests can be accepted while Producer keeps running? Which timers can invoke a callback later?",
+      "run": "Build & run. In producer follow each checked xTimerStart call to one distinct object, and its recorded actual return status. There is no retry or repeated Start for a timer. The callback logs an actual timer ID and running context only; the Reporter later validates a one-to-one match of accepted starts and callback IDs, and all final active states. Read Console.",
+      "inspect": "In the starter find the first three accepted Start lines at tick 1 and the two failed Start lines. Only timers 1, 2 and 3 have recorded callbacks at 4. Read each final active sample and the accepted/failed totals. In the optional Trace compare the command call and return brackets against actual daemon selection and the later callbacks. This is evidence of accepted and rejected operations, not a reconstructed internal command-queue occupancy timeline.",
+      "edit": "Change only #define COMMAND_WAIT_TICKS 0 to #define COMMAND_WAIT_TICKS 2. Build & run. Compare the actual accepted requests, later callbacks and their IDs. Even a call that allowed blocking can return at the same recorded tick as its call; use the actual selection records for same-tick order.",
+      "interpret": "With the selected low daemon priority and zero wait, Producer's first three requests are accepted and the later two fail. Producer does not let the lower-priority service task run during that initial loop. The daemon later processes the accepted requests, and actual callbacks for those three timer IDs occur at 4. With positive wait, a full queue can block Producer and allow the daemon to make room. All five commands are accepted in the qualified edited capture and all five actual callbacks occur at 4. A successful command is not the callback, and elapsed ticks do not expose exact queue operations. The board uses a separately fixed service priority 4 and queue length 8, so even zero-wait may accept all five; the C checks actual decisions rather than asserting browser-specific rejection counts. Physical timing and saturation have not been verified.",
+      "exercise": "Reset to starter with COMMAND_WAIT_TICKS = 0. Change START_COUNT from 5 to 2. Predict the two actual command results and callbacks, then build & run and compare the unstarted timers' final active samples. All five timer objects still exist but only two receive Start commands.",
+      "hint": "Timer objects and entries in the internal command queue are different resources. Each successful Start must be serviced before its one-shot callback can invoke; rejected requests are not silently retried by this program.",
+      "assessment": {
+        "prompt": "Timer and interrupt milestone: a controller needs (1) periodic sampling that may block on a device, (2) a short real timer ISR to pass a small copied event record to a task, and (3) a one-shot software timeout that signals deferred work. Choose the API context/design for each. State how you would handle a full queue or rejected timer command and which observed evidence supports each choice. What extra evidence is needed for a physical timing claim?",
+        "answer": "A periodic task with xTaskDelayUntil can perform its own potentially blocking sampling (Chapter 5). A short ISR can use the appropriate FromISR queue API, record actual acceptance and request a higher-priority wake if appropriate; the worker processes the copied record after the ISR (Chapter 12's authored tick fixture is not a real peripheral input). A software timer callback runs in the real daemon task and can send a short task-context notification to a separate worker (Chapter 13); do not block in that callback. A bounded queue or timer command can reject an offer; choose explicit loss accounting, retry outside the handler or callback, or bounded backpressure when allowed, and check each API status. In the starter, five starts are attempted, three are accepted, and three callbacks invoke. The named edit accepts all five and all five invoke. Actual physical peripheral IRQ, timing, workload, board configuration and deadlines require independent measurement and analysis on the intended hardware; emulated ticks and finite captures are not those guarantees."
+      },
+      "transfer": "Imagine a controller that cannot silently drop a deadline-start request. Choose a bounded waiting/retry or explicit error policy in task context, including how to avoid duplicate start requests. Explain why increasing command queue depth or using a higher daemon priority can change acceptance but cannot make a finite queue unlimited. Compare with the independently fixed Pico 2 profile rather than assuming the same saturation result."
+    }
+  ]
+}

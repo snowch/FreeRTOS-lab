@@ -10,7 +10,7 @@ kernel, assets = map(Path, sys.argv[1:3])
 revision, emulator, config_root = sys.argv[3:]
 config_root = Path(config_root)
 sys.dont_write_bytecode = True
-from browser_profiles import ACTUAL, DEFAULT, MODEL, config_text
+from browser_profiles import ACTUAL, DEFAULT, MODEL, TIMER_PROFILES, TIMER_SCENARIOS, allowed_profiles, config_text
 runtime = Path('runtime/rv32')
 port = kernel / 'portable/GCC/RISC-V'
 browser_port = 'kernel112/portable/GCC/RISC-V'
@@ -34,7 +34,7 @@ for p in sorted(runtime.glob('*')):
 for p in sorted((runtime/'programs').glob('*.c')):
     sources['/'+p.name]=p.read_text()
     scenario_modes[p.stem] = 'freertos-browser'
-    scenario_profiles[p.stem] = [DEFAULT]
+    scenario_profiles[p.stem] = TIMER_SCENARIOS.get(p.stem, [DEFAULT])
 for p in sorted((runtime/'model').glob('*')):
     if p.is_file():
         sources['/model/'+p.name] = p.read_text(encoding='utf-8')
@@ -81,11 +81,9 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         if scenario in scenario_modes:
             raise ValueError(f'Duplicate browser scenario: {scenario}')
         allowed_profile_ids = lesson.get('profiles', [mode])
-        supported = ACTUAL.keys() if mode == DEFAULT else [MODEL]
-        if (not isinstance(allowed_profile_ids, list) or not allowed_profile_ids
-                or any(not isinstance(pid, str) or pid not in supported for pid in allowed_profile_ids)
-                or len(set(allowed_profile_ids)) != len(allowed_profile_ids)
-                or allowed_profile_ids[0] != mode):
+        if (not isinstance(allowed_profile_ids, list)
+                or any(not isinstance(pid, str) for pid in allowed_profile_ids)
+                or not allowed_profiles(scenario, mode, allowed_profile_ids)):
             raise ValueError(f'Invalid profile selection in {chapter_manifest}: {scenario}')
         scenario_modes[scenario] = mode
         scenario_profiles[scenario] = allowed_profile_ids
@@ -123,16 +121,21 @@ for token,(preemption,slicing,hz) in ACTUAL.items():
     if text != config_text(sources['/FreeRTOSConfig.h'], token):
         raise ValueError(f'Generated config mismatch: {token}')
     sources[config_path] = text
+    timer = TIMER_PROFILES.get(token)
+    selected_objects = base_objects[:5] + ['timers.o'] + base_objects[5:] if timer is not None else base_objects
     profiles[token] = {
         'mode':'FreeRTOS (browser)',
         'modeToken':DEFAULT,
         'timeDomain':'virtual FreeRTOS ticks / emulated steps',
         'configPath':config_path,
         'configSha256':digest(config),
-        'objects':[*(prefix+name for name in base_objects),'console.o'],
+        'objects':[*(prefix+name for name in selected_objects),'console.o'],
         'setupPaths':[config_path,'/start.S','/support.c','/image.ld','/console.c'],
         'preemption':preemption,'timeSlicing':slicing,
         'tickRateHz':hz,'timerIncrementsPerTick':1000000//hz,
+        'timersEnabled':timer is not None,'timerDaemonPriority':timer,
+        'timerQueueLength':3 if timer is not None else None,
+        'timerStackDepthWords':256 if timer is not None else None,
     }
 profiles[MODEL] = {
     'mode':'Concept model',
@@ -144,6 +147,7 @@ profiles[MODEL] = {
     'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
     'preemption':None,'timeSlicing':None,
     'tickRateHz':None,'timerIncrementsPerTick':None,
+    'timersEnabled':None,'timerDaemonPriority':None,'timerQueueLength':None,'timerStackDepthWords':None,
 }
 (assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
 profile_objects = dict.fromkeys(name for profile in profiles.values() for name in profile['objects'])

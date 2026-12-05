@@ -371,6 +371,8 @@ footer p + p { margin-top: .5rem; }
 #priority-sample-table, #priority-record-table, #event-bits-sample-table { min-width: 30rem; }
 #priority-resource-table, #priority-work-table, #notification-state-table { min-width: 34rem; }
 #notifications-table, #event-group-table { min-width: 50rem; }
+#isr-hook-table, #isr-offer-table, #isr-state-table, #timer-callback-table, #timer-active-table, #timer-deferred-table { min-width: 34rem; }
+#isr-worker-table, #timer-command-table { min-width: 50rem; }
 
 /* Compact course-family layout, adapted to an editable C workbench. Fonts are
    local OFL subsets, shared by ordinary reading, input, and offline copies. */

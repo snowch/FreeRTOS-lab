@@ -46,5 +46,37 @@ with TemporaryDirectory() as temporary:
     source = manifest.parent / original['lessons'][0]['source']
     with source.open('a', encoding='utf-8') as handle:
         handle.write('\n/* Optional external provenance: https://example.invalid/reference */\n')
-    generator.load_chapters()
+    chapters = generator.load_chapters()
+    walkthroughs = generator.load_kernel_walkthroughs(chapters)
+    assert {'nested-calls-and-context', 'kernel-list-selection'} <= set(walkthroughs)
+    if any(chapter['chapter'] == 12 for chapter in chapters):
+        assert 'tick-isr-wake-task' in walkthroughs
+
+    # New and historical walkthroughs are local required lesson inputs;
+    # neither an escaping source path nor a missing required file/notice
+    # may silently produce a page missing its instructional excerpt.
+    def rejects(reason, action):
+        try:
+            action()
+        except ValueError as error:
+            assert reason in str(error), error
+        else:
+            raise AssertionError(f'Accepted malformed local walkthrough: {reason}')
+    for path in generator.CONTENT.glob('*/kernel-walkthrough.json'):
+        stored = path.read_text(encoding='utf-8')
+        data = json.loads(stored)
+        first = next(iter(data['lessons']))
+        mutated = copy.deepcopy(data)
+        mutated['lessons'][first][0]['path'] = '../tasks.c'
+        path.write_text(json.dumps(mutated), encoding='utf-8')
+        rejects('unexpected source file', lambda: generator.load_kernel_walkthrough(path))
+        mutated = copy.deepcopy(data)
+        mutated['lessons'][first][0]['notice'] = 'not the upstream notice'
+        path.write_text(json.dumps(mutated), encoding='utf-8')
+        rejects('incomplete MIT copyright and licence notice', lambda: generator.load_kernel_walkthrough(path))
+        path.unlink()
+        rejects('required local walkthrough missing', lambda: generator.load_kernel_walkthroughs(chapters))
+        path.write_text(stored, encoding='utf-8')
+    generator.load_kernel_walkthroughs(chapters)
 print('PASS required learner prose rejects web references; optional provenance and C comments accepted')
+print('PASS required local kernel walkthroughs reject escaping paths, incomplete notices and missing files')

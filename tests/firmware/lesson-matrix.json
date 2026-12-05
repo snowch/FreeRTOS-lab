@@ -37,5 +37,10 @@
   {"id":"notification-burst-count", "source":"11/notification-burst-count.c", "profile":"actual", "edits":[["CLEAR_COUNT_ON_EXIT", "1", "0"]]},
   {"id":"notification-bit-flags", "source":"11/notification-bit-flags.c", "profile":"actual", "edits":[["CLEAR_MASK", "3", "1"]]},
   {"id":"event-group-any-or-all", "source":"11/event-group-any-or-all.c", "profile":"actual", "edits":[["WAIT_ALL", "1", "0"]]},
-  {"id":"event-group-shared-flags", "source":"11/event-group-shared-flags.c", "profile":"actual", "edits":[["CLEAR_ON_EXIT", "1", "0"]]}
+  {"id":"event-group-shared-flags", "source":"11/event-group-shared-flags.c", "profile":"actual", "edits":[["CLEAR_ON_EXIT", "1", "0"]]},
+  {"id":"tick-isr-wake-task", "source":"12/tick-isr-wake-task.c", "profile":"actual", "edits":[["WORKER_PRIORITY", "3", "1"]]},
+  {"id":"isr-queue-deferred-work", "source":"12/isr-queue-deferred-work.c", "profile":"actual", "edits":[["QUEUE_DEPTH", "2", "3"]]},
+  {"id":"one-shot-and-periodic-timers", "source":"13/one-shot-and-periodic-timers.c", "profile":"actual", "edits":[["REPEATING_AUTO_RELOAD", "1", "0"]]},
+  {"id":"timer-callback-under-load", "source":"13/timer-callback-under-load.c", "profile":"actual", "edits":[["BACKGROUND_END_TICK", "6", "2"]]},
+  {"id":"timer-command-queue", "source":"13/timer-command-queue.c", "profile":"actual", "edits":[["COMMAND_WAIT_TICKS", "0", "2"]]}
 ]

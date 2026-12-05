@@ -3,6 +3,7 @@
  * complement (not replace) the broader online chapter-specific test variants.
  * New lesson routes MUST add an explicit oracle here and in firmware matrix. */
 import assert from 'node:assert/strict';
+import {wakeIsrOracle,isrQueueOracle,timerRepeatOracle,timerLoadOracle,timerQueueOracle} from './ch1213.mjs';
 import {inversionOracle,holdOracle,countNotifyOracle,bitNotifyOracle,eventAnyOracle,sharedFlagsOracle} from './ch1011.mjs';
 import {modelOracle,updateOracle,protectionOracle,ownerOracle,binaryOracle,countingOracle,mutexOracle} from './ch89.mjs';
 
@@ -90,4 +91,9 @@ export const OFFLINE_ORACLES={
  'notification-bit-flags':(r,e)=>bitNotifyOracle(e?1:3,2)(r),
  'event-group-any-or-all':(r,e)=>eventAnyOracle(e?0:1,1,5)(r),
  'event-group-shared-flags':(r,e)=>sharedFlagsOracle(e?0:1,0)(r),
+ 'tick-isr-wake-task':(r,e)=>wakeIsrOracle(e?1:3,2,6)(r),
+ 'isr-queue-deferred-work':(r,e)=>isrQueueOracle(e?3:2,3)(r),
+ 'one-shot-and-periodic-timers':(r,e,p)=>timerRepeatOracle(e?0:1,2,p)(r),
+ 'timer-callback-under-load':(r,e,p)=>timerLoadOracle(e?2:6,p)(r),
+ 'timer-command-queue':(r,e,p)=>timerQueueOracle(e?2:0,5,p)(r),
 };
