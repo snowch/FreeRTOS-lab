@@ -134,6 +134,12 @@ export async function runCh67Tests(browser,base) {
         };}
         for(const [edits,p] of [[{},[2,2,3]],[{H_PRIORITY:1},[2,2,1]],[{B_PRIORITY:3},[2,3,3]],[{A_PRIORITY:3,B_PRIORITY:1,H_PRIORITY:2},[3,1,2]],[{A_PRIORITY:1,B_PRIORITY:1,H_PRIORITY:1},[1,1,1]]])
             await check(6,ch6[1],edits,readyOracle(p),'ready-model-summary');
+        const modelRun=await page.evaluate(()=>window.output),modelSource=await editor.inputValue();
+        const modelTrace=JSON.parse((await download('button:has-text("Export recorded trace")')).toString());
+        assert.equal(modelTrace.observationDomain,'logical decision indices (not elapsed time, kernel ticks or physical measurements)');
+        assert.equal(modelTrace.kernel,null);assert.equal(modelTrace.submittedSource,modelSource);assert.deepEqual(modelTrace.result,modelRun);
+        await editorTools(page);const modelZip=readZip(await download('#download-bundle'));
+        assert.equal(modelZip.get('main.c'),modelSource);assert.match(modelZip.get('README.txt'),/Scenario observation domain: logical decision indices/);
         await set(editDefines(baseline(6,ch6[1]),{H_PRIORITY:4}));const invalidModel=await run();assert.equal(invalidModel.status,2);assert.equal(invalidModel.error,99);assert.equal(rows(invalidModel,100).length,0);assert.equal(await page.locator('#ready-model-summary').getAttribute('data-successful-capture'),'false');
 
         const readySource=baseline(6,ch6[1]),wrongCursor=readySource.replace('lab_event(81, d, selected_priority[d], next_scan[d]);','lab_event(81, d, selected_priority[d], d == 0 ? 3 : next_scan[d]);');
