@@ -4,8 +4,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 pins="$root/firmware/pico2/pins.json"
-if [[ $# != 2 || "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
-  echo "Usage on x86_64 Linux: $0 CACHE FRESH_TOOL_DIRECTORY" >&2
+arch="${3:-arm}"
+if [[ ( $# != 2 && $# != 3 ) || ( "$arch" != arm && "$arch" != riscv ) || "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
+  echo "Usage on x86_64 Linux: $0 CACHE FRESH_TOOL_DIRECTORY [arm|riscv]" >&2
   exit 2
 fi
 cache="$(realpath -m "$1")"
@@ -16,7 +17,12 @@ if [[ -e "$tools" ]]; then
 fi
 mkdir -p "$cache/downloads" "$tools"
 pin() {
-  python3 - "$pins" "$1" <<'PY'
+  local pinfile="$pins" property="$1"
+  if [[ "$property" == riscv_gcc.* ]]; then
+    pinfile="$root/firmware/pico2/browser-rv32/pins.json"
+    property="compiler.${property#riscv_gcc.}"
+  fi
+  python3 - "$pinfile" "$property" <<'PY'
 import json, sys
 value = json.load(open(sys.argv[1]))
 for key in sys.argv[2].split("."):
@@ -58,7 +64,9 @@ checkout() {
   [[ "$(git -C "$destination" rev-parse HEAD)" == "$revision" ]]
   [[ -z "$(git -C "$destination" status --porcelain --ignored --untracked-files=all --ignore-submodules=all)" ]]
 }
-for input in gcc picotool cmake ninja; do fetch "$input"; done
+compiler=gcc
+[[ "$arch" != riscv ]] || compiler=riscv_gcc
+for input in "$compiler" picotool cmake ninja; do fetch "$input"; done
 for repository in kernel sdk community; do checkout "$repository"; done
 # Use the exact TinyUSB submodule revision specified by the SDK commit.
 # Do not reset an existing dirty or mismatched checkout.
@@ -77,12 +85,16 @@ while IFS= read -r line; do
     exit 1
   fi
 done < <(git -C "$cache/sdk" submodule status)
-mkdir -p "$tools/arm" "$tools/picotool"
-tar -xf "$cache/downloads/$(pin gcc.file)" -C "$tools/arm" --strip-components=1
+mkdir -p "$tools/$arch" "$tools/picotool"
+if [[ "$arch" == arm ]]; then
+  tar -xf "$cache/downloads/$(pin gcc.file)" -C "$tools/arm" --strip-components=1
+else
+  tar -xf "$cache/downloads/$(pin riscv_gcc.file)" -C "$tools/riscv"
+fi
 tar -xf "$cache/downloads/$(pin picotool.file)" -C "$tools/picotool"
 python3 -m pip install --no-index --no-deps --target "$tools/python" \
   "$cache/downloads/$(pin cmake.file)" "$cache/downloads/$(pin ninja.file)"
-"$tools/arm/bin/arm-none-eabi-gcc" --version
+if [[ "$arch" == arm ]]; then "$tools/arm/bin/arm-none-eabi-gcc" --version; else "$tools/riscv/bin/riscv32-pico-elf-gcc" --version; fi
 "$tools/picotool/picotool/picotool" version
 "$tools/python/cmake/data/bin/cmake" --version
 "$tools/python/bin/ninja" --version
