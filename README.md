@@ -39,9 +39,12 @@ Internet access is needed to fetch pinned build inputs. The optional argument to
 printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
 node tools/build-offline.mjs site .build/site --commit "$(git rev-parse HEAD)"
 node tools/build-offline.mjs --verify .build/site
+SITE_DIR=.build/site node tests/browser/offline-graph.mjs
 SITE_DIR=.build/site node tests/browser/spike.mjs
 SITE_DIR=.build/site node tests/browser/offline.mjs
 ```
+
+The offline regression installs the release explicitly in a fresh browser profile, disables network access and the origin itself, and runs every published lesson’s starter and named edit under each supported profile. Each applicable lesson also builds and downloads both real board-target firmware variants offline; CI independently compares the ELF/UF2 against pinned native tools. New routes must extend the exact offline matrix.
 
 The published **Offline** header control explicitly saves one verified course release while online. After it is ready, all included lessons (including unvisited routes), playground, runtime experiment, C compilers, actual FreeRTOS profiles, models, assessments, local draft/progress features, source/config and trace exports, and Pico 2 RISC-V UF2 builds work in that browser without internet, a remote compiler or separate toolchain. Optional large source-compliance archives and upstream links still need internet; browser storage may be evicted. Native Arm source-project ZIP exports are available offline on lesson pages, but the optional separate native build fetches its toolchain/dependencies on first use unless already cached. To serve the ordinary development tree locally:
 
