@@ -6,8 +6,8 @@
     {
       "id": "tick-isr-wake-task",
       "title": "Wake a task from a timer interrupt",
-      "goal": "Signal a waiting task from the tick hook (timer interrupt callback). Change `WORKER_PRIORITY` from 3 to 1.",
-      "firstRun": "Build & run. Find the injection tick, wake flag and Worker return tick in the Console. After the edit, compare all three.",
+      "goal": "Inject a test signal in the real tick hook (timer interrupt callback). Change `WORKER_PRIORITY` 3 → 1.",
+      "firstRun": "Build & run. Find the injection tick, wake flag (higher-priority task made Ready) and Worker return tick in the Console. Compare after the edit.",
       "minutes": 12,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
@@ -17,7 +17,7 @@
         "Use an ISR-safe notification to make Worker eligible, then perform work in task context.",
         "Compare the actual higher-priority-task-woken flag, task-state samples and kernel selection order."
       ],
-      "context": "Imagine a sensor reports that a result is available. Its interrupt handler should be brief and let an ordinary task do the processing. Here the machine timer really interrupts the emulated CPU. The program injects a single authored request at a known tick inside the kernel's actual tick hook, not a GPIO edge. Observer (priority 4) establishes tick origin and briefly arms the fixture in a balanced critical section after every task handle exists. Worker waits for a notification from tick 0. Background (priority 2) begins eligible work at 1 and stops at target 6 or an independent iteration limit. All reports are printed after the bounded work finishes.",
+      "context": "Imagine a sensor reports that a result is available. Its interrupt handler should be brief and let an ordinary task do the processing. Here the machine timer really interrupts the emulated CPU. The program injects a single authored request at a known tick inside the kernel's actual tick hook, not a GPIO edge. Observer (priority 4) establishes tick origin and arms the fixture after every task handle exists. In task context, its brief balanced critical section includes the pinned, bounded nonblocking xTaskGetTickCount query (which itself uses a nested critical section). This qualified call is not permission to block or call arbitrary task APIs inside critical regions or in an ISR. Worker waits for a notification from tick 0. Background (priority 2) begins eligible work at 1 and stops at target 6 or an independent iteration limit. All reports are printed after the bounded work finishes.",
       "definitions": [
         {"term": "Interrupt and interrupt service routine (ISR)", "meaning": "An interrupt requests CPU attention. An ISR is code invoked to handle it; an interrupted task need not be the next task selected when the handler returns."},
         {"term": "Tick hook", "meaning": "vApplicationTickHook is a configured callback invoked by the kernel's tick processing. In this selected running timer fixture it executes in the actual timer interrupt context. The input we inject there is authored, not an external peripheral."},
@@ -56,7 +56,7 @@
         "Compare offered, accepted, rejected and processed counts, and observe order and actual payloads.",
         "Explain why an accumulated wake flag does not mean that every send succeeded."
       ],
-      "context": "A device may produce several small readings in quick succession. A queue lets a brief handler copy each record and defer processing to a task, but there is finite storage. This fixture injects three authored items (sequence 1, 2, 3; value 10, 20, 30) during one invocation of the actual timer tick hook at tick 2. Worker (priority 3) waits on the empty queue at 0; Background (2) is eligible from 1 until 6 or its bounded iteration limit. Observer (4) samples Worker's state and reports after both tasks have parked. All handles and queue storage exist before arming. The burst is deterministic input, not generated GPIO or a measured peripheral rate.",
+      "context": "A device may produce several small readings in quick succession. A queue lets a brief handler copy each record and defer processing to a task, but there is finite storage. This fixture injects three authored items (sequence 1, 2, 3; value 10, 20, 30) during one invocation of the actual timer tick hook at tick 2. Worker (priority 3) waits on the empty queue at 0; Background (2) is eligible from 1 until 6 or its bounded iteration limit. Observer (4) samples Worker's state and reports after both tasks have parked. All handles and queue storage exist before arming. Observer uses the same brief task-context critical arming and bounded nonblocking tick query as the previous lesson; this is not a general permission to call task APIs inside a protected region. The burst is deterministic input, not generated GPIO or a measured peripheral rate.",
       "definitions": [
         {"term": "Copied event record", "meaning": "A small Item structure containing sequence and value. xQueueSendFromISR copies the structure into the queue; it does not enqueue the address of the temporary local Item."},
         {"term": "Accepted or rejected offer", "meaning": "The actual ISR-safe send succeeds (pdPASS) if the item fits, or returns failure without waiting when there is no space. A rejected offer is not an item for the receiver."},
