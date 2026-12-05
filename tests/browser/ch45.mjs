@@ -238,6 +238,7 @@ export async function runCh45Tests(browser,base) {
             assert.equal(r.stdout,expected);assert.deepEqual(r.events.at(-1),[100,naiveFirst,wait,12]);
         };}
         for(const [start,wait] of [[250,8],[250,4],[254,8],[8,3],[253,4],[255,12]])await check(5,chapter5[3],{START_COUNTER:start,WAIT_STEPS:wait},MODEL,wrapOracle(start,wait),'wrap-summary');
+        await set(editDefines(baseline(5,chapter5[3]),{HORIZON_SLOTS:256}));const invalidWrap=await run();assert.equal(invalidWrap.status,2);assert.equal(invalidWrap.error,99);assert.equal(rows(invalidWrap,100).length,0);assert.equal(await page.locator('#wrap-summary').getAttribute('data-successful-capture'),'false','Invalid full-modulus observation window must not appear successful');
 
         await open(5,chapter5[4]);
         function milestoneOracle(lowWork,highWork,coop){return r=>{
@@ -297,6 +298,13 @@ export async function runCh45Tests(browser,base) {
         await open(5,chapter5[2],true);const late=baseline(5,chapter5[2]);const malformed=late.replace('lab_event(100,','lab_event(101,');assert.notEqual(malformed,late);await set(malformed);r=await run();assert.notEqual(r.status,1);assert.equal(await page.locator('#timing-summary').getAttribute('data-successful-capture'),'false');
         assert.match(await page.locator('#timing-summary').textContent(),/incomplete|inconsistent/i);
         const inconsistent=late.replace('lab_event(30, i + 1, job->planned, job->due);','if (i != 1) lab_event(30, i + 1, job->planned, job->due);');assert.notEqual(inconsistent,late);await set(inconsistent);r=await run();assert.equal(r.status,1);assert.equal(rows(r,30).length,2);assert.equal(await page.locator('#timing-summary').getAttribute('data-successful-capture'),'false');assert.match(await page.locator('#timing-summary').textContent(),/incomplete|inconsistent/i);
+        const reordered=late.replace(/(lab_event\(30, i \+ 1, job->planned, job->due\);[^\n]*)(\n\s*)(lab_event\(31, i \+ 1, job->start, 0\);)/,'$3$2$1');
+        assert.notEqual(reordered,late);await set(reordered);r=await run();complete(r);assert.equal(rows(r,30).length,3);assert(r.events.findIndex(e=>e[0]===31)<r.events.findIndex(e=>e[0]===30),'Source edit really changed captured marker order');
+        assert.equal(await page.locator('#timing-summary').getAttribute('data-successful-capture'),'false');assert.match(await page.locator('#timing-summary').textContent(),/incomplete|inconsistent/i);
+        const earlyReturn=late.replace('lab_event(72, i + 1, job->returned, job->result);','lab_event(72, i + 1, job->target - 1, job->result);');
+        assert.notEqual(earlyReturn,late);await set(earlyReturn);r=await run();complete(r);assert.equal(rows(r,72)[0][2],3);assert.equal(rows(r,71)[0][3],4);assert.equal(rows(r,72)[0][3],1);
+        assert.equal(await page.locator('#timing-summary').getAttribute('data-successful-capture'),'false','Positive absolute wait cannot be shown successful with an early observed return marker');assert.match(await page.locator('#timing-summary').textContent(),/incomplete|inconsistent/i);
+
 
         // Direct worker verifies scenario-mode-profile compatibility, rejects
         // unregistered profiles and retains default behavior for old callers.
