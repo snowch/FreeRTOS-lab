@@ -1,0 +1,18 @@
+name: Native FreeRTOS reference
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Record native compiler
+        run: gcc --version
+      - name: Compile and run actual pinned FreeRTOS
+        run: tests/native/run.sh
