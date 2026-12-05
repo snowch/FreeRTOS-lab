@@ -50,3 +50,13 @@ and exact download, cache tamper/repair, cancellation/update and two tabs with
 independent drafts. Offline readiness follows genuine network-denied browser
 execution, not a simulated output or inferred download percentage. Physical
 Android USB transfer/serial/board measurements remain unverified.
+
+The integrated 26-lesson learner graph is approximately **10 MiB** (126
+core files in the development qualification); the optional compliance
+archives are separately published online. Canonical online navigation uses
+`no-store` and treats genuine HTTP errors as authoritative; only a transport
+failure falls back to the saved active release. Consent binds the exact
+manifest digest and byte count before any asset writes. Cache namespaces
+include the exact service-worker registration path, because Cache Storage
+is otherwise origin-wide. See [release build and retention](offline-release-build.md)
+for exact staging/provenance and the finite online retention window.

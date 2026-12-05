@@ -36,6 +36,7 @@ node tests/browser/spike.mjs
 Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`. To stage and test the same immutable release that includes verified Offline support:
 
 ```sh
+printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
 node tools/build-offline.mjs site .build/site --commit "$(git rev-parse HEAD)"
 node tools/build-offline.mjs --verify .build/site
 SITE_DIR=.build/site node tests/browser/spike.mjs
