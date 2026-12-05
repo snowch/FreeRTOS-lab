@@ -355,7 +355,7 @@ def landing(chapters: list[dict], total: int) -> str:
 <p class="eyebrow">{total} lessons · {len(chapters)} chapters · Active development</p>
 <h1>FreeRTOS Lab</h1>
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
-<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 projects build locally.</p>
+<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser.</p>
 <div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a><span class="hint" id="landing-progress">0 of {total} lessons marked complete</span></div>
 <div class="chapter-jumps">{"".join(jumps)}</div>
 </section>
@@ -370,7 +370,7 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional Pico 2 project export is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional browser-built Pico 2 UF2 firmware is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 

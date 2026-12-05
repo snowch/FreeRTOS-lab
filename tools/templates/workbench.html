@@ -45,11 +45,9 @@ $options
           <p id="hardware-description"></p>
           <p id="firmware-unavailable" hidden>A browser-built UF2 is not qualified for this lesson and release. The separate source project may be available below.</p>
           <div id="firmware-controls" hidden>
-            <p>Build your current C draft locally in your browser for the RP2350 RISC-V target. No desktop toolchain is needed. This is a separate firmware build, not the emulated C program you run above. The browser compiler supports the lesson APIs and C output subset; an unsupported edit may fail to build.</p>
-            <p id="firmware-port-note" class="hint"></p>
             <div class="controls firmware-actions">
               <button id="build-pico2" type="button" disabled>Build Pico 2 firmware</button>
-              <button id="stop-pico2" type="button" disabled>Stop firmware build</button>
+              <button id="stop-pico2" type="button" hidden disabled>Stop firmware build</button>
               <button id="download-uf2" type="button" disabled>Download UF2</button>
             </div>
             <p id="firmware-status" role="status" aria-live="polite" class="hint">Build the current draft to enable Download UF2.</p>
@@ -61,6 +59,10 @@ $options
               <p class="hint">The prebuilt SDK and board runtime include fixed binary metadata. Use the current C and build hashes below to identify your draft.</p>
               <dl id="firmware-identity" class="meta"></dl>
               <button id="download-elf" type="button" disabled>Download ELF</button>
+            </details>
+            <details class="secondary"><summary>Target and supported C</summary>
+              <p>This is a separate physical RP2350 firmware build, not the emulated C program you run above. The compiler supports the lesson APIs and C output subset; an unsupported edit may fail to build.</p>
+              <p id="firmware-port-note" class="hint"></p>
             </details>
             <details id="firmware-transfer" class="secondary">
               <summary>Copy UF2 to the board (including Android)</summary>

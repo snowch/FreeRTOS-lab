@@ -124,6 +124,7 @@ function controls(running = Boolean(worker)) {
   ui['firmware-unavailable'].hidden = !ready || Boolean(firmwareProfile);
   ui['build-pico2'].disabled = !ready || !firmwareProfile || running || firmwareBusy;
   ui['stop-pico2'].disabled = !firmwareBusy;
+  ui['stop-pico2'].hidden = !firmwareBusy;
   const currentBuild = Boolean(firmwareProfile && currentFirmware() && !firmwareBusy);
   ui['download-uf2'].disabled = !currentBuild;
   ui['download-elf'].disabled = !currentBuild;
@@ -204,10 +205,10 @@ function showProfile() {
   ui['mode-description'].textContent = mode.description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
-    ? 'A standalone conceptual model on Pico 2: no FreeRTOS kernel is linked. Logical slots are still the model’s rules, not physical time measurements.'
-    : 'Build the same edited C application for Pico 2 with a different board adapter and the actual FreeRTOS kernel. Board configuration and timing differ from the emulated browser target.';
+    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. Logical slots are still conceptual, not physical time. No desktop tools needed.'
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
-    ? 'This model firmware links no FreeRTOS kernel and does not measure physical time.'
+    ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
     : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling.';
   ui['hardware-status'].textContent = '';
   ui['setup-heading'].textContent = mode.setupHeading;
