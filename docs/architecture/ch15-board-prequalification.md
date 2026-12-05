@@ -222,3 +222,45 @@ implementation issue/batch before broad memory lesson publication.
   all required checks and live deployment verification. Prior board
   bytes preserved, old actual/model function unchanged, no fabricated
   physical memory, timing, USB or stack measurements.
+
+## Production profile integration after the console-start repair
+
+The exact #36 candidate source `ce463555bde4803c0916fe28e693fc49eb80e938`
+adds a board-owned wait-for-USB-CDC-DTR console start gate. The distinct
+memory profile retains that same policy and both RISC-V actual profile
+port repairs. This changes the previous spike's board runtime object
+(not its fixed header); post-console-gate memory relocatable SHA256:
+`e2842b3505180b1f98acd780fa2f322ab96c59ed05ff80e980019a3ae824ddba`.
+Its new fixed profile descriptor adds only the four actual memory
+capability flags. The standard actual/model fixed board asset files
+were independently rebuilt byte-for-byte against the exact #36
+artifact (the subsequent candidate diff changed only browser tests).
+Their eight identities are checked in `tools/board_profiles.py` as a
+required build-time gate; genuine future runtime changes require explicit
+requalification rather than silently changing prior lessons.
+
+The post-console-gate private combined fixture used the production
+manifest/source generators, actual worker/map, exact current C drafts
+and actual compiler/linker SDK objects. All 17 authored qualification
+variants (12 actual and 5 conceptual), plus 12 independent actual kernel
+probe variants, compiled natively for Arm and RISC-V and with the genuine
+browser board builder: 87 firmware builds. All 29 browser board ELFs
+passed independent pinned picotool conversion byte equality along with
+the appropriate repaired-port, memory/static provider and console-start
+checks; native RISC-V builds passed the same verifier. Native Arm
+matching ELF-backed bytes, ABI, memory/static symbols and console
+gate all passed. Wrong explicit board tokens and missing hook failed
+closed. Separate native Arm source ZIP build ran its own build script
+with pinned cached dependencies, carrying the explicit actual-memory
+token and exact header identities (41,680 matching ELF-backed bytes).
+A mobile-width browser additionally built and downloaded the four
+authored starters' mapped project ZIPs; each ZIP contained the exact
+C draft, selected token and exact selected Arm header digests.
+
+Local supporting evidence: `/tmp/ch15-board-production`, with
+`browser-variants.log`, `browser-variants-verify.log`,
+`native-variants-{arm,riscv}.log`, `zip-build.log`, `ui.log`, and
+individual exact C/ELF/UF2/receipts. This was an isolated integration
+fixture, not the eventual merged exact-head release. Whole-course
+online/offline and CI/deployment gates must still run on that head.
+No physical execution is implied.

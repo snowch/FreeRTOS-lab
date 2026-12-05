@@ -1,6 +1,5 @@
 """Independent linked-binary identity checks for optional fixed memory profile."""
 from pathlib import Path
-import re
 
 MEMORY_ONLY_SYMBOLS = {
     'vApplicationMallocFailedHook', 'xQueueGenericCreateStatic',

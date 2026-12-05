@@ -24,6 +24,9 @@ def verify(build, out, prefix, picotool, profile, source):
         wrapper = next(path for path in config_hashes if '/lesson/' in path)
         require('-I' + str((ROOT / wrapper).parent) in (build / 'build.ninja').read_text(),
                 "Selected Arm wrapper include path absent from build graph")
+    else:
+        require('-I' + str((ROOT / 'runtime/rv32/model').resolve()) in (build / 'build.ninja').read_text(),
+                "Selected Arm model include path absent from build graph")
     names = ("pico2_lesson.elf", "pico2_lesson.elf.map", "pico2_lesson.uf2")
     elf, mapfile, uf2 = (build / name for name in names)
     for f in (elf, mapfile, uf2):
