@@ -28,14 +28,14 @@ export function logicalRows(start,mode){
     return [[93,0,start,mode],...schedule.flatMap(([id,shared,local],i)=>[[91,id,i+1,shared],[92,id,i+1,local]]),[100,schedule.length,final,schedule.length]];
 }
 
-function modelOracle(start,mode){return r=>{
+export function modelOracle(start,mode){return r=>{
     const expected=logicalRows(start,mode);assert.deepEqual(r.events,expected);
     const names=['Aggregator','A','B'],operation=['','read','store','indivisible model increment','private increment','aggregate'];
     let out=`Concept model (logical operations, not kernel ticks)\nInitial count: ${start}; mode ${mode}\n`;
     for(let i=1;i<expected.length-1;i+=2){const [,id,index,shared]=expected[i],local=expected[i+1][3];out+=`Step ${index}: ${names[Math.floor(id/10)]} ${operation[id%10]}; local ${local}; shared ${shared}\n`;}
     const final=start+(mode===0?1:2);out+=`Intended increments: 2; observed increase: ${final-start}\nFinal count: ${final}\n`;assert.equal(r.stdout,out);
 };}
-function updateOracle(start,protect,work,release=1){return r=>{
+export function updateOracle(start,protect,work,release=1){return r=>{
     assert.deepEqual(rows(r,93),[[93,0,start,protect]]);assert.deepEqual(rows(r,94),[[94,0,work,release]]);
     const starts=rows(r,91),values=rows(r,92);assert.equal(starts.length,4);assert.equal(values.length,4);
     const read=(tag,phase)=>values.find(e=>e[1]===tag&&e[2]===phase),outside=(tag,phase)=>starts.find(e=>e[1]===tag&&e[3]===phase);
@@ -55,7 +55,7 @@ function updateOracle(start,protect,work,release=1){return r=>{
     out+=lost?'Lost update observed.\n':protect?'Both protected increments preserved.\n':'No lost update observed; this capture alone does not prove safety.\n';
     out+='Capture ended at tick 20\n';assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,2,final,20]);
 };}
-function protectionOracle(mode,work,release=1){return r=>{
+export function protectionOracle(mode,work,release=1){return r=>{
     assert.deepEqual(rows(r,93),[[93,0,work,mode]]);assert.deepEqual(rows(r,94),[[94,0,release,20]]);
     const snapshots=rows(r,92);assert.equal(snapshots.length,2);assert.deepEqual(snapshots.map(e=>e.slice(0,3)),[[92,1,1],[92,1,2]]);const [before,after]=snapshots.map(e=>e[3]);assert(after>=before&&after<10000);
     const delta=after-before;const phases=rows(r,91);assert.equal(phases.length,3);const lowBefore=phases.find(e=>e[1]===1&&e[3]===1),lowAfter=phases.find(e=>e[1]===1&&e[3]===2),high=phases.find(e=>e[1]===2&&e[3]===3);
@@ -67,7 +67,7 @@ function protectionOracle(mode,work,release=1){return r=>{
     let out=`Mode: ${['scheduler suspended','critical region','neither'][mode]}; local work iterations: ${work}\nLow: outside before tick ${lowBefore[2]}; outside after tick ${lowAfter[2]}\nTick hook inside entry: ${before}; inside before exit: ${after}; delta: ${delta}\nHigh checkpoint tick: ${high[2]}\n`;
     out+=delta===0?'No hook calls observed between the samples.\nA zero delta alone does not establish a timer boundary occurred.\n':'Hook activity observed between the samples.\n';out+='Capture ended at tick 20\n';assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,2,delta,20]);
 };}
-function ownerOracle(na,nb,a,b){return r=>{
+export function ownerOracle(na,nb,a,b){return r=>{
     assert.deepEqual(rows(r,110),[[110,1,na,a],[110,2,nb,b]]);
     const sends=rows(r,91),returns=rows(r,92),receipts=rows(r,93),running=rows(r,94);assert.equal(sends.length,na+nb);assert.equal(returns.length,sends.length);assert.equal(receipts.length,sends.length);assert.equal(running.length,sends.length);
     const expected=[];let out='Queue depth: 2; send wait: 4 ticks; receive wait: 6 ticks\n';
@@ -99,7 +99,7 @@ function synchronizationOps(r){
 const call=(o)=>[o.call,o.ret[0],o.ret[1]];
 const statusName=n=>({0:'Running',1:'Ready',2:'Blocked',3:'Suspended'})[n]||'Other';
 const operationLine=(name,o,label='count')=>`${name}: call ${o.call}, return ${o.ret[0]}; elapsed ${o.ret[0]-o.call}; ${o.ret[1]?'success':'failure'}; sampled ${label} ${o.sample[1]}\n`;
-function binaryOracle(last,wait){return r=>{
+export function binaryOracle(last,wait){return r=>{
     const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,1);assert.equal(ops.size,6);
     // At the exact expiry tick Receiver is higher priority than Signaller:
     // the pending take can fail before the later give is accepted.
@@ -118,7 +118,7 @@ function binaryOracle(last,wait){return r=>{
     out+=`Gives accepted: ${gives} / 3; Takes successful: ${takes} / 3\nRejected gives: ${3-gives}; Failed takes: ${3-takes}\nFinal binary count: ${final}\n`;
     assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,6,gives+takes,10]);
 };}
-function countingOracle(cap,wait,a,b,c){return r=>{
+export function countingOracle(cap,wait,a,b,c){return r=>{
     const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,cap);
     const cAcquired=cap===3||wait>=a; // At equality A has higher priority and gives first.
     const cStart=cap===3?0:a;const served=cAcquired?3:2;
@@ -138,7 +138,7 @@ function countingOracle(cap,wait,a,b,c){return r=>{
     for(const [tag,name] of [[1,'A'],[2,'B'],[3,'C']]){out+=operationLine(`${name} Take`,ops.get(tag*100+1));if(ops.has(tag*100+2))out+=operationLine(`${name} Give`,ops.get(tag*100+2));else out+=`${name} did not acquire a permit; no Give attempted\n`;}
     out+=`Workers served: ${served} / 3; permits returned: ${served}\nFinal available permits: ${cap}\n`;assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,3+served,2*served,12]);
 };}
-function mutexOracle(hold,wait,a,b){return r=>{
+export function mutexOracle(hold,wait,a,b){return r=>{
     const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,1);const success=1+wait>=hold; // In these fixed browser tasks, A runs first at equality.
     const acquired=success?2:1;const total=a+(success?b:0);
     assert.deepEqual([101,102,201].map(id=>call(ops.get(id))),[[0,0,1],[hold,hold,1],[1,success?hold:1+wait,Number(success)]]);assert.equal(ops.has(202),success);if(success)assert.deepEqual(call(ops.get(202)),[hold,hold,1]);

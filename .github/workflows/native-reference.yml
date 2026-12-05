@@ -55,6 +55,10 @@ jobs:
           node tools/retain-offline-releases.mjs .build/site https://snowch.github.io/FreeRTOS-lab/ "${args[@]}" --keep 2
       - name: Verify immutable release bytes and retained graphs
         run: node tools/build-offline.mjs --verify .build/site
+      - name: Reject hidden network and missing offline graph dependencies
+        env:
+          SITE_DIR: .build/site
+        run: node tests/browser/offline-graph.mjs
       - name: Verify generated artifact on static project subpath
         env:
           SITE_DIR: .build/site
@@ -63,6 +67,7 @@ jobs:
         env:
           SITE_DIR: .build/site
           PICO2_OFFLINE_EVIDENCE_DIR: test-results/pico2-offline-firmware
+          PICO2_OFFLINE_MATRIX_EVIDENCE_DIR: test-results/pico2-offline-matrix
         run: node tests/browser/offline.mjs
       - name: Independently verify the offline-built firmware with pinned picotool
         run: |
@@ -80,6 +85,12 @@ jobs:
             --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
             --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool" \
             --native "$RUNNER_TEMP/pico2-rv32-native-matrix"
+      - name: Independently compare the complete offline-built board matrix with pinned native tools
+        run: |
+          python3 tests/firmware/verify_rv32_matrix.py test-results/pico2-offline-matrix \
+            --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
+            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool" \
+            --native "$RUNNER_TEMP/pico2-rv32-native-matrix"
       - name: Upload board firmware build-only evidence (not physical execution)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -87,6 +98,7 @@ jobs:
           path: |
             test-results/pico2-browser-firmware
             test-results/pico2-offline-firmware
+            test-results/pico2-offline-matrix
             ${{ runner.temp }}/pico2-rv32-native-matrix
           if-no-files-found: error
       - name: Upload the tested Pages artifact

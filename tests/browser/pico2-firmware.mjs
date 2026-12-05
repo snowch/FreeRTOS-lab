@@ -44,8 +44,12 @@ async function assertUnavailable(page){
 // Actual UI path with real local compiler/linker, no mocks for successful
 // builds. Both artifacts are downloaded for independent host picotool/ELF
 // checks; we do not trust the browser converter as its own verifier.
-export async function runPico2FirmwareTests(browser,base){
-    const evidence=resolve(process.env.PICO2_EVIDENCE_DIR||'test-results/pico2-browser-firmware');
+export async function runPico2FirmwareTests(browser,base,options={}){
+    // Exhaustive saved-release proof reuses every positive board assertion.
+    // Ordinary online runs always continue through all adversarial tests.
+    const offline=options.offlineContext!==undefined;
+    if(offline){assert(options.offlineContext&&typeof options.readManifest==='function'&&typeof options.runVariant==='function'&&options.evidenceDir,'Explicit offline matrix context, loader, runner and evidence destination required');}
+    const evidence=resolve(offline?options.evidenceDir:(process.env.PICO2_EVIDENCE_DIR||'test-results/pico2-browser-firmware'));
     // Never mix previous artifacts with this publication, or silently
     // overwrite an arbitrary external directory supplied via environment.
     await mkdir(evidence,{recursive:true});
@@ -59,25 +63,27 @@ export async function runPico2FirmwareTests(browser,base){
     const expectedPins={sdkRevision:commonPins.sdk.commit,tinyusbRevision:commonPins.tinyusb.commit,
         kernelRevision:commonPins.kernel.commit,communityPortRevision:commonPins.community.commit,
         port:rvPins.port,compiler:rvPins.compiler};
-    const owned=new Set(['.pico2-browser-test-evidence','manifest.json','manifest-hash.txt','verification.json',...matrix.map(item=>item.id)]);
+    const owned=new Set(['.pico2-browser-test-evidence','manifest.json','manifest-hash.txt','verification.json',...(offline?['offline-runs.json']:[]),...matrix.map(item=>item.id)]);
     assert(existing.length===0||(existing.includes('.pico2-browser-test-evidence')&&
         await readFile(marker,'utf8')===markerText&&existing.every(name=>owned.has(name))),
         'Evidence directory must be empty or a prior test-owned directory');
     if(existing.length)for(const name of existing)await rm(join(evidence,name),{recursive:true,force:true});
     await writeFile(marker,markerText);
     const expectedScenarios={};
-    const page=await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820},acceptDownloads:true});
+    const page=offline?await options.offlineContext.newPage():await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820},acceptDownloads:true});
     const context=page.context(),requests=[],external=[],errors=[];
-    context.on('request',request=>{
+    const observeRequest=request=>{
         const url=new URL(request.url());
         if(['blob:','data:'].includes(url.protocol)||url.pathname==='/favicon.ico')return;
         requests.push(url.href);
         if(url.origin!==base.origin||!url.pathname.startsWith(base.pathname))external.push(url.href);
-    });
+    };
+    context.on('request',observeRequest);
     page.on('pageerror',error=>errors.push(String(error)));
     const open=async(item)=>{
         const chapter=item.source.split('/')[0];
-        await page.goto(new URL('chapters/'+chapter+'/'+item.id+'/',base).href);
+        const navigation=await page.goto(new URL('chapters/'+chapter+'/'+item.id+'/',base).href);
+        if(offline)assert(navigation?.ok()&&navigation.fromServiceWorker(),'Fresh canonical lesson navigation uses saved graph only: '+item.id);
         await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
         await openDisclosure(page,'hardware-tools');
         assert(await page.locator('#firmware-controls').isVisible(),'Board firmware qualified for '+item.id);
@@ -92,9 +98,8 @@ export async function runPico2FirmwareTests(browser,base){
             expectedScenarios[scenario]=mode;
             const canonical=await readFile(join('content/chapters',item.source),'utf8');
             assert.equal(await page.locator('#code').inputValue(),canonical,'actual starter C from published lesson '+item.id);
-            const response=await page.request.get(new URL('assets/manifest.json',base).href);
-            assert(response.ok());
-            const bytes=await response.body();
+            const bytes=offline?await options.readManifest(page):await (async()=>{const response=await page.request.get(new URL('assets/manifest.json',base).href);assert(response.ok());return response.body();})();
+            assert(Buffer.isBuffer(bytes));
             if(manifestHash)assert.equal(sha(bytes),manifestHash,'All lessons use same asset publication');
             manifest=JSON.parse(bytes.toString('utf8'));manifestHash=sha(bytes);manifestBytes=bytes;
             assert.equal(manifest.pico2.target,'rp2350-riscv');
@@ -109,6 +114,10 @@ export async function runPico2FirmwareTests(browser,base){
                 await page.locator('#code').fill(source);
                 await assertUnavailable(page);
                 await assertConsoleCleared(page);
+                // The offline matrix also executes the exact same current C
+                // against every selected learner runtime profile before the
+                // separate board build. A board build must preserve Console.
+                const previous=offline?await options.runVariant({page,item,scenario,mode,variant,source,manifest,manifestHash}):null;
                 const start=requests.length;
                 await page.locator('#build-pico2').click();
                 const status=await waitResult(page);
@@ -139,8 +148,8 @@ export async function runPico2FirmwareTests(browser,base){
                 assert.equal(elf.readUInt16LE(18),243); // RISC-V
                 assert.equal(uf2.readUInt32LE(28),0xe48bff57); // E10 absolute marker
                 assert.equal(uf2.readUInt32LE(512+28),0xe48bff5a); // RP2350 RISC-V
-                await assertConsoleCleared(page);
-                assert.equal(await page.evaluate(()=>window.output),null,'Firmware build did not run emulator');
+                if(offline){assert(previous,'Offline current actual/model result required');await assertConsole(page,previous);assert.deepEqual(await page.evaluate(()=>window.output),previous,'Board build preserves exact existing emulator result');}
+                else {await assertConsoleCleared(page);assert.equal(await page.evaluate(()=>window.output),null,'Firmware build did not run emulator');}
                 assert(!requests.slice(start).some(href=>new URL(href).pathname.endsWith('/emulator.wasm')),'Separate board firmware build did not fetch emulator');
                 const dest=join(evidence,item.id,variant);
                 await mkdir(dest,{recursive:true});
@@ -158,14 +167,16 @@ export async function runPico2FirmwareTests(browser,base){
                     assert.notEqual(buildHash,baseline.buildHash);
                 }
             }
+            if(offline&&options.afterLesson)await options.afterLesson({page,item,scenario,canonical,edited:makeEdit(canonical,item.edits),manifest,manifestHash});
             // Leaving/refilling the source must discard successfully built output.
             await page.locator('#code').fill(canonical);
             await assertUnavailable(page);
-            console.log('PASS Pico 2 local firmware starter + named edit/download:',item.id,item.profile);
+            console.log('PASS Pico 2 '+(offline?'fully offline':'local')+' firmware starter + named edit/download:',item.id,item.profile);
         }
         assert.deepEqual(manifest.pico2.scenarios,expectedScenarios,'Firmware manifest exactly covers named lesson matrix');
         await writeFile(join(evidence,'manifest.json'),manifestBytes);
         await writeFile(join(evidence,'manifest-hash.txt'),manifestHash+'\n');
+        if(offline){assert.deepEqual(external,[]);assert.deepEqual(errors,[]);return {manifestHash,lessons:matrix.length,artifacts:matrix.length*2};}
 
         const item=matrix[0];await open(item);
         await openDisclosure(page,'firmware-transfer');
@@ -292,5 +303,5 @@ export async function runPico2FirmwareTests(browser,base){
         assert.equal(invalid.manifest.errorCode,'MANIFEST_MISMATCH');
         assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
         console.log('PASS Pico 2 board worker integrity/mode/size/diagnostics, Stop/edit stale prevention, Console preservation, 320/390/820/1440, no external compile requests; physical hardware NOT TESTED');
-    }finally{await page.close();}
+    }finally{context.off('request',observeRequest);await page.close();}
 }
