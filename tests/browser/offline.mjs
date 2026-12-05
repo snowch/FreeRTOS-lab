@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {runOfflineSourceImportTests} from './source-import.mjs';
 import {runOfflineCourseMatrix} from './offline-course-matrix.mjs';
 import {countNotifyOracle,sharedFlagsOracle} from './ch1011.mjs';
 import {wakeIsrOracle,timerLoadOracle,DAEMON1,DAEMON3} from './ch1213.mjs';
@@ -527,6 +528,7 @@ async function primary(browser,base,manifest,server){
         const networkMark=server?.requests.length;
         offline=true;server?.network(false);await context.setOffline(true);
         const second=await context.newPage();const drafts=await verifyFreshRun(second,base,manifest,{local:Boolean(server)});
+        await runOfflineSourceImportTests(context,base,manifest);
         if(server){const attempts=server.requests.slice(networkMark);assert(attempts.every(r=>r.denied),'No response bytes served by local origin after network cut');console.log('Offline origin cut: denied background/navigation requests',attempts.map(r=>r.path));}
         assert.deepEqual(nonSW,[],'All successful offline responses came from Service Worker');
         offline=false;server?.network(true);await context.setOffline(false);

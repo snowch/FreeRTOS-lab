@@ -48,6 +48,12 @@ assert.match(pinned,/data-src="unused" src="\.\/releases\/__FREERTOS_OFFLINE_REL
 for(const css of ['@import "https://example.invalid/style.css";','body{background:url(//example.invalid/a.png)}','body{background-image:image-set("https://example.invalid/a.png" 1x)}','body{background:url("./missing.png")}'])
   assert.throws(()=>verifyStylesheet(css,'workbench.css',name=>names.includes(name)),/Offline dependency:/);
 await assert.rejects(run({drop:['fonts/plex-sans.woff2']}),/missing stylesheet resource/);
+await assert.rejects(run({drop:['source-import.js']}),/missing learner file|missing page resource/);
+await bad('assets/manifest.json',m=>{delete m.buildCommands;},/missing fixed build argument metadata/);
+await bad('assets/manifest.json',m=>{delete m.buildCommands.browser['freertos-browser'];},/browser build argument profile coverage mismatch/);
+await bad('assets/manifest.json',m=>{m.buildCommands.browser['freertos-preemptive-200hz'].compile.push('-DQA_FORGED=1');},/browser build argument metadata mismatch/);
+await bad('assets/manifest.json',m=>{delete m.buildCommands.pico2.model;},/Pico 2 build argument profile coverage mismatch/);
+await bad('assets/manifest.json',m=>{m.buildCommands.pico2['actual-memory'].link=m.buildCommands.pico2['actual-memory'].link.filter(a=>a!=='--require-defined=lesson_main');},/Pico 2 build argument metadata mismatch/);
 const first=(await asJson('course-inventory.json')).chapters[0].lessons[0];
 await assert.rejects(run({drop:[first.route+'index.html']}),/missing learner file/);
 await bad('assets/manifest.json',m=>{delete m.assets['tcc-rv32.wasm'];},/missing runtime dependency/);
