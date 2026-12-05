@@ -56,6 +56,13 @@ for entry in '1 1 100 3' '1 0 100 1' '0 0 100 1' '1 1 200 1'; do
   run_bounded 10s "$build/schedule" | grep -Fx "PASS: native scheduling preemption=$preemption; priority B=$priority; high saw low done=$((1-preemption)); tick rate=$rate; ms 25/15/5=$((25*rate/1000))/$((15*rate/1000))/$((5*rate/1000)); absolute delay positive/past/equal verified"
 done
 
+# Real contexts and queue operations on independent native FreeRTOS.
+for entry in '41 2' '173 1'; do
+  read -r reading pool <<< "$entry"
+  compile queue-context queue-context -DREADING_VALUE="$reading" -DPOOL_SIZE="$pool"
+  run_bounded 10s "$build/queue-context" | grep -Fx "PASS: native queue/context value=$reading; FIFO copy, peek, capacity/drop, finite sender/receiver wake/timeout, nested locals, pool slots=$pool ownership verified"
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"
