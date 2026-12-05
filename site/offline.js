@@ -51,7 +51,7 @@
   const metaBase = document.querySelector('meta[name="lab-base"]')?.content;
   const running = document.querySelector('meta[name="lab-release"]')?.content;
   const HASH = /^[0-9a-f]{64}$/;
-  const MAX_METADATA = 512 * 1024;
+  const MAX_METADATA = 2 * 1024 * 1024;
   let base;
   try {
     if (metaBase && running && HASH.test(running)) {
@@ -103,6 +103,7 @@
     $('offline-error').hidden = !message;
   }
   function render() {
+    const priorFocus = document.activeElement;
     const busy = Boolean(pending === 'save' || snapshot?.busy);
     const locked = Boolean(pending || snapshot?.busy || checking);
     const active = snapshot?.active || null;
@@ -182,7 +183,17 @@
     $('offline-confirm-remove').disabled = locked;
     if (!$('offline-remove').hidden && locked) $('offline-remove-confirmation').hidden = true;
     $('offline-version').textContent = `This page: ${short(running)} · saved: ${short(active)} · latest checked: ${short(latest?.id)}`;
-    $('offline-size').textContent = latest ? `Offline course download: about ${size(latest.bytes)}. ${Number.isSafeInteger(snapshot?.activeBytes) && snapshot.activeBytes > 0 ? 'Saved release: ' + size(snapshot.activeBytes) + '.' : ''}` : 'Download size is unavailable until the published release is checked.';
+    const savedSize = Number.isSafeInteger(snapshot?.savedCopies) && snapshot.savedCopies > 0 ? ` ${snapshot.savedCopies} saved release${snapshot.savedCopies === 1 ? '' : 's'} (${size(snapshot.savedBytes)}).` : '';
+    $('offline-size').textContent = (latest ? `Offline course download: about ${size(latest.bytes)}.` : 'Download size is unavailable until the published release is checked.') + savedSize;
+    $('offline-remove').textContent = snapshot?.savedCopies > 1 ? 'Remove offline copies' : 'Remove offline copy';
+    // Controls may disappear at completion/cancellation. Retain ordinary
+    // keyboard focus, but move it from an unavailable action to another
+    // usable action only while this modal is open (not another page control).
+    if (dialog.open && priorFocus && dialog.contains(priorFocus) && (priorFocus.disabled || priorFocus.closest('[hidden]')) && (document.activeElement === priorFocus || document.activeElement === document.body)) {
+      const candidates = busy ? ['offline-cancel','offline-close'] : ['offline-verify','offline-save','offline-close'];
+      const next = candidates.map($).find(control => control && !control.disabled && !control.closest('[hidden]'));
+      next?.focus();
+    }
     showError();
     if (busy && !checking && !pending && !pollTimer) {
       pollTimer = setTimeout(() => { pollTimer = null; refresh(false); }, 1200);
