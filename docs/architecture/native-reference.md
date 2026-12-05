@@ -23,6 +23,7 @@ These lines are emitted only after the kernel/API assertions and actual event-or
 ## Independently predicted event order
 
 All three application tasks start ready; high (3), medium (2), low (1).
+A queue transfers readings between tasks, a mutex grants one task exclusive ownership, and priority inheritance temporarily raises the holder’s priority when a higher-priority task waits for that mutex.
 
 | Record | Actual application checkpoint / required observation |
 | --- | --- |
@@ -35,7 +36,7 @@ All three application tasks start ready; high (3), medium (2), low (1).
 | 7 | Low continues at base priority 1 after releasing the mutex. |
 | 8 | High resumes after at least three ticks and the low task’s notification, retaining both local variables. Low also verifies its local canary after disinheritance. |
 
-Counting semaphore initial empty, give and take operations are also asserted. Event slots are fixed-size and records are serialized in a critical section. Only the controller prints at completion, avoiding concurrent stdio locks on the POSIX port.
+Counting semaphore initial empty, give and take operations are also asserted. Event slots are fixed-size and records are serialized in a critical section. Only the high task prints at completion, avoiding concurrent stdio locks on the POSIX port.
 
 ## Limits
 

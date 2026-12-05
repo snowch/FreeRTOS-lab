@@ -7,7 +7,7 @@ An original browser-first course in development, using the actual FreeRTOS kerne
 - [Reference lab findings and staged curriculum plan](docs/architecture/reference-and-delivery-plan.md)
 - [Native test, reproducibility and limitations](docs/architecture/native-reference.md)
 
-To run native reference tests on Linux with Git, GCC, Bash and GNU coreutils:
+From the repository root, run native reference tests on x86_64 Linux with Git, GCC, Bash and GNU coreutils. Internet access is needed to fetch the pinned kernel, or pass a pristine pinned checkout path as an argument:
 
 ```sh
 tests/native/run.sh

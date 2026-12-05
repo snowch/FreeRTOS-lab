@@ -1,5 +1,5 @@
 /* Independent native reference: assertions on the actual kernel APIs.
- * Intentionally no stdout calls from scheduled tasks. The controller
+ * No concurrent stdout calls from scheduled tasks. The high task
  * writes the results only after every other application task has blocked.
  */
 #include "FreeRTOS.h"
