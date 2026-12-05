@@ -35,7 +35,11 @@ function priorityCheck(r,lesson,mode,delay,medium,lowEntry,lowExit,highEntry,hig
     assert(samples.at(-1)[1]>medium&&samples.at(-1)[1]<=10);assert(samples.every(e=>e[2]===1));assert.equal(samples[0][3],1);assert.equal(samples[3][3],1);
     assert.deepEqual(samples.map(e=>e[3]),[1,inherited?3:1,inherited&&delay>=3?3:1,1]);
     assert.deepEqual(state.map(e=>e[3]),[1,delay<=2?1:2,delay<=3?1:2,2]);
-    assert(select(r,1,lowExit),'Low actually selected at release/commit');assert(select(r,2,highEntry),'High actually selected at successful entry');
+    const lowSwitch=select(r,1,lowExit),highSwitch=select(r,2,highEntry);
+    assert(lowSwitch&&highSwitch,'Actual Low release/commit and High entry kernel selections');
+    assert.equal(lowSwitch[3],inherited?3:1,'Immutable kernel switch-in records inherited effective priority, not inferred from timing');
+    assert.equal(highSwitch[3],3);assert(at(r,lowSwitch)<at(r,low[2]));assert(at(r,highSwitch)<at(r,high[1]));
+    if(inherited)assert(at(r,high[0])<at(r,lowSwitch)&&at(r,low[2])<at(r,highSwitch));
     assert.equal(r.events.at(-1)[1],highEntry-1);assert.equal(r.events.at(-1)[3],10);
     return {low,high,med,samples,state};
 }
@@ -206,9 +210,12 @@ export async function runCh1011Tests(browser,base){
         await incomplete(editDefines(source,{LOCK_MODE:3}),{assertion:true});
         // Actual code records inconsistent evidence; do not change the kernel action.
         await incomplete(source.replace('lab_event(123, s->tick, s->base, s->effective);','lab_event(123, s->tick, s->base + 8, s->effective);'));
+        await incomplete(editDefines(source,{LOCK_MODE:2}).replace('lab_event(123, s->tick, s->base, s->effective);','lab_event(123, s->tick, s->base, s->tick == 2 ? 1 : s->effective);'));
         await open(10,ch10[1],'priority-inversion-summary');
         await variants([[{},1,4],[{WORK_INSIDE_LOCK:0},0,4],[{PREPARE_TICKS:2},1,2],[{PREPARE_TICKS:5},1,5],[{PREPARE_TICKS:5,WORK_INSIDE_LOCK:0},0,5],[{PREPARE_TICKS:3,WORK_INSIDE_LOCK:0},0,3]],holdOracle);
         await incomplete(source.replace('lab_event(127, 0, final.count, final.checksum);','lab_event(127, 0, final.count, final.checksum + 1);'));
+        await incomplete(source.replace('lab_event(124, 1, tick, phase);','lab_event(124, 1, phase == 2 ? tick + 20 : tick, phase);'));
+        await incomplete(source.replace('lab_event(126, 2, complete, jobs[1].acquired && complete <= origin + 3);','lab_event(126, 2, complete - 1, jobs[1].acquired && complete <= origin + 3);'));
         await check({},holdOracle(1,4));await widths();
         console.log('PASS Chapter 10 actual binary/mutex/no-lock interference, priority inheritance/disinherit samples, delayed Give return, and protected record/hold/deadline variants');
         await open(11,ch11[0],'notifications-summary');
@@ -220,6 +227,7 @@ export async function runCh1011Tests(browser,base){
         await variants([[{},3,2],[{CLEAR_MASK:1},1,2],[{CLEAR_MASK:0},0,2],[{SAMPLE_REPEAT:1},3,1],[{CLEAR_MASK:1,SAMPLE_REPEAT:1},1,1],[{CLEAR_MASK:2},2,2]],bitNotifyOracle);
         await incomplete(source.replace('lab_event(114, id, op->returned, op->mask);','if (id != 103) lab_event(114, id, op->returned, op->mask);'));
         await widths();
+        await incomplete(source.replace('lab_event(112, id, op->returned, op->success);','lab_event(112, id, id == 102 ? op->returned - 1 : op->returned, op->success);'));
         await open(11,ch11[2],'event-group-summary');
         await variants([[{},1,1,5],[{WAIT_ALL:0},0,1,5],[{WAIT_TICKS:3},1,1,3],[{WAIT_TICKS:4},1,1,4],[{CLEAR_ON_EXIT:0},1,0,5],[{WAIT_ALL:0,CLEAR_ON_EXIT:0},0,0,5]],eventAnyOracle);
         await incomplete(source.replace('lab_event(115, id, r->sampled_tick, r->sampled);','lab_event(115, id, r->sampled_tick, r->sampled + 16);'));
@@ -230,6 +238,7 @@ export async function runCh1011Tests(browser,base){
         await set(source+'\n#error ch1011_intentional_compile_failure\n');
         await page.locator('#run').click();await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});
         const syntax=await page.evaluate(()=>window.output);assert.equal(typeof syntax.error,'string');assert(syntax.diagnostics.some(d=>d.includes('ch1011_intentional_compile_failure')));await assertConsoleCleared(page);assert(await page.locator('#compiler-diagnostics').isVisible());
+        await incomplete(source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, r->returned, id == 201 ? 0 : snapshot);'));
         const unknown=source.replace('lab_event(112, id, r->returned, snapshot);','lab_event(112, id, r->returned, snapshot); lab_event(199, id, r->returned, snapshot);');
         await incomplete(unknown);
         // A unique actual C stdout edit is not one of the authored exercises;
