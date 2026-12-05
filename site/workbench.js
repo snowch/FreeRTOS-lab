@@ -823,6 +823,9 @@ function render(data, source, scenario, localSourceHash) {
   if (['notifications','event-group'].includes(schema)) CourseObservations.renderNotificationEvents(ui.result, rows, data, item, trace, skipped);
   if (schema==='isr-deferred') CourseObservations.renderISRDeferred(ui.result, rows, data, item, trace, skipped);
   if (schema==='software-timers') CourseObservations.renderSoftwareTimers(ui.result, rows, data, item, trace, skipped);
+  if (schema==='liveness-locks') CourseObservations.renderLockCycle(ui.result, rows, data, item, trace, skipped);
+  if (schema==='liveness-retry') CourseObservations.renderRetry(ui.result, rows, data, item, trace, skipped);
+  if (schema==='snapshot-overload') CourseObservations.renderSnapshotOverload(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
