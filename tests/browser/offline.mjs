@@ -16,8 +16,8 @@ import {readZip} from './course.mjs';
 const execute=promisify(execFile);
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const basePath='/FreeRTOS-lab/';
-const prefix='freertos-lab:offline:v1:';
-const cacheName=id=>`${prefix}release:${id}`;
+const cachePrefix=base=>'freertos-lab:offline:v1:'+encodeURIComponent(base.pathname)+':';
+const cacheName=(base,id)=>`${cachePrefix(base)}release:${id}`;
 const ID=/^[a-f0-9]{64}$/;
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.o':'application/octet-stream','.md':'text/plain','.gz':'application/gzip','.xz':'application/x-xz','.woff2':'font/woff2','.svg':'image/svg+xml'};
 const TIMEOUT=120000;
@@ -108,7 +108,7 @@ async function verifyStored(page,base,manifest){
             if(bytes.byteLength!==f.bytes||await digest(bytes)!==f.sha256)failures.push(`${f.path}: integrity`);
         }
         return failures;
-    },{name:cacheName(manifest.id),base:base.href,id:manifest.id,files:manifest.files});
+    },{name:cacheName(base,manifest.id),base:base.href,id:manifest.id,files:manifest.files});
     assert.deepEqual(report,[],'Every required cached file matches independently checked manifest');
 }
 async function edit(page,changes){
@@ -190,7 +190,8 @@ async function verifyFreshRun(page,base,manifest,{local}={}){
     await recordBoard(board,manifestHash,local);
     await editorTools(page);const bundle=readZip((await download(page,'download-bundle')).bytes);
     assert.equal(bundle.get('main.c'),quant,'Offline ZIP exports exact current C');
-    assert(bundle.get('FreeRTOSConfig.h')?.includes('configTICK_RATE_HZ')||[...bundle.values()].some(v=>v.includes('configTICK_RATE_HZ')),'Offline ZIP includes selected fixed config');
+    const zippedManifest=bundle.get('runtime-manifest.json');assert.equal(sha(zippedManifest),manifestHash,'Offline ZIP includes exact runtime manifest');
+    assert.equal(sha(bundle.get('FreeRTOSConfig.h')),JSON.parse(zippedManifest).profiles['freertos-preemptive-200hz'].configSha256,'Offline ZIP selected fixed config exact SHA');
     // Reload proves draft and runtime graph persistence, not simply a compiler
     // already in memory in the first page/tab. A different unvisited route
     // then executes the standalone model (which cannot invoke kernel hooks).
@@ -251,7 +252,7 @@ async function mutateCached(page,base,manifest,path){
         if(!prior)throw Error('Expected saved original');
         const bytes=new Uint8Array(await prior.arrayBuffer());bytes[0]^=1;
         await cache.put(url,new Response(bytes,{headers:prior.headers,status:200}));
-    },{name:cacheName(manifest.id),url:new URL(`releases/${manifest.id}/${path}`,base).href});
+    },{name:cacheName(base,manifest.id),url:new URL(`releases/${manifest.id}/${path}`,base).href});
 }
 async function corruptRepair(page,base,manifest){
     await mutateCached(page,base,manifest,'assets/tcc-rv32.wasm');
@@ -268,14 +269,15 @@ async function preserveSentinel(page){
     return page.evaluate(async()=>{
         localStorage.setItem('independent-qa-work','keep');
         const cache=await caches.open('unrelated-lab:offline:v1:qa');await cache.put(new URL('unrelated-qa-sentinel',location.href),new Response('keep'));
+        const sibling=await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:qa');await sibling.put(new URL('sibling-qa-sentinel',location.href),new Response('keep'));
         return Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work'));
     });
 }
-async function removeSaved(page,expected){
+async function removeSaved(page,base,expected){
     await openOffline(page);await openDisclosure(page,'offline-details');await page.locator('#offline-remove').click();await page.locator('#offline-confirm-remove').click();
     await statusText(page,/not saved offline/i);const status=await directStatus(page);assert.equal(status.active,null);assert.equal(status.activeReady,false);
-    const after=await page.evaluate(async()=>({stored:Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work')),names:await caches.keys(),other:await (await (await caches.open('unrelated-lab:offline:v1:qa')).match(new URL('unrelated-qa-sentinel',location.href))).text()}));
-    assert.deepEqual(after.stored,expected,'Remove offline copy leaves drafts/preferences/progress/other localStorage unchanged');assert.equal(after.other,'keep');assert(!after.names.some(n=>n.startsWith(prefix)&&n.includes('release:')),'Only app release caches removed');
+    const after=await page.evaluate(async()=>({stored:Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('freertos-lab:draft:')||key.includes('completed')||key.includes('theme')||key==='independent-qa-work')),names:await caches.keys(),other:await (await (await caches.open('unrelated-lab:offline:v1:qa')).match(new URL('unrelated-qa-sentinel',location.href))).text(),sibling:await (await (await caches.open('freertos-lab:offline:v1:%2Fother-path%2F:release:qa')).match(new URL('sibling-qa-sentinel',location.href))).text()}));
+    assert.deepEqual(after.stored,expected,'Remove offline copy leaves drafts/preferences/progress/other localStorage unchanged');assert.equal(after.other,'keep');assert.equal(after.sibling,'keep');assert(!after.names.some(n=>n.startsWith(cachePrefix(base))&&n.includes('release:')),'Only exact app-scope release caches removed');
     await closeOffline(page);console.log('PASS removal clears only lab offline release caches and preserves learner/other app storage');
 }
 async function makeSecondRelease(server,manifest){
@@ -309,11 +311,12 @@ async function cancelAtAsset(page,server,manifest,{previous=null}={}){
         await saveAction(page);
         await Promise.race([gate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Save never requested held WASM asset')),30000))]);
         await page.locator('#offline-cancel').waitFor({state:'visible'});
+        await waitUntil(async()=>await page.locator('#offline-progress').isVisible()&&await page.locator('#offline-progress').evaluate(e=>e.max>0&&e.value>0&&e.value<e.max),'Visible genuine partial download progress');
         await page.locator('#offline-cancel').click();
     }finally{gate.release();}
     const status=await waitUntil(async()=>{const s=await directStatus(page);return !s.busy&&s.partial===manifest.id?s:null;},'Cancelled save leaves verified partial release');
     assert.equal(status.active,previous?.id??null);assert.equal(status.activeReady,Boolean(previous));
-    const count=await page.evaluate(async name=>(await (await caches.open(name)).keys()).length,cacheName(manifest.id));
+    const count=await page.evaluate(async name=>(await (await caches.open(name)).keys()).length,cacheName(server.base,manifest.id));
     assert(count>1&&count<manifest.files.length+1,'Real verified partial entries retained (not just progress estimate)');
     // Wait for UI to reflect retriable state. Retained prior release must not
     // be downgraded even while the replacement is incomplete.
@@ -350,7 +353,7 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         const fresh=await context.newPage();await loaded(fresh,server.base,'chapters/05/tick-quantization/');await readyEditor(fresh);assert.equal(await fresh.locator('meta[name="lab-release"]').getAttribute('content'),b.id);
         assert.equal(await fresh.locator('#code').inputValue(),drafts.quant,'Learner draft retained across explicit B navigation');await fresh.locator('#profile-select').selectOption('freertos-preemptive-200hz');await run(fresh,drafts.quant,bhash,r=>assert.match(r.stdout,/45 ms -> 9 ticks/));
         await context.setOffline(false);
-        const keep=await preserveSentinel(fresh);await removeSaved(fresh,keep);
+        const keep=await preserveSentinel(fresh);await removeSaved(fresh,server.base,keep);
         console.log('PASS exact A→B update, prior verified release during cancelled update, old saved/unsaved tab uses retained A, new offline tab runs B, drafts preserved');
     }finally{await context.setOffline(false);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
 }
@@ -379,7 +382,7 @@ async function primary(browser,base,manifest,server){
         offline=false;await context.setOffline(false);
         await corruptRepair(second,base,manifest);
         if(server)await runAtoB(browser,context,server,manifest,second,drafts);
-        else {const keep=await preserveSentinel(second);await removeSaved(second,keep);}
+        else {const keep=await preserveSentinel(second);await removeSaved(second,base,keep);}
         assert.deepEqual(external,[],'No off-site asset or compile requests');
     }finally{await context.setOffline(false);await context.close();}
 }
