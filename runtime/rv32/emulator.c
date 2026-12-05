@@ -36,6 +36,7 @@ static void store_le16(uint8_t *p,uint16_t x) {
 #define MINIRV32_LOAD1_SIGNED(ofs) ((int8_t)MINIRV32_LOAD1(ofs))
 
 #define MINIRV32_HANDLE_MEM_LOAD_CONTROL(addy,rval) do { \
+    if(((ir>>12)&7U)!=2U) {error=MMIO_FAULT;break;} \
     switch (addy) { \
     case 0x1100bff8: rval=CSR(timerl);break; \
     case 0x1100bffc: rval=CSR(timerh);break; \
@@ -45,6 +46,7 @@ static void store_le16(uint8_t *p,uint16_t x) {
     } \
 } while (0)
 #define MINIRV32_HANDLE_MEM_STORE_CONTROL(addy,val) do { \
+    if(((ir>>12)&7U)!=2U) {error=MMIO_FAULT;break;} \
     switch(addy) { \
     case 0x11004000: CSR(timermatchl)=val;break; \
     case 0x11004004: CSR(timermatchh)=val;break; \
@@ -90,5 +92,5 @@ void emulator_init(void) {
 unsigned emulator_run(unsigned steps) {
     for (unsigned i=0;i<steps && !ended && !error;i++,steps_taken++)
         MiniRV32IMAStep(&cpu,ram,0,1,1);
-    return ended?1U:error?2U:0U;
+    return error?2U:ended?1U:0U;
 }

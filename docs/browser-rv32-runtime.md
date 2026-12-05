@@ -8,6 +8,10 @@ An upstream CPU interpreter runs as WebAssembly in an isolated browser
 module worker. It executes the actual compiled RV32 instructions, including
 kernel context save/restore, ECALL and MRET.
 
+The relative source-download links below resolve in the generated site’s
+`sources/RUNTIME-PROVENANCE.md`. Direct corresponding-source downloads
+are also available on the main experiment page.
+
 ## Exact runtime inputs
 
 - [FreeRTOS Kernel 11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386),
@@ -22,7 +26,7 @@ kernel context save/restore, ECALL and MRET.
   The surrounding adapter is original and uses the upstream memory-bus and
   MMIO callback interfaces. It supplies bounded memory, selected machine
   timer registers, hart ID 0, event-record MMIO and explicit failure for
-  unsupported MMIO/CSR accesses and synchronous traps other than M-mode ECALL.
+  unsupported MMIO/CSR accesses, non-word MMIO loads/stores, and detected synchronous traps other than M-mode ECALL.
 - Browser application compiler: [TinyCC RV32 and GNU linker notices and source](THIRD-PARTY.md).
   The compiler and linker run locally in WebAssembly; the native toolchain
   below is only used to generate reproducible kernel objects and the emulator,
@@ -59,8 +63,10 @@ the supported API macros but not modify the kernel configuration or write
 arbitrary inline assembly in this spike. Other TCC constraints include the
 freestanding integer subset and unsupported floating-point / hosted C
 libraries. The compiler's ELF RVC flag does not qualify compressed instructions;
-the tested code uses 32-bit instructions. The emulator rejects unsupported
-instructions/traps.
+the tested code uses 32-bit instructions. The interpreter detects some
+unsupported encodings and traps; it is not a complete ISA conformance or
+malformed-instruction validation engine. Unsupported instructions are not
+qualified for course activities.
 
 ## Time and evidence
 
@@ -82,13 +88,17 @@ SMP, real hardware timing, privilege transition, general IRQ controller,
 Pico boot or peripheral support.
 
 The trace comes from actual executing C and `traceTASK_SWITCHED_IN` in
-the actual kernel; the hook implementation is part of immutable support.o. The recorded task ID is the TCB RAM address, unique
-within the bounded capture (not stable across builds). Effective priority
+the actual kernel; the hook implementation is part of immutable support.o.
+The recorded task ID is the TCB RAM address, distinguishing concurrently
+existing tasks during their lifetimes. The address may be reused after
+deletion, and is not stable across builds; no deletion experiment is qualified. Effective priority
 is the actual field at the kernel hook. For each record the guest passes an
 array address to a single MMIO word store. The host reads all four fields in
 that emulation step, preventing interleaving between records. Some event
 kinds are authored application markers, so arbitrary edited code can change
-their meaning; no claim of proof from an arbitrary self-reported marker.
+their meaning. The public helper reserves kind 1 to the immutable kernel
+hook; however the guest can address raw MMIO, so raw traces are not security
+attestation or proof from an arbitrary self-reported marker.
 Switch records alone cannot reconstruct every task's full state; missing
 ticks and end-of-capture are explicit.
 
@@ -104,7 +114,13 @@ completion (value A,value B,tick). Build identity hashes the selected
 scenario, submitted C bytes, fixed config digest and the manifest of all
 runtime/binary inputs. The separate ELF digest is the hash of linked
 machine-code artifact. The manifest contains the exact asset hashes and
-kernel, compiler, port, emulator identities.
+kernel, compiler, port, emulator identities. The editor checks the manifest
+and its source/config receipt; the worker checks the editor manifest and
+all fetched input receipts. It verifies fetched compiler glue receipts and imports these modules via
+versioned URLs, and uses a manifest-versioned worker URL. Separate browser
+module import/cache behavior means this is not proof of executing JS bytes. This guards accidental
+corruption and mixed versions on the controlled same-origin publication;
+it is not a signature/authentication scheme against a compromised origin.
 
 Each run has a fresh worker and emulator state with a 1,000,000-step hard
 cap, 4,096-record cap, 1 MiB emulated RAM, 512 KiB executable ELF cap (with top 128 KiB guest RAM reserved for the startup stack),
@@ -116,6 +132,24 @@ emulator error; compiler/linker errors return diagnostics without trace.
 A worker is disposed after completion, cancellation, timeout or editing.
 No physical measurements, mobile hardware performance or runtime safety
 certification are claimed.
+
+## Measured local browser baseline
+
+A local Chromium on an x64 desktop-class cloud machine with a 375×800
+viewport ran the actual generated site at /FreeRTOS-lab/. The ordinary
+runtime assets total approximately 6.2 MiB uncompressed (TinyCC WASM
+414 KiB, GNU linker WASM 4.8 MiB, emulator WASM about 5 KiB, source
+bundle 817 KiB, plus glue, kernel objects and manifest). Separately
+downloadable source/provenance packages total about 31 MiB; they are
+not loaded to run C. A representative local browser run of the starter
+recorded about 35 ms receipt loading, 63 ms compile/link and 9 ms
+execution; a repeated edited reference had about 37 ms receipt loading,
+139 ms build, and 2.4 ms execution in that run. Browser elapsed numbers
+are wall-clock observations on this test environment, not guaranteed
+network cold start or target timing. The test server deliberately disables
+HTTP cache; warm indicates subsequent run in the same browser, not a
+separate cache-performance qualification. Real phone download, memory and
+performance measurements remain unverified.
 
 ## Reproduction
 

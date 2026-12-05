@@ -1,6 +1,3 @@
-import createTcc from './assets/tcc-rv32.mjs';
-import createLd from './assets/ld.mjs';
-
 const PROTOCOL=1;
 const RAM_BASE=0x80000000;
 const RAM_BYTES=1048576;
@@ -26,6 +23,19 @@ async function checkedAsset(manifest,name) {
     if(bytes.byteLength!==expected.bytes||await sha256(bytes)!==expected.sha256)
         throw new Error('Asset integrity failure: '+name);
     return bytes;
+}
+// Emscripten's generated factory requires a normal script URL to resolve
+// its directory. Bind the module URL to the receipt, and independently
+// verify fetched bytes; this is mixed-cache protection, not attestation.
+async function importFactory(manifest,name) {
+    const path='assets/'+name+'?v='+manifest.assets[name].sha256;
+    const expected=manifest.assets[name];
+    const bytes=await fetchBytes(path);
+    if(bytes.byteLength!==expected.bytes||await sha256(bytes)!==expected.sha256)
+        throw Error('Asset integrity failure: '+name);
+    const module=await import(new URL(path,self.location.href).href);
+    if(typeof module.default!=='function')throw Error('Missing compiler factory');
+    return module.default;
 }
 function write(FS,path,data) {
     const slash=path.lastIndexOf('/');
@@ -83,10 +93,10 @@ self.onmessage=async({data})=>{
             ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...manifest.objects]
                 .map(n=>checkedAsset(manifest,n))
         );
-        // The static glue is already imported; check receipts for the deployed
-        // bytes too. This catches stale mixed-version asset caches.
-        await Promise.all(['tcc-rv32.mjs','ld.mjs'].map(n=>checkedAsset(manifest,n)));
-        if(await sha256(await fetchBytes('worker.js'))!==manifest.workerSha256)
+        const [createTcc,createLd]=await Promise.all(
+            ['tcc-rv32.mjs','ld.mjs'].map(n=>importFactory(manifest,n))
+        );
+        if(await sha256(await fetchBytes('worker.js?v='+manifestHash))!==manifest.workerSha256)
             throw Error('Worker version does not match the generated manifest');
         const sources=JSON.parse(new TextDecoder().decode(sourcesBytes));
         const sourceHash=await sha256(new TextEncoder().encode(data.source));

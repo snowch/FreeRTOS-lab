@@ -18,18 +18,24 @@ unsigned lab_read_mcause(void){unsigned result;__asm volatile("csrr %0, mcause":
 /* Marshal the event into a local buffer and commit one MMIO word. The host
  * reads the complete record at that instruction; preemption between fields
  * cannot interleave records from different tasks. */
-void lab_event(unsigned kind, unsigned task, unsigned a, unsigned b) {
+static void lab_emit(unsigned kind, unsigned task, unsigned a, unsigned b) {
     volatile unsigned record[4] = {kind,task,a,b};
     *(volatile unsigned *)0x10000000 = (unsigned)record;
 }
 
 /* These hooks are part of the immutable runtime objects, not learner C. */
 void lab_switch(const void *task,unsigned tick,unsigned priority) {
-    lab_event(1,(unsigned)task,tick,priority);
+    lab_emit(1,(unsigned)task,tick,priority);
 }
 void lab_assert(unsigned line) {
-    lab_event(99,0,line,0);
+    lab_emit(99,0,line,0);
     for(;;) {}
+}
+/* The public helper reserves the kernel-switch record kind. The guest
+ * can still write arbitrary MMIO; trace metadata is not attestation. */
+void lab_event(unsigned kind,unsigned task,unsigned a,unsigned b) {
+    if(kind==1)lab_assert(1002);
+    lab_emit(kind,task,a,b);
 }
 void freertos_risc_v_application_exception_handler(void) {lab_assert(1000);}
 void freertos_risc_v_application_interrupt_handler(void) {lab_assert(1001);}

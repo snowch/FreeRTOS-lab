@@ -163,7 +163,14 @@ try{
     await edit('extern void lab_event(unsigned,unsigned,unsigned,unsigned);\nvoid vApplicationTickHook(void){}\nint main(void){for(;;)lab_event(50,0,0,0); }');
     const cap=await run();
     assert.equal(cap.status,2);assert.equal(cap.error,3);assert.equal(cap.events.length,4096);assert.equal(cap.truncated,true);
-    console.log('PASS stop, reset, genuine compile/link diagnostics, runaway cap',runaway.stepCount,'and trace cap',cap.events.length);
+    await edit('void vApplicationTickHook(void){}\nint main(void){*(volatile unsigned char*)0x10000000=1;for(;;){}}');
+    const mmio=await run();
+    assert.equal(mmio.status,2);assert.equal(mmio.error,2);assert.equal(mmio.events.length,0);
+    await edit('extern void lab_event(unsigned,unsigned,unsigned,unsigned);\nvoid vApplicationTickHook(void){}\nint main(void){lab_event(1,0,0,0);for(;;){}}');
+    const reserved=await run();
+    assert.equal(reserved.status,2);assert.equal(reserved.error,99);
+    assert(!reserved.events.some(e=>e[0]===1));
+    console.log('PASS stop, reset, genuine compile/link diagnostics, runaway cap',runaway.stepCount,'trace cap',cap.events.length,'invalid MMIO width and reserved event kind');
 
     // Mocked transport error, not mocked kernel execution. Recover using
     // real assets. A tampered asset must never execute.

@@ -322,7 +322,7 @@ function run() {
   let lastSequence = -1;
   controls(true);
   try {
-    worker = new Worker('worker.js', {type: 'module'});
+    worker = new Worker('worker.js?v='+requestedManifestHash, {type: 'module'});
     worker.onerror = event => {
       if (thisRun !== runId) return;
       cancel('Worker failed', 'The compiler or emulator worker failed: ' + event.message);
