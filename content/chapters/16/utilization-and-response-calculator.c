@@ -121,9 +121,11 @@ int main(void)
     /* Separate finite schedule of actual modeled jobs: one service unit
        in [slot, slot+1), with completion at its ending boundary. */
     unsigned idle = 0, completed = 0, late = 0;
+    /* The input check above establishes positive divisors. */
+    unsigned high_period = HIGH_PERIOD, low_period = LOW_PERIOD;
     for (unsigned slot = 0; slot < HORIZON; ++slot) {
-        if (slot % HIGH_PERIOD == 0) release_job(1, slot, HIGH_DEMAND, HIGH_DEADLINE);
-        if (slot % LOW_PERIOD == 0) release_job(2, slot, LOW_DEMAND, LOW_DEADLINE);
+        if (slot % high_period == 0) release_job(1, slot, HIGH_DEMAND, HIGH_DEADLINE);
+        if (slot % low_period == 0) release_job(2, slot, LOW_DEMAND, LOW_DEADLINE);
         unsigned selected = choose_job();
         if (selected == job_count) {
             schedule[slot] = '.';
