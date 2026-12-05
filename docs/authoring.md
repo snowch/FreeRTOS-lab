@@ -145,3 +145,16 @@ Do not silently change mode on a failed build. Profile, exact config,
 source bundle and scenario are part of the current build identity.
 When adding a mode, qualify actual compiler/link/runtime behavior and
 preserve both original mode labels and previous lesson regression tests.
+
+## Context and data-exchange evidence
+
+Show actual C continuation and sampled state, not invented register values or
+continuous Ready/Blocked states. Tie architecture-specific diagrams to exact
+pinned source and execution mode. In queue lessons, distinguish a recorded API
+attempt, return value, payload and occupancy sample; concurrent samples after
+an API return are not an atomic snapshot of hidden queue contents. Read a
+received or peeked payload only after successful return. For pointer queues,
+use bounded static ownership and explicit transfer/return, never dangling or
+unowned pointers. Seal captures before reporting, and display incomplete or
+inconsistent records as such; don't derive successful metrics from missing
+or reordered events.
