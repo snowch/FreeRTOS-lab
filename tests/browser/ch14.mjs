@@ -194,6 +194,11 @@ export async function runCh14Tests(browser,base){
         await incomplete(source.replace('lab_event(177, 1, high_exit, ATTEMPT_LIMIT);','lab_event(177, 1, high_exit - 1, ATTEMPT_LIMIT);'));
         const impossibleRetry=editDefines(source,{RETRY_MODE:1}).replace('lab_event(61, (unsigned)low_handle, sampled[i], (unsigned)states[i]);','lab_event(61, (unsigned)low_handle, sampled[i], eRunning);');
         await incomplete(impossibleRetry);
+        // Alter the actual aggregate and terminal together. Even an
+        // internally matching count of one contradicts distinct recorded
+        // first/last call ticks for that one claimed attempt.
+        const impossibleCount=editDefines(source,{RETRY_MODE:1}).replace('lab_event(172, 1, last_return, attempts);','lab_event(172, 1, last_return, 1);').replace('lab_event(100, attempts, high_success, horizon);','lab_event(100, 1, high_success, horizon);');
+        await incomplete(impossibleCount);
         await widths();
         await open(lessons[2]);
         await variants([[{},0,1,100],[{OVERLOAD_POLICY:1},1,1,100],[{PRODUCER_GAP:2},0,2,100],[{PRODUCER_GAP:2,OVERLOAD_POLICY:1},1,2,100],[{PRODUCER_GAP:3},0,3,100],[{PRODUCER_GAP:3,OVERLOAD_POLICY:1},1,3,100],[{READING_BASE:137,OVERLOAD_POLICY:1},1,1,137]],snapshotOracle);
