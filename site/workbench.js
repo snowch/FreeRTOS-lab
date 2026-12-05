@@ -811,6 +811,8 @@ function render(data, source, scenario, localSourceHash) {
   if (schema === 'synchronization') CourseObservations.renderSynchronization(ui.result, rows, data, item, trace, skipped);
   if (schema === 'priority-inversion') CourseObservations.renderPriorityInversion(ui.result, rows, data, item, trace, skipped);
   if (['notifications','event-group'].includes(schema)) CourseObservations.renderNotificationEvents(ui.result, rows, data, item, trace, skipped);
+  if (schema==='isr-deferred') CourseObservations.renderISRDeferred(ui.result, rows, data, item, trace, skipped);
+  if (schema==='software-timers') CourseObservations.renderSoftwareTimers(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));

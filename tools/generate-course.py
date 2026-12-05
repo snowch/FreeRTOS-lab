@@ -28,7 +28,7 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue", "shared-update", "context-protection", "single-owner", "synchronization", "priority-inversion", "notifications", "event-group", "isr-deferred", "software-timers"},
     "concept-model": {"comparison", "wrap-model", "ready-model", "interleaving-model"},
 }
 PROFILE_IDS = {
@@ -333,46 +333,80 @@ def course_row(chapters: list[dict], prefix: str, crumb: str, current: str = "",
 </nav></details><nav class="breadcrumbs" aria-label="Breadcrumb"><span aria-hidden="true">/</span> {breadcrumb}</nav></div>'''
 
 
-def load_kernel_walkthrough(source: Path | None = None) -> dict:
+REQUIRED_WALKTHROUGHS = {6: {"nested-calls-and-context", "kernel-list-selection"}, 12: {"tick-isr-wake-task"}}
+
+
+def load_kernel_walkthrough(path: Path, source: Path | None = None) -> dict:
     """Local exact excerpts: checked against the build's pinned kernel export."""
-    data = read_manifest(CONTENT / "06/kernel-walkthrough.json")
-    need(bool(re.fullmatch(r"[a-f0-9]{40}", data["kernelRevision"])), "kernel walkthrough", "invalid kernel revision")
-    notice = string(data["notice"], "kernel walkthrough licence")
+    where = str(path.relative_to(ROOT))
+    data = read_manifest(path)
+    need(bool(re.fullmatch(r"[a-f0-9]{40}", data["kernelRevision"])), where, "invalid kernel revision")
+    notice = string(data["notice"], where + " licence")
+    chapter = read_manifest(path.parent / "manifest.json")
+    declared = {lesson["id"] for lesson in chapter["lessons"]}
     lessons = data["lessons"]
-    need(set(lessons) == {"nested-calls-and-context", "kernel-list-selection"}, "kernel walkthrough", "wrong lessons")
+    need(isinstance(lessons, dict) and bool(lessons) and set(lessons) <= declared and
+         REQUIRED_WALKTHROUGHS.get(chapter["chapter"], set()) <= set(lessons), where, "wrong lessons")
     for entries in lessons.values():
-        need(bool(entries), "kernel walkthrough", "missing source excerpts")
+        need(isinstance(entries, list) and bool(entries), where, "missing source excerpts")
         for entry in entries:
             name, first, last, lines = (entry[key] for key in ("path", "firstLine", "lastLine", "lines"))
-            need(name in {"tasks.c", "portable/GCC/RISC-V/portContext.h", "portable/GCC/RISC-V/portASM.S"},
-                 "kernel walkthrough", "unexpected source file")
+            need(isinstance(name, str) and bool(re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:c|h|S)", name)) and
+                 all(part not in {".", ".."} for part in name.split("/")), where, "unexpected source file")
             need(type(first) is int and type(last) is int and 0 < first <= last and isinstance(lines, list) and
                  len(lines) == last - first + 1 and all(isinstance(line, str) for line in lines), name, "invalid source excerpt")
+            # A shared notice is allowed only if every source file has that
+            # exact header. Individual ports with different headers carry
+            # their own entry notice and are compared independently.
+            license_notice = string(entry.get("notice", notice), name + " licence")
+            need(all(term in license_notice for term in ("Copyright", "Permission is hereby granted", "THE SOFTWARE IS PROVIDED")),
+                 name, "incomplete MIT copyright and licence notice")
             if source is not None:
-                actual = (source / name).read_text(encoding="utf-8").splitlines()
+                path_in_kernel = (source / name).resolve()
+                need(path_in_kernel.is_relative_to(source.resolve()), name, "source path escapes pinned tree")
+                actual = path_in_kernel.read_text(encoding="utf-8").splitlines()
                 need(actual[first - 1:last] == lines, name, "pinned source excerpt differs")
-                need("\n".join(actual[:len(notice.splitlines())]) + "\n" == notice, name, "pinned licence notice differs")
+                need("\n".join(actual[:len(license_notice.splitlines())]) + "\n" == license_notice, name, "pinned licence notice differs")
     return data
 
 
-def kernel_walkthrough(lesson: dict) -> str:
-    if lesson["id"] not in {"nested-calls-and-context", "kernel-list-selection"}:
+def load_kernel_walkthroughs(chapters: list[dict], source: Path | None = None, revision: str | None = None) -> dict:
+    all_walkthroughs = {}
+    for chapter in chapters:
+        path = CONTENT / f'{chapter["chapter"]:02d}' / "kernel-walkthrough.json"
+        if not path.is_file():
+            need(chapter["chapter"] not in REQUIRED_WALKTHROUGHS, str(path), "required local walkthrough missing")
+            continue
+        data = load_kernel_walkthrough(path, source)
+        if source is not None:
+            need(revision == data["kernelRevision"], str(path), "kernel revision differs from build pin")
+        for ident in data["lessons"]:
+            need(ident not in all_walkthroughs, str(path), "duplicate walkthrough lesson")
+            all_walkthroughs[ident] = data
+    return all_walkthroughs
+
+
+def kernel_walkthrough(lesson: dict, walkthroughs: dict) -> str:
+    data = walkthroughs.get(lesson["id"])
+    if data is None:
         return ""
-    data = load_kernel_walkthrough()
     entries = []
+    notices = {}
     for entry in data["lessons"][lesson["id"]]:
         title = f'{entry["path"]} · lines {entry["firstLine"]}–{entry["lastLine"]}'
         code = "\n".join(f'{line_no:4} | {line}' for line_no, line in enumerate(entry["lines"], entry["firstLine"]))
         entries.append(f'<details class="answer"><summary>{e(title)}</summary><pre class="source-excerpt" tabindex="0" aria-label="{e(title)}" aria-describedby="kernel-source-scroll-hint"><code>{e(code)}</code></pre></details>')
+        notices.setdefault(entry.get("notice", data["notice"]), set()).add(entry["path"])
+    licenses = "".join((f'<p>{e(", ".join(sorted(paths)))}</p>' if len(notices) > 1 else "") + f'<pre tabindex="0">{e(notice)}</pre>' for notice, paths in notices.items())
     return f'''<details class="answer" id="kernel-source-walkthrough" data-kernel-revision="{e(data['kernelRevision'])}">
 <summary>Inspect pinned kernel source excerpts (offline)</summary>
 <p>FreeRTOS Kernel V11.2.0 · revision <code>{e(data['kernelRevision'])}</code>. These are exact source excerpts from the selected kernel, with added line numbers. Compare them with the explanation above; surrounding code is omitted. This is source reading, not an inspection of live registers or kernel list contents.</p>
 <p id="kernel-source-scroll-hint" class="hint">Code keeps its original line breaks. Scroll sideways inside each excerpt if needed; keyboard users can focus it and use the arrow keys.</p>
 {"".join(entries)}
-<details class="answer"><summary>Upstream MIT copyright and licence</summary><pre tabindex="0">{e(data['notice'])}</pre></details></details>'''
+<details class="answer"><summary>Upstream MIT copyright and licence</summary>{licenses}</details></details>'''
 
 
-def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int, chapters: list[dict]) -> str:
+def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int, chapters: list[dict], walkthroughs: dict) -> str:
     prefix = "../../../"
     previous = all_lessons[index - 1] if index else None
     following = all_lessons[index + 1] if index + 1 < len(all_lessons) else None
@@ -403,7 +437,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <h2 id="context-heading">Why this matters</h2>{paragraphs(lesson["context"])}
 <h3>By the end, you can</h3><ul>{objectives}</ul></details>
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
-{kernel_walkthrough(lesson)}
+{kernel_walkthrough(lesson, walkthroughs)}
 <h2>Try it yourself</h2>{paragraphs(lesson["exercise"])}
 <details class="answer"><summary>Hint</summary>{paragraphs(lesson["hint"])}</details>
 <h2>Check your understanding</h2>{paragraphs(lesson["assessment"]["prompt"])}
@@ -503,8 +537,9 @@ def experiment(chapters: list[dict]) -> str:
     return page("Runtime experiment", body, "../", stage="Feasibility experiment", workbench=config)
 
 
-def generate() -> dict[str, str]:
+def generate(source: Path | None = None, revision: str | None = None) -> dict[str, str]:
     chapters = load_chapters()
+    walkthroughs = load_kernel_walkthroughs(chapters, source, revision)
     lessons = [lesson for chapter in chapters for lesson in chapter["lessons"]]
     pages = {
         "index.html": landing(chapters, len(lessons)),
@@ -513,7 +548,7 @@ def generate() -> dict[str, str]:
     }
     for index, lesson in enumerate(lessons):
         chapter = chapters[lesson["chapter"] - 1]
-        pages[lesson["route"] + "index.html"] = lesson_page(chapter, lesson, lessons, index, chapters)
+        pages[lesson["route"] + "index.html"] = lesson_page(chapter, lesson, lessons, index, chapters, walkthroughs)
     inventory = {
         "version": 1,
         "chapterCount": len(chapters),
@@ -539,10 +574,7 @@ def main() -> None:
     parser.add_argument("--kernel-revision", help="exact revision of the pinned exported source tree")
     args = parser.parse_args()
     try:
-        if args.kernel_source:
-            excerpts = load_kernel_walkthrough(args.kernel_source)
-            need(args.kernel_revision == excerpts["kernelRevision"], "kernel walkthrough", "kernel revision differs from build pin")
-        pages = generate()
+        pages = generate(args.kernel_source, args.kernel_revision)
         if args.check:
             for path, text in pages.items():
                 need((SITE / path).is_file() and (SITE / path).read_text(encoding="utf-8") == text,

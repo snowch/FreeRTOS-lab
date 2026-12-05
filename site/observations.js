@@ -107,6 +107,10 @@
   function lockPhase(tag,phase) { return tag===3 ? ({1:'Busy interval started',3:'Busy interval ended'}[phase]||'Unknown phase '+phase) : LOCK_PHASES[phase]||'Unknown phase '+phase; }
   function noticeApi(schema,op) { return (schema==='event-group'?EVENT_APIS:NOTICE_APIS)[op]||'Unknown API'; }
   function groupMatched(mask,policy,result) { return Boolean(policy&2 ? (result&mask)===mask : result&mask); }
+  const TIMER_COMMANDS={1:'Start',2:'Stop'};
+  const timerName=id=>'Timer '+id;
+  const timerOperation=id=>timerName(Math.floor(id/100))+' operation '+id%100;
+  function timerWorkPhase(tag,phase){return ({2:{1:'Callback notification call'},3:{1:'Background started',2:'Background ended'},4:{1:'Worker notification wait call',2:'Worker processing completed'}}[tag]||{})[phase]||'Unknown phase '+phase;}
   const INTERLEAVING_OPERATIONS = {1:'Read',2:'Store',3:'Indivisible modeled update',4:'Private increment',5:'Aggregate'};
   const PROTECTION_MODES = {0:'Scheduler suspended',1:'Critical region',2:'Neither'};
   function modelOperation(item, id) {
@@ -208,6 +212,35 @@
       if(kind===113)return ['API argument record','Not logged',name+' · mask '+bitMask(a)+' · policy '+b];
       if(kind===114)return ['Successful notification value',time+a,name+' · flags '+bitMask(b)];
       if(kind===115)return ['Current event-group bits sample',time+a,(id===0?'Observer':name+' after API return')+' · '+bitMask(b)];
+    }
+    if(item.events==='isr-deferred'){
+      const queue=item.scenario.endsWith('-isr-queue-deferred-work');
+      if(kind===130)return ['Input fixture setup','Not logged','Event offset '+a+' · background end target '+b];
+      if(kind===131)return ['Application capture setup','Not logged','Worker priority '+a+' · capture target '+b];
+      if(kind===132)return ['Tick-hook input checkpoint',time+a,b===1?'Begin synthetic input':b===2?'End synthetic input':'Unknown phase'];
+      if(kind===133)return ['ISR-safe offer checkpoint',time+a,queue?'Item '+id+' · value '+b:'Notification give (no payload)'];
+      if(kind===134)return ['Queue FromISR return',time+a,'Item '+id+' · '+(b===1?'Accepted':b===0?'Rejected':'Unknown status')];
+      if(kind===135)return ['Aggregate higher-priority-task-woken flag',time+a,String(b)];
+      if(kind===136)return ['Task wait call',time+a,'Attempt '+id+' · requested wait '+b+' ticks'];
+      if(kind===137)return ['Task wait return',time+a,'Attempt '+id+' · '+(queue?(b===1?'Success':b===0?'No item':'Unknown status'):'Returned count '+b)];
+      if(kind===138)return ['Successful received payload','Not logged','Attempt '+id+' · item '+a+' · value '+b];
+      if(kind===139)return ['Task processing checkpoint',time+a,'Attempt '+id+' · result '+b];
+      if(kind===140)return ['Background checkpoint',time+a,b===1?'Busy interval start':b===2?'Busy interval end':'Unknown phase'];
+      if(kind===141)return ['Bounded diagnostic loop record','Not logged','Iterations '+a+' · target reached '+b];
+      if(kind===142)return ['Queue and burst setup','Not logged','Capacity '+a+' · offered items '+b];
+      if(kind===143)return ['Final queue occupancy sample',time+a,b+' items'];
+    }
+    if(item.events==='software-timers'){
+      if(kind===150)return ['Compiled timer profile','Not logged','Daemon priority '+a+' · command queue capacity '+b];
+      if(kind===151)return ['Timer setup','Not logged',timerName(id)+' · period '+a+' ticks · '+(b===1?'Auto-reload':b===0?'One-shot':'Unknown mode')];
+      if(kind===152){const call=decodeQueueCall(b);return ['Timer command call',time+a,timerOperation(id)+' · '+(TIMER_COMMANDS[call.operation]||'Unknown command')+' · requested wait '+call.wait+' ticks'];}
+      if(kind===153)return ['Timer command return',time+a,timerOperation(id)+' · '+(b===1?'Accepted':b===0?'Rejected':'Unknown status')];
+      if(kind===154)return ['Actual callback invocation',time+a,timerName(id)+' · '+(b===1?'Current task matched daemon handle':b===0?'Daemon handle did not match':'Unknown identity flag')];
+      if(kind===155)return ['Actual active-state sample',time+a,timerName(id)+' · '+(b===1?'Active':b===0?'Inactive':'Unknown')];
+      if(kind===156)return ['Nominal first-expiry plan','Planned tick '+(a+b),timerName(id)+' · start request tick '+a+' + period '+b+' · not observed expiry'];
+      if(kind===157)return ['Application deferred-work checkpoint',time+a,tagName(item,id)+' · '+timerWorkPhase(id,b)];
+      if(kind===158)return ['Application notification return',time+a,tagName(item,id)+' · '+(id===2?'Give status ':'Returned count ')+b];
+      if(kind===159)return ['Bounded diagnostic loop record','Not logged','Iterations '+a+' · target reached '+b];
     }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
@@ -1522,6 +1555,160 @@
     section.append(el('p','Elapsed ticks are measured from recorded call to recorded return, not exact blocked duration, CPU time or physical latency.','hint'));
   }
 
+  function uniqueTaskTag(item,trace,tag){return knownTag(item,trace,tag)&&trace.lifetimes.filter(life=>life.tag===tag&&life.known&&!life.invalid).length===1;}
+
+  // Chapter 12 and 13 bounded diagnostic conventions. Actual app and kernel
+  // rows are the only evidence; timing gaps and hidden queues are not drawn.
+  function isrDeferredObservations(rows,data,item,trace,skipped){
+    const queue=item.scenario.endsWith('-isr-queue-deferred-work'),horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1);
+    const app=observedRows(rows,[130,131,132,133,134,135,136,137,138,139,140,141,142,143]),states=observedRows(rows,[61]);
+    const setup=observeOne(app,130,queue?1:0),config=observeOne(app,131,0),capacity=observeOne(app,142,0),final=observeOne(app,143,0),flag=observeOne(app,135,0),guard=observeOne(app,141,2);
+    const hook=app.filter(e=>e.row[0]===132),background=app.filter(e=>e.row[0]===140),offerRows=app.filter(e=>[133,134].includes(e.row[0])),attemptRows=app.filter(e=>[136,137,138,139].includes(e.row[0]));
+    function grouped(entries,kinds){const byId=new Map();for(const e of entries){const list=byId.get(e.row[1])||[];list.push(e);byId.set(e.row[1],list);}return [...byId].map(([id,list])=>({id,list,...Object.fromEntries(kinds.map(([k,name])=>[name,observeOne(list,k)]))})).sort((a,b)=>(a.offer?.index??a.call?.index??Number.MAX_SAFE_INTEGER)-(b.offer?.index??b.call?.index??Number.MAX_SAFE_INTEGER));}
+    const offers=grouped(offerRows,[[133,'offer'],[134,'ret']]),attempts=grouped(attemptRows,[[136,'call'],[137,'ret'],[138,'payload'],[139,'processed']]);
+    const accepted=offers.filter(o=>queue?o.ret?.row[3]===1:Boolean(o.offer)),processed=attempts.filter(o=>Boolean(o.processed));
+    const origin=hook[0]&&setup?hook[0].row[2]-setup.row[2]:null,workerPriority=config?.row[2],eventTick=hook[0]?.row[2],woken=flag?.row[3];
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&data.profileId==='freertos-browser'&&
+      rows.every(row=>[1,40,41,42,61,90,100,130,131,132,133,134,135,136,137,138,139,140,141,142,143].includes(row[0]))&&
+      setup&&config&&flag&&guard&&setup.index<config.index&&hook.length===2&&hook.every((e,i)=>e.row[1]===0&&e.row[3]===i+1&&e.row[2]===eventTick)&&
+      hook[0].index<flag.index&&flag.index<hook[1].index&&flag.row[2]===eventTick&&[0,1].includes(woken)&&origin!==null&&origin>=0&&
+      [1,2,3].every(tag=>uniqueTaskTag(item,trace,tag))&&[1,3].includes(workerPriority)&&config.row[3]===(queue?10:9)&&horizon-origin>=config.row[3]&&
+      (queue?workerPriority===3&&setup.row[2]===2&&setup.row[3]===6&&capacity&&final&&capacity.row[2]>=1&&capacity.row[2]<=3&&capacity.row[3]>=1&&capacity.row[3]<=3:!capacity&&!final&&setup.row[2]>=2&&setup.row[2]<=4&&setup.row[3]>=4&&setup.row[3]<=7&&setup.row[2]<setup.row[3])&&
+      app.filter(e=>[130,131,135,141,142,143].includes(e.row[0])).length===(queue?6:4)&&
+      background.length===2&&background.every((e,i)=>e.row[1]===2&&e.row[3]===i+1&&e.row[2]<=horizon)&&background[0].row[2]>=origin+1&&background[1].row[2]>=origin+setup.row[3]&&
+      background[0].index<hook[0].index&&background[1].index>hook[1].index&&guard.index>background[1].index&&guard.row[2]>0&&guard.row[2]<=1000000&&guard.row[3]===1&&
+      offers.length===(queue?capacity.row[3]:1)&&offers.every((o,i)=>o.id===i+1&&o.offer&&o.list.length===(queue?2:1)&&o.offer.row[2]===eventTick&&o.offer.row[3]===(queue?o.id*10:0)&&
+        o.offer.index>hook[0].index&&o.offer.index<flag.index&&(queue?o.ret&&o.ret.index>o.offer.index&&o.ret.index<flag.index&&o.ret.row[2]===eventTick&&[0,1].includes(o.ret.row[3]):!o.ret)&&(!i||Math.max(offers[i-1].offer.index,offers[i-1].ret?.index??-1)<o.offer.index))&&
+      !rows.some((r,i)=>r[0]===1&&i>hook[0].index&&i<hook[1].index)&&
+      attempts.length===(queue?3:1)&&attempts.every((o,i)=>{
+        const {call,ret,payload,processed:work,list}=o;
+        if(o.id!==i+1||!call||!ret||call.index>=ret.index||call.row[2]>ret.row[2]||ret.row[2]>horizon||call.row[3]!==(queue?(i===0?3:2):8)||
+          (i&&Math.max(attempts[i-1].ret.index,attempts[i-1].payload?.index??-1,attempts[i-1].processed?.index??-1)>=call.index)||![0,1].includes(ret.row[3])||
+          list.length!==2+Number(Boolean(payload))+Number(Boolean(work)))return false;
+        if(ret.row[3]===0)return !payload&&!work&&ret.row[2]-call.row[2]>=call.row[3];
+        return ret.index>hook[1].index&&ret.row[2]>=eventTick&&work&&work.index>ret.index&&work.row[2]>=ret.row[2]&&work.row[2]<=horizon&&
+          (queue?payload&&payload.index>ret.index&&payload.index<work.index&&work.row[3]===payload.row[3]+100:!payload&&work.row[3]===ret.row[3]+100);
+      })&&config.index<attempts[0].call.index&&attempts[0].call.index<hook[0].index&&attempts[0].call.row[2]>=origin&&attempts[0].call.row[2]<eventTick&&eventTick<attempts[0].call.row[2]+attempts[0].call.row[3]&&states.length===2&&states.every((st,i)=>
+        trace.contexts[st.index]?.tag===1&&trace.contexts[st.index]?.known&&!trace.contexts[st.index]?.invalid&&Boolean(STATE_NAMES[st.row[3]])&&st.row[2]<=horizon&&st.row[2]>=origin+(i?3:1)&&(!i||st.row[2]>=states[0].row[2]))&&
+      states[0].index>attempts[0].call.index&&states[0].index<hook[0].index&&states[0].row[3]===2;
+    if(valid){
+      // The preceding actual switch-in identifies the selected task at the
+      // fixture checkpoint; this is not a measured IRQ entry timestamp.
+      const lastSwitch=observedRows(rows,[1]).filter(e=>e.index<hook[0].index).at(-1);
+      if(!lastSwitch||trace.contexts[lastSwitch.index]?.tag!==2||lastSwitch.row[3]!==2||woken!==Number(workerPriority>lastSwitch.row[3]))valid=false;
+      const resumed=attempts[0].ret,selected=observedRows(rows,[1]).some(e=>e.index>hook[1].index&&e.index<resumed.index&&trace.contexts[e.index]?.tag===1&&e.row[3]===workerPriority);
+      if(!selected||(workerPriority===3?resumed.index>=background[1].index:resumed.index<=background[1].index))valid=false;
+      if(queue){
+        if(capacity.index>=hook[0].index||accepted.length!==Math.min(capacity.row[2],offers.length)||offers.some((o,i)=>o.ret.row[3]!==Number(i<capacity.row[2]))||
+          processed.length!==accepted.length||attempts.filter(o=>o.ret.row[3]===1).length!==accepted.length||
+          processed.some((o,i)=>o.payload.row[2]!==accepted[i]?.id||o.payload.row[3]!==accepted[i]?.offer.row[3])||
+          final.row[2]!==horizon||final.row[3]!==accepted.length-processed.length||final.index<=Math.max(guard.index,...attempts.map(o=>Math.max(o.ret.index,o.processed?.index??-1)))||
+          marker[1]!==accepted.length||marker[2]!==processed.length)valid=false;
+      }else if(attempts[0].ret.row[3]!==1||marker[1]!==attempts[0].ret.row[3]||marker[2]!==attempts[0].processed?.row[3])valid=false;
+    }
+    return {horizon,valid:Boolean(valid),queue,setup,config,capacity,final,flag,guard,hook,background,offers,attempts,accepted,processed,states,eventTick,woken};
+  }
+
+  function renderISRDeferred(container,rows,data,item,trace,skipped){
+    const {horizon,valid,queue,capacity,final,flag,guard,hook,background,offers,attempts,accepted,processed,states,eventTick,woken}=isrDeferredObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'isr-deferred-summary','Observed tick-hook input and deferred work','The synthetic input is generated inside the actual kernel tick hook. The two hook checkpoints delimit this application fixture, not measured interrupt entry/exit. The actual higher-priority-task-woken flag is a wake request, not proof of immediate execution. Separate task-state samples and immutable kernel switch-in hooks show selected checkpoints; a tick is not physical latency.',horizon,valid,{eventTick:valid?eventTick:null,woken:valid?woken:null,offerCount:valid?offers.length:null,acceptedCount:valid&&queue?accepted.length:null,processedCount:valid?processed.length:null,finalCount:valid&&queue?final.row[3]:null});
+    if(valid)metrics(section,[['Synthetic input checkpoint tick',eventTick],['Recorded higher-priority-task-woken flag',woken],...(queue?[['Queue capacity',capacity.row[2]],['Offered / accepted / rejected',offers.length+' / '+accepted.length+' / '+(offers.length-accepted.length)],['Final queue count sample',final.row[3]]]:[['Returned notification count',attempts[0].ret.row[3]]]),['Recorded task processing completions',processed.length]]);
+    const hookTable=makeTable('isr-hook-table','Observed input fixture and competing task checkpoints.',['Record','Context','Tick','Checkpoint / value'],'Scrollable tick-hook and background checkpoints');
+    const checkpoints=[...hook.map(e=>({...e,context:'Tick hook',desc:e.row[3]===1?'Synthetic input begin':e.row[3]===2?'Synthetic input end':'Unknown phase'})),...(flag?[{...flag,context:'Tick hook',desc:'Aggregate woken flag '+flag.row[3]}]:[]),...background.map(e=>({...e,context:tagName(item,2),desc:e.row[3]===1?'Busy interval start':e.row[3]===2?'Busy interval end':'Unknown phase'}))].sort((a,b)=>a.index-b.index);
+    for(const {row,index,context,desc} of checkpoints)appendRow(hookTable.body,[index+1,context,row[2],desc],{sequence:index+1,kind:row[0],tick:row[2],phase:row[3]});
+    section.append(hookTable.wrap);
+    if(guard)section.append(el('p','Diagnostic loop: '+guard.row[2]+' iterations; recorded elapsed-tick target '+(guard.row[3]===1?'reached':guard.row[3]===0?'not reached':'unknown')+'. This is not a CPU-demand measurement.','hint'));
+    const offerTable=makeTable('isr-offer-table',queue?'ISR-safe copied item offers and their actual API return status.':'Notification give checkpoint (void ISR API, no payload or offer status).',['Offer','Tick','Offered value','API return'],'Scrollable ISR-safe offer records');
+    for(const op of offers)appendRow(offerTable.body,[op.id,op.offer?.row[2],queue?op.offer?.row[3]:null,queue?(op.ret?.row[3]===1?'Accepted':op.ret?.row[3]===0?'Rejected':'Not recorded'):'Void (no status)'],{offerId:op.id,tick:op.offer?.row[2],value:queue?op.offer?.row[3]:null,accepted:queue?op.ret?.row[3]:null});section.append(offerTable.wrap);
+    const table=makeTable('isr-worker-table','Actual task wait calls, returns and processing checkpoints.',['Attempt','Requested wait (ticks)','Call tick','Return tick',queue?'Receive result':'Returned count','Received item / value','Processing tick','Computed result'],'Scrollable deferred worker records');
+    for(const op of attempts)appendRow(table.body,[op.id,op.call?.row[3],op.call?.row[2],op.ret?.row[2],queue?(op.ret?.row[3]===1?'Success':op.ret?.row[3]===0?'No item':'Not recorded'):op.ret?.row[3],op.payload?op.payload.row[2]+' / '+op.payload.row[3]:null,op.processed?.row[2],op.processed?.row[3]],{attemptId:op.id,requestedWait:op.call?.row[3],callTick:op.call?.row[2],returnTick:op.ret?.row[2],result:op.ret?.row[3],itemId:op.payload?.row[2],value:op.payload?.row[3],processingTick:op.processed?.row[2],computed:op.processed?.row[3]});section.append(table.wrap);
+    const stateTable=makeTable('isr-state-table','Actual worker state samples, not continuous readiness.',['Record','Task','Tick','State'],'Scrollable worker state samples');for(const {row,index} of states)appendRow(stateTable.body,[index+1,lifeLabel(trace.contexts[index],row[1]),row[2],STATE_NAMES[row[3]]||'Unknown'],{sequence:index+1,tick:row[2],taskTag:trace.contexts[index]?.tag,stateCode:row[3]});section.append(stateTable.wrap);
+  }
+
+  function softwareTimerObservations(rows,data,item,trace,skipped){
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1),load=item.scenario.endsWith('-timer-callback-under-load'),commands=item.scenario.endsWith('-timer-command-queue');
+    const app=observedRows(rows,[150,151,152,153,154,155,156,157,158,159]),setup=observeOne(app,150,0),settings=app.filter(e=>e.row[0]===151),planned=app.filter(e=>e.row[0]===156),callbacks=app.filter(e=>e.row[0]===154),samples=app.filter(e=>e.row[0]===155),phases=app.filter(e=>e.row[0]===157),returns=app.filter(e=>e.row[0]===158),guard=observeOne(app,159,3);
+    const groups=new Map();for(const e of app.filter(e=>[152,153].includes(e.row[0]))){const list=groups.get(e.row[1])||[];list.push(e);groups.set(e.row[1],list);}
+    const ops=[...groups].map(([id,list])=>({id,timerId:Math.floor(id/100),ordinal:id%100,list,call:observeOne(list,152),ret:observeOne(list,153)})).sort((a,b)=>(a.call?.index??Infinity)-(b.call?.index??Infinity));for(const op of ops)if(op.call)Object.assign(op,decodeQueueCall(op.call.row[3]));
+    const starts=ops.filter(o=>o.operation===1),stops=ops.filter(o=>o.operation===2),accepted=starts.filter(o=>o.ret?.row[3]===1),numTimers=commands?5:load?1:2;
+    const profilePriority=({'freertos-timers-daemon-1-100hz':1,'freertos-timers-daemon-3-100hz':3})[data.profileId];
+    const byTimer=(entries,id)=>entries.filter(e=>e.row[1]===id);
+    const phasesFor=tag=>phases.filter(e=>e.row[1]===tag),background=phasesFor(3),worker=phasesFor(4),notify=phasesFor(2),workerReturn=observeOne(returns,158,4),notifyReturn=observeOne(returns,158,2);
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,90,100,150,151,152,153,154,155,156,157,158,159].includes(row[0]))&&
+      setup&&app.filter(e=>e.row[0]===150).length===1&&profilePriority===setup.row[2]&&setup.row[3]===3&&(commands?profilePriority===1:load?[1,3].includes(profilePriority):profilePriority===3)&&
+      (load?[1,2,3,4]:commands?[1,2,3]:[1,2]).every(tag=>uniqueTaskTag(item,trace,tag))&&settings.length===numTimers&&settings.every((e,i)=>e.row[1]===i+1&&setup.index<e.index&&
+        ((commands||load||i===0)?e.row[2]===3&&e.row[3]===0:e.row[2]>=2&&e.row[2]<=3&&[0,1].includes(e.row[3])))&&
+      samples.length===2*numTimers&&samples.every(e=>e.row[1]>=1&&e.row[1]<=numTimers&&e.row[2]<=horizon&&e.row[3]===0)&&
+      ops.every(o=>o.list.length===2&&o.call&&o.ret&&o.queue===0&&o.timerId>=1&&o.timerId<=numTimers&&[1,2].includes(o.operation)&&o.ordinal===o.operation&&o.call.index<o.ret.index&&o.call.row[2]<=o.ret.row[2]&&o.ret.row[2]<=horizon&&[0,1].includes(o.ret.row[3])&&
+        (commands?o.operation===1&&o.wait>=0&&o.wait<=2&&(o.ret.row[3]===1||o.ret.row[2]-o.call.row[2]>=o.wait):o.wait===0&&o.ret.row[3]===1))&&
+      starts.length===(commands?starts.length:load?1:2)&&starts.length>=(commands?2:1)&&starts.length<=numTimers&&starts.every((o,i)=>o.timerId===i+1&&(!i||o.call.index>starts[i-1].ret.index)&&(!commands||o.wait===starts[0].wait))&&
+      stops.length===(commands||load?0:2)&&stops.every((o,i)=>o.timerId===i+1&&o.call.index>starts.at(-1).ret.index&&(!i||o.call.index>stops[i-1].ret.index))&&
+      planned.length===starts.length&&starts.every(o=>{const plan=observeOne(planned,156,o.timerId),setting=settings[o.timerId-1];return plan&&plan.index<o.call.index&&plan.row[2]===o.call.row[2]&&plan.row[3]===setting.row[2]&&plan.row[2]+plan.row[3]<=horizon;})&&
+      marker[1]===accepted.length&&marker[2]===callbacks.length;
+    if(valid){
+      const switches=observedRows(rows,[1]);
+      const initial=samples.slice(0,numTimers),final=samples.slice(numTimers),origin=initial[0].row[2];
+      if(horizon-origin<(commands?9:load?12:8)||initial.some((e,i)=>e.row[1]!==i+1||e.index>=starts[0].call.index||e.index<=settings[i].index)||
+        final.some((e,i)=>e.row[1]!==i+1||e.row[2]<origin+(commands?9:load?12:8)||e.row[2]<Math.max(...ops.map(o=>o.ret.row[2]),...callbacks.map(cb=>cb.row[2]))||e.index<=Math.max(...ops.map(o=>o.ret.index),...callbacks.map(cb=>cb.index))))valid=false;
+      if(callbacks.some(cb=>{
+        const start=accepted.find(o=>o.timerId===cb.row[1]),setting=settings[cb.row[1]-1],previous=switches.filter(e=>e.index<cb.index).at(-1);
+        return !start||!setting||cb.row[3]!==1||cb.index<=start.call.index||cb.row[2]<start.call.row[2]+setting.row[2]||cb.row[2]>horizon||
+          !previous||trace.contexts[previous.index]?.tag!==2||previous.row[3]!==profilePriority;
+      }))valid=false;
+      for(const setting of settings){
+        const id=setting.row[1],records=byTimer(callbacks,id),start=starts.find(o=>o.timerId===id),isAccepted=start?.ret.row[3]===1;
+        if(!isAccepted&&records.length)valid=false;
+        if(isAccepted&&(!records.length||(!setting.row[3]&&records.length!==1)||records.length>8||records.some((cb,i)=>
+          cb.row[2]<start.call.row[2]+(i+1)*setting.row[2]||(i&&cb.row[2]<records[i-1].row[2]))))valid=false;
+      }
+      // The no-wait command lesson is one producer's bounded burst, with
+      // all timers dormant and no daemon selection between first call and
+      // final return. Validate consistency against the configured capacity;
+      // the table displays only recorded statuses, not hidden occupancy.
+      if(commands&&starts[0].wait===0){
+        const first=starts[0].call.index,last=starts.at(-1).ret.index;
+        if(switches.some(e=>e.index>first&&e.index<last&&trace.contexts[e.index]?.tag===2)||
+          accepted.length!==Math.min(starts.length,setup.row[3])||starts.some((o,i)=>o.ret.row[3]!==Number(i<setup.row[3])))valid=false;
+      }
+      if(!commands&&!load){
+        // Both Stop requests in this particular fixture occur at offset 7;
+        // every strictly earlier nominal auto-reload target has a recorded
+        // callback. No assertion about a simultaneous Stop/expiry ordering.
+        const first=starts[1],stop=stops[1],period=settings[1].row[2];
+        if(stops.some(o=>o.call.row[2]<origin+7)||settings[1].row[3]&&byTimer(callbacks,2).length<Math.floor((stop.call.row[2]-first.call.row[2]-1)/period))valid=false;
+      }
+      if(!load&&(phases.length||returns.length||app.some(e=>e.row[0]===159)))valid=false;
+      if(load){
+        const cb=callbacks[0];
+        if(phases.length!==5||returns.length!==2||background.length!==2||worker.length!==2||notify.length!==1||!workerReturn||!notifyReturn||!guard||app.filter(e=>e.row[0]===159).length!==1||
+          ![background,worker].every(group=>group.every((e,i)=>e.row[3]===i+1&&e.row[2]<=horizon&&(!i||e.row[2]>=group[i-1].row[2])))||
+          guard.index<=background[1].index||guard.row[2]<=0||guard.row[2]>2000000||guard.row[3]!==1||
+          !cb||notify[0].row[3]!==1||notify[0].index<=cb.index||notify[0].row[2]<cb.row[2]||notifyReturn.index<=notify[0].index||notifyReturn.row[2]<notify[0].row[2]||notifyReturn.row[2]>horizon||notifyReturn.row[3]!==1||
+          worker[0].index>=cb.index||workerReturn.index<=notify[0].index||workerReturn.index<=worker[0].index||workerReturn.row[2]<notify[0].row[2]||workerReturn.row[2]<worker[0].row[2]||workerReturn.row[3]!==1||
+          worker[1].index<=workerReturn.index||worker[1].row[2]<workerReturn.row[2]||worker[1].row[2]>horizon||
+          final.some(e=>e.index<=Math.max(guard.index,worker[1].index,notifyReturn.index)||e.row[2]<Math.max(background[1].row[2],worker[1].row[2],notifyReturn.row[2])))valid=false;
+        if(valid){const activeBefore=index=>switches.filter(e=>e.index<index).at(-1);
+          if(trace.contexts[activeBefore(notify[0].index)?.index]?.tag!==2||trace.contexts[activeBefore(notifyReturn.index)?.index]?.tag!==2||
+            trace.contexts[activeBefore(workerReturn.index)?.index]?.tag!==4||trace.contexts[activeBefore(worker[1].index)?.index]?.tag!==4||
+            background[0].row[2]<origin+1||background[1].row[2]<origin+2)valid=false;}
+
+      }
+    }
+    return {horizon,valid:Boolean(valid),load,commands,setup,settings,planned,callbacks,samples,phases,returns,guard,ops,starts,stops,accepted,background,worker,workerReturn,notify,notifyReturn};
+  }
+
+  function renderSoftwareTimers(container,rows,data,item,trace,skipped){
+    const {horizon,valid,load,commands,setup,settings,planned,callbacks,samples,phases,returns,guard,ops,starts,stops,accepted,background,worker,workerReturn,notify,notifyReturn}=softwareTimerObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'software-timers-summary','Observed software timer commands and callbacks','A command return reports acceptance or rejection, not when the daemon processes the command. Nominal targets come from the recorded start request plus configured period; these are plans, not observed expiries. Callback records include the actual daemon-handle comparison. Active-state samples and deferred task checkpoints are separate evidence, not continuous timer or command-queue state.',horizon,valid,{daemonPriority:valid?setup.row[2]:null,queueCapacity:valid?setup.row[3]:null,acceptedStarts:valid?accepted.length:null,callbackCount:valid?callbacks.length:null,workerReturnTick:valid&&load?workerReturn.row[2]:null});
+    if(valid)metrics(section,[['Recorded daemon priority',setup.row[2]],['Configured command queue capacity (not occupancy)',setup.row[3]],['Start commands accepted / attempted',accepted.length+' / '+starts.length],['Actual callbacks recorded',callbacks.length],...(load?[['Nominal first-expiry plan',planned[0].row[2]+planned[0].row[3]],['Observed callback tick',callbacks[0].row[2]],['Callback tick − nominal target',callbacks[0].row[2]-(planned[0].row[2]+planned[0].row[3])],['Deferred worker wait return tick',workerReturn.row[2]]]:[])]);
+    const table=makeTable('timer-command-table','Actual API brackets and nominal start plans (not daemon processing times).',['Operation','Command','Period / mode','Requested wait (ticks)','Call tick','Return tick','Result','Nominal first expiry'],'Scrollable timer command records');
+    for(const op of ops){const setting=settings.find(e=>e.row[1]===op.timerId),plan=op.operation===1?observeOne(planned,156,op.timerId):null;appendRow(table.body,[timerOperation(op.id),TIMER_COMMANDS[op.operation]||'Unknown',setting?setting.row[2]+' / '+(setting.row[3]===1?'Auto-reload':setting.row[3]===0?'One-shot':'Unknown'):null,op.wait,op.call?.row[2],op.ret?.row[2],op.ret?.row[3]===1?'Accepted':op.ret?.row[3]===0?'Rejected':'Not recorded',plan?plan.row[2]+plan.row[3]:null],{operationId:op.id,timerId:op.timerId,operation:op.operation,requestedWait:op.wait,callTick:op.call?.row[2],returnTick:op.ret?.row[2],accepted:op.ret?.row[3],nominalTick:plan?plan.row[2]+plan.row[3]:null});}section.append(table.wrap);
+    const callTable=makeTable('timer-callback-table','Actual callback invocations, in capture order.',['Record','Timer','Tick','Current task equals daemon handle'],'Scrollable timer callback records');for(const {row,index} of callbacks)appendRow(callTable.body,[index+1,timerName(row[1]),row[2],row[3]===1?'Yes':row[3]===0?'No':'Unknown'],{sequence:index+1,timerId:row[1],tick:row[2],inDaemon:row[3]});section.append(callTable.wrap);
+    const activeTable=makeTable('timer-active-table','Actual active-state samples only.',['Record','Timer','Tick','Sampled active state'],'Scrollable timer active-state samples');for(const {row,index} of samples)appendRow(activeTable.body,[index+1,timerName(row[1]),row[2],row[3]===1?'Active':row[3]===0?'Inactive':'Unknown'],{sequence:index+1,timerId:row[1],tick:row[2],active:row[3]});section.append(activeTable.wrap);
+    if(phases.length||returns.length){const work=makeTable('timer-deferred-table','Recorded task-context notification and work checkpoints.',['Record','Task','Tick','Checkpoint / value'],'Scrollable timer deferred-work records');for(const {row,index} of [...phases,...returns].sort((a,b)=>a.index-b.index)){const label=row[0]===157?timerWorkPhase(row[1],row[3]):row[1]===2?'Notification give returned '+row[3]:'Notification take returned count '+row[3];appendRow(work.body,[index+1,tagName(item,row[1]),row[2],label],{sequence:index+1,taskTag:row[1],kind:row[0],tick:row[2],value:row[3]});}section.append(work.wrap);}
+    if(guard)section.append(el('p','Background diagnostic loop: '+guard.row[2]+' iterations; recorded elapsed-tick target '+(guard.row[3]===1?'reached':guard.row[3]===0?'not reached':'unknown')+'. No CPU-demand or physical timing measurement.','hint'));
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -1541,7 +1728,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group','isr-deferred','software-timers'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -1642,6 +1829,34 @@
         point('notify:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'V',operationName(item,id)+' · successful notification mask '+bitMask(b),seq);
       else if(schema==='event-group'&&kind===115)
         point('event-bits-samples','Current bits samples',a,'Q',(id===0?'Observer':operationName(item,id)+' after return')+' · '+bitMask(b),seq);
+      else if(schema==='isr-deferred'&&kind===132)
+        point('tick-input','Tick-hook fixture',a,'I',b===1?'Synthetic input begin':b===2?'Synthetic input end':'Unknown fixture phase',seq);
+      else if(schema==='isr-deferred'&&kind===133)
+        point('tick-input','Tick-hook fixture',a,'O',item.scenario.endsWith('-isr-queue-deferred-work')?'Offered item '+id+' · value '+b:'Notification give (void, no payload)',seq);
+      else if(schema==='isr-deferred'&&kind===134)
+        point('tick-input','Tick-hook fixture',a,'R','Queue offer '+id+' · '+(b===1?'Accepted':b===0?'Rejected':'Unknown'),seq);
+      else if(schema==='isr-deferred'&&kind===135)
+        point('tick-input','Tick-hook fixture',a,'F','Actual aggregate woken flag '+b,seq);
+      else if(schema==='isr-deferred'&&[136,137,139].includes(kind))
+        point('isr-worker','Worker app checkpoints',a,kind===136?'C':kind===137?'R':'W',kind===136?'Wait call '+id+' · requested '+b+' ticks':kind===137?'Wait return '+id+' · result '+b:'Processing '+id+' · result '+b,seq);
+      else if(schema==='isr-deferred'&&kind===140)
+        point('isr-background','Background app checkpoints',a,'W',b===1?'Busy interval start':b===2?'Busy interval end':'Unknown phase',seq);
+      else if(schema==='isr-deferred'&&kind===143)
+        point('isr-samples','Queue count sample',a,'Q','Final observed queue count '+b,seq);
+      else if(schema==='software-timers'&&kind===152){
+        const call=decodeQueueCall(b);point('timer:'+Math.floor(id/100),timerName(Math.floor(id/100))+' records',a,'C',timerOperation(id)+' · '+(TIMER_COMMANDS[call.operation]||'Unknown')+' call, wait '+call.wait,seq);
+      }else if(schema==='software-timers'&&kind===153)
+        point('timer:'+Math.floor(id/100),timerName(Math.floor(id/100))+' records',a,'R',timerOperation(id)+' · '+(b===1?'Accepted':b===0?'Rejected':'Unknown'),seq);
+      else if(schema==='software-timers'&&kind===154)
+        point('timer:'+id,timerName(id)+' records',a,'V','Actual callback · daemon match '+b,seq);
+      else if(schema==='software-timers'&&kind===155)
+        point('timer:'+id,timerName(id)+' records',a,'Q','Active-state sample '+b,seq);
+      else if(schema==='software-timers'&&kind===156)
+        point('timer-plan:'+id,timerName(id)+' nominal plan',a+b,'P','Nominal first-expiry target (not observed expiry)',seq,true);
+      else if(schema==='software-timers'&&kind===157)
+        point('timer-work:'+id,'Work: '+tagName(item,id),a,'W',timerWorkPhase(id,b),seq);
+      else if(schema==='software-timers'&&kind===158)
+        point('timer-work:'+id,'Work: '+tagName(item,id),a,'R',id===2?'Callback give returned '+b:'Worker take returned count '+b,seq);
       else if (schema === 'wrap-model' && kind === 73)
         point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
@@ -1671,7 +1886,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group','isr-deferred','software-timers'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
@@ -1699,7 +1914,9 @@
       synchronization:'C API call · R API return · Q count or task-state sample · B capacity · K kernel switch-in · + kernel create · − kernel delete',
       'priority-inversion':'W worker checkpoint · P base/effective priority sample · Q task-state sample · R planned release · D planned due · C completion · K kernel switch-in · + kernel create · − kernel delete',
       notifications:'C API call · R API return · V successful notification value · Q task-state sample · K kernel switch-in · + kernel create · − kernel delete',
-      'event-group':'C API call · R API return · Q current bits or task-state sample · K kernel switch-in · + kernel create · − kernel delete'
+      'event-group':'C API call · R API return · Q current bits or task-state sample · K kernel switch-in · + kernel create · − kernel delete',
+      'isr-deferred':'I synthetic input checkpoints · O ISR-safe offer · F actual woken flag · C task wait call · R API return · W work checkpoint · Q state or count sample · K kernel switch-in · + kernel create · − kernel delete',
+      'software-timers':'C command call · R API return · P nominal first target (not observed expiry) · V actual callback · Q active-state sample · W work checkpoint · K kernel switch-in · + kernel create · − kernel delete'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -1787,6 +2004,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, isrDeferredObservations, renderISRDeferred, softwareTimerObservations, renderSoftwareTimers, renderTimeline
   });
 })();
