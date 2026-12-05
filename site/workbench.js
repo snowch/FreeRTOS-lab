@@ -7,7 +7,7 @@ const ui = Object.fromEntries([
   'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
-  'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status'
+  'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools'
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
@@ -102,7 +102,11 @@ function controls(running = false) {
   ui.stop.disabled = !running;
   ui['download-source'].disabled = !ready;
   ui['download-bundle'].disabled = !ready;
-  ui['download-pico2'].disabled = !ready;
+  const kitAvailable = Boolean(picoKitDescriptor());
+  ui['download-pico2'].disabled = !ready || ui['hardware-tools'].hidden || !kitAvailable;
+  if (ready && !ui['hardware-tools'].hidden && !kitAvailable) {
+    ui['hardware-status'].textContent = 'The verified Pico 2 kit is unavailable with this release.';
+  }
   ui['restore-draft'].disabled = !ready;
 }
 
@@ -295,15 +299,27 @@ function sourceBundle() {
   download('freertos-source.zip', CourseZip.store(entries), 'application/zip');
 }
 
+function picoKitDescriptor() {
+  const kit = verifiedManifest?.assets?.['pico2-kit.json'];
+  if (!kit || !Number.isSafeInteger(kit.bytes) || kit.bytes <= 0 || !/^[a-f0-9]{64}$/.test(kit.sha256)) return undefined;
+  return kit;
+}
+
 async function picoBundle() {
-  if (!sources) return;
+  if (!sources || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return;
+  const descriptor = picoKitDescriptor();
+  if (!descriptor) return;
   const draft = ui.code.value;
   const token = starters[selected].mode;
   const profile = token === 'concept-model' ? 'model' : 'actual';
   ui['hardware-status'].textContent = 'Loading Pico 2 project kit…';
   try {
-    const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await fetchBytes('assets/pico2-kit.json')));
-    if (kit.schema !== 1 || !kit.files || typeof kit.files !== 'object') throw new Error('Unsupported Pico 2 kit');
+    const bytes = await fetchBytes('assets/pico2-kit.json');
+    if (bytes.byteLength !== descriptor.bytes || await digestBytes(bytes) !== descriptor.sha256) {
+      throw new Error('Pico 2 kit integrity check failed. Retry loading the matching release.');
+    }
+    const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    if (kit.schema !== 1 || !kit.files || typeof kit.files !== 'object' || Array.isArray(kit.files) || !kit.profiles || !Object.hasOwn(kit.profiles, profile)) throw new Error('Unsupported Pico 2 kit');
     const entries = Object.entries(kit.files);
     if (entries.some(([name,value]) => typeof value !== 'string' || name.startsWith('/') || name.includes('\\') ||
         name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))

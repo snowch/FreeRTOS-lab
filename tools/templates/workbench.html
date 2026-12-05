@@ -40,10 +40,10 @@ $options
             <div id="config-files"></div>
           </details>
         </details>
-        <details id="hardware-tools" class="secondary">
+        <details id="hardware-tools" class="secondary" $hardware_hidden>
           <summary>Run on Pico 2 (optional)</summary>
           <p id="hardware-description"></p>
-          <p>Download a project containing your current C draft as <code>lesson.c</code>, the build scripts and pinned adapter. On a computer with Git, CMake, Ninja and an Arm embedded compiler, extract the ZIP and follow its README; run <code>bash build.sh</code>. The build fetches the pinned Pico SDK and, for kernel lessons, FreeRTOS. Firmware builds are checked in CI; physical board behavior and timing are not verified by browser execution.</p>
+          <p>Download a project containing your current C draft as <code>lesson.c</code>, the build scripts and pinned adapter. On a computer with Git, CMake, Ninja and an Arm embedded compiler, extract the ZIP and follow its README; run <code>bash build.sh</code>. The build fetches the pinned Pico SDK and, for kernel lessons, FreeRTOS. The original lesson starters are checked by firmware-build CI. Your edits may require changes for the Pico SDK or hardware adapter; they are not automatically validated for the board. Physical board behavior and timing are not verified by browser execution.</p>
           <button id="download-pico2" type="button" disabled>Download Pico 2 project (ZIP)</button>
           <p id="hardware-status" role="status" class="hint"></p>
         </details>

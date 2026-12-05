@@ -248,7 +248,7 @@ def mode_panel(mode: str = "freertos-browser", experiment: bool = False) -> str:
 </aside>'''
 
 
-def workbench_markup(items: list[dict], *, source_guidance: str = "", result_guidance: str = "") -> str:
+def workbench_markup(items: list[dict], *, source_guidance: str = "", result_guidance: str = "", pico2_qualified: bool = False) -> str:
     options = "\n".join(
         f'<option value="{e(item["scenario"])}"{(" selected" if index == 0 else "")}>{e(item["title"] + (" — Concept model" if item["mode"] == "concept-model" and len(items) > 1 else ""))}</option>'
         for index, item in enumerate(items)
@@ -256,6 +256,7 @@ def workbench_markup(items: list[dict], *, source_guidance: str = "", result_gui
     return TEMPLATE.substitute(
         options=options,
         scenario_hidden="hidden" if len(items) == 1 else "",
+        hardware_hidden="" if pico2_qualified else "hidden",
         source_guidance=source_guidance,
         result_guidance=result_guidance,
         setup_heading=e(SETUP[items[0]["mode"]][0]),
@@ -322,7 +323,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <h3>Terms for this experiment</h3><dl class="definitions">{definitions}</dl></section>
 {mode_panel(lesson["mode"])}
 <section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
-{workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance)}
+{workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance, pico2_qualified=True)}
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
 <h2>Try it yourself</h2>{paragraphs(lesson["exercise"])}
 <details class="answer"><summary>Hint</summary>{paragraphs(lesson["hint"])}</details>
@@ -369,7 +370,7 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional Pico 2 project export is available in each workbench; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional Pico 2 project export is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 
