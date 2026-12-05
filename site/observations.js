@@ -1844,7 +1844,7 @@
       samples.length===2&&samples.every(e=>e.row[1]===0&&selectedSample(switches,trace,e,3,e.row[2]))&&samples[0].row[3]===0&&samples[1].row[2]===horizon&&samples[1].row[3]===1-success&&
       setup.index<samples[0].index&&samples[0].index<Math.min(low[0]?.index??-1,calls.index)&&samples[1].index>Math.max(exit.index,give.index)&&
       calls.index<count.index&&count.index<status.index&&status.index<exit.index&&[0,1].includes(success)&&[0,1].includes(completedWindow)&&success+completedWindow===1&&
-      attempts>0&&attempts<20000&&exit.row[3]===20000&&calls.row[2]>=origin&&calls.row[2]<=calls.row[3]&&calls.row[3]<=origin+window&&calls.row[3]<=count.row[2]&&count.row[2]<=exitTick&&exitTick<=horizon&&
+      attempts>0&&attempts<20000&&(attempts!==1||calls.row[2]===calls.row[3])&&exit.row[3]===20000&&calls.row[2]>=origin&&calls.row[2]<=calls.row[3]&&calls.row[3]<=origin+window&&calls.row[3]<=count.row[2]&&count.row[2]<=exitTick&&exitTick<=horizon&&
       (!completedWindow||exitTick>=origin+window)&&[calls,count,status,exit].every(e=>selectedTagBefore(switches,trace,e.index)===1)&&
       [calls.row[2],calls.row[3],count.row[2],exitTick].every(t=>selectionCompatible(switches,trace,1,exit.index,t))&&
       low.length===2&&low.every((e,i)=>e.row[1]===2&&e.row[3]===i+1&&e.row[2]<=horizon&&selectedSample(switches,trace,e,2,e.row[2]))&&low[1].row[2]>=Math.max(origin+2,low[0].row[2])&&give.index>low[1].index&&give.row[2]>=low[1].row[2]&&give.row[2]<=horizon&&give.row[3]===1&&selectedSample(switches,trace,give,2,give.row[2])&&
