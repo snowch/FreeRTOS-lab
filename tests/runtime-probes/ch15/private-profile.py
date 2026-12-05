@@ -38,6 +38,37 @@ def config(source, destination):
     destination.write_text(text)
 
 
+def verify(site, header):
+    assets = site / "assets"
+    manifest = json.loads((assets / "manifest.json").read_text())
+    if manifest["kernelRevision"] != "0adc196d4bd52a2d91102b525b0aafc1e14a2386":
+        raise ValueError("Wrong generated kernel revision")
+    if digest((site / "worker.js").read_bytes()) != manifest["workerSha256"]:
+        raise ValueError("Wrong production worker")
+    for name, entry in manifest["assets"].items():
+        data = (assets / name).read_bytes()
+        if entry != {"bytes": len(data), "sha256": digest(data)}:
+            raise ValueError("Wrong production asset: " + name)
+    profile = manifest["profiles"][ID]
+    cfg = "/profiles/" + ID + "/FreeRTOSConfig.h"
+    sources = json.loads((assets / "sources.json").read_text())
+    if (profile["configPath"] != cfg or sources[cfg] != header.read_text()
+            or digest(header.read_bytes()) != profile["configSha256"]
+            or manifest["scenarioProfiles"][SCENARIO] != [ID]
+            or any(profile.get(key) is not True for key in CAPABILITIES)):
+        raise ValueError("Wrong production memory profile")
+    expected = ["profiles/" + ID + "/" + name for name in
+                ("start.o", "support.o", "tasks.o", "queue.o", "event_groups.o",
+                 "list.o", "heap_4.o", "port.o", "portASM.o")] + ["console.o"]
+    if profile["objects"] != expected:
+        raise ValueError("Wrong production memory objects")
+    if sources.get("/memory_probe.c") != (Path(__file__).parent / "static-queue.c").read_text():
+        raise ValueError("Wrong independent memory probe source")
+    for token, prior in manifest["profiles"].items():
+        if token != ID and any(key in prior for key in CAPABILITIES):
+            raise ValueError("Memory capabilities leaked into old profile: " + token)
+
+
 def bind(site, header):
     assets = site / "assets"
     path = assets / "manifest.json"
@@ -98,6 +129,6 @@ def bind(site, header):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] not in ("config", "bind"):
-        raise SystemExit("Usage: private-profile.py config BASE_HEADER OUTPUT_HEADER | bind PRIVATE_SITE MEMORY_HEADER")
-    (config if sys.argv[1] == "config" else bind)(Path(sys.argv[2]), Path(sys.argv[3]))
+    if len(sys.argv) != 4 or sys.argv[1] not in ("config", "bind", "verify"):
+        raise SystemExit("Usage: private-profile.py config BASE_HEADER OUTPUT_HEADER | bind|verify PRIVATE_SITE MEMORY_HEADER")
+    {"config": config, "bind": bind, "verify": verify}[sys.argv[1]](Path(sys.argv[2]), Path(sys.argv[3]))

@@ -16,6 +16,7 @@ const actualProfiles={
     'freertos-preemptive-200hz':[true,true,200],
     'freertos-timers-daemon-1-100hz':[true,true,100],
     'freertos-timers-daemon-3-100hz':[true,true,100],
+    'freertos-memory-100hz':[true,true,100],
 };
 const TIMER_PROFILES=Object.freeze({'freertos-timers-daemon-1-100hz':1,'freertos-timers-daemon-3-100hz':3});
 const TIMER_SCENARIOS=Object.freeze({
@@ -24,6 +25,14 @@ const TIMER_SCENARIOS=Object.freeze({
     'ch13-timer-callback-under-load':Object.keys(TIMER_PROFILES),
     'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
 });
+const MEMORY='freertos-memory-100hz';
+const MEMORY_SCENARIOS=Object.freeze({
+    memory_probe:[MEMORY],
+    'ch15-static-or-dynamic-queue':[MEMORY],
+    'ch15-bounded-heap-allocation-failure':[MEMORY],
+    'ch15-stack-headroom-and-watermark':[MEMORY],
+});
+const MEMORY_CAPABILITIES=Object.freeze({staticAllocation:true,kernelProvidedStaticMemory:true,mallocFailedHook:true,stackWatermark:true});
 const PROFILES=Object.freeze({
     ...Object.fromEntries(Object.entries(actualProfiles).map(([id,[preemption,timeSlicing,tickRateHz]])=>{
         const prefix=id===DEFAULT?'':`profiles/${id}/`;
@@ -37,6 +46,7 @@ const PROFILES=Object.freeze({
             setupPaths:[configPath,'/start.S','/support.c','/image.ld','/console.c'],
             preemption,timeSlicing,tickRateHz,timerIncrementsPerTick:1000000/tickRateHz,
             timersEnabled:timer!==null,timerDaemonPriority:timer,timerQueueLength:timer===null?null:3,timerStackDepthWords:timer===null?null:256,
+            ...(id===MEMORY?MEMORY_CAPABILITIES:{}),
         }];
     })),
     [MODEL]:{
@@ -58,11 +68,12 @@ function selectProfile(manifest,data) {
     if(!Object.hasOwn(manifest.scenarios||{},scenario)||manifest.scenarios[scenario]!==modeToken)
         throw Error('Scenario/mode mismatch: select a scenario in the requested execution mode');
     const allowed=manifest.scenarioProfiles?.[scenario];
-    const timerChoices=Object.hasOwn(TIMER_SCENARIOS,scenario)?TIMER_SCENARIOS[scenario]:null;
+    const fixedChoices=Object.hasOwn(TIMER_SCENARIOS,scenario)?TIMER_SCENARIOS[scenario]:
+        Object.hasOwn(MEMORY_SCENARIOS,scenario)?MEMORY_SCENARIOS[scenario]:null;
     if(!Array.isArray(allowed)||!allowed.length||new Set(allowed).size!==allowed.length||
         allowed.some(id=>typeof id!=='string'||!Object.hasOwn(PROFILES,id)||PROFILES[id].modeToken!==modeToken)||
-        (timerChoices?modeToken!==DEFAULT||JSON.stringify(allowed)!==JSON.stringify(timerChoices):
-            allowed[0]!==modeToken||allowed.some(id=>Object.hasOwn(TIMER_PROFILES,id))))
+        (fixedChoices?modeToken!==DEFAULT||JSON.stringify(allowed)!==JSON.stringify(fixedChoices):
+            allowed[0]!==modeToken||allowed.some(id=>Object.hasOwn(TIMER_PROFILES,id)||id===MEMORY)))
         throw Error('Invalid fixed-profile availability in asset manifest');
     // The first scenario profile is its fixed default; mode remains separate.
     const profileId=data.profileId===undefined?allowed[0]:data.profileId;
@@ -71,7 +82,8 @@ function selectProfile(manifest,data) {
     const profile=manifest.profiles?.[profileId];
     const expected=PROFILES[profileId];
     if(!profile||!/^[a-f0-9]{64}$/.test(profile.configSha256)||
-        Object.entries(expected).some(([key,value])=>JSON.stringify(profile[key])!==JSON.stringify(value)))
+        Object.entries(expected).some(([key,value])=>JSON.stringify(profile[key])!==JSON.stringify(value))||
+        (profileId!==MEMORY&&Object.keys(MEMORY_CAPABILITIES).some(key=>Object.hasOwn(profile,key))))
         throw Error('Invalid or unsupported profile in asset manifest');
     return {modeToken,scenario,profileId,profile};
 }
@@ -180,6 +192,8 @@ self.onmessage=async({data})=>{
         if(typeof sources[profile.configPath]!=='string'||
             await sha256(new TextEncoder().encode(sources[profile.configPath]))!==profile.configSha256)
             throw Error('Fixed execution profile configuration integrity failure');
+        if(profileId===MEMORY&&profile.configSha256!=='eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5')
+            throw Error('Unsupported fixed memory profile configuration');
         const sourceHash=await sha256(new TextEncoder().encode(data.source));
         // Full identity includes exact source, immutable config, and all generated
         // compiler, port, kernel, emulator and runtime identities. ELF hash is

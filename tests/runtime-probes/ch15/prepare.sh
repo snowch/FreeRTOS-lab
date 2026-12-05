@@ -22,10 +22,26 @@ cp "$base/worker.js" "$out/site/"
 printf 'Local independent memory profile qualification (not a release)\n' > "$out/site/index.html"
 cc="$out/native/usr/bin/riscv64-unknown-elf-gcc"; runtime="$root/runtime/rv32"; kernel="$out/kernel"
 port="$kernel/portable/GCC/RISC-V"
-objects="$out/site/assets/profiles/freertos-memory-100hz";mkdir -p "$objects"
+objects="$out/site/assets/profiles/freertos-memory-100hz"
+production=0
+if python3 -c 'import json,sys;sys.exit("freertos-memory-100hz" not in json.load(open(sys.argv[1]))["profiles"])' "$out/site/assets/manifest.json"; then
+  # A generated production site already has the exact profile; independently
+  # compile pinned objects and compare, never edit its manifest or worker.
+  production=1
+  compiled="$out/independent-objects"
+else
+  compiled="$objects"
+fi
+mkdir -p "$compiled"
 common=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -O2
   -I"$runtime/headers" -I"$kernel/include" -I"$port" -I"$port/chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions")
 for file in "$runtime/start.S" "$runtime/support.c" "$kernel/tasks.c" "$kernel/queue.c" "$kernel/event_groups.c" "$kernel/list.c" "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/portASM.S"; do
-  "$cc" -I"$out/config" "${common[@]}" -c "$file" -o "$objects/$(basename "${file%.*}").o"
+  "$cc" -I"$out/config" "${common[@]}" -c "$file" -o "$compiled/$(basename "${file%.*}").o"
 done
-python3 "$root/tests/runtime-probes/ch15/private-profile.py" bind "$out/site" "$out/config/FreeRTOSConfig.h"
+if [[ "$production" == 1 ]]; then
+  python3 "$root/tests/runtime-probes/ch15/private-profile.py" verify "$out/site" "$out/config/FreeRTOSConfig.h"
+  for object in "$compiled"/*.o; do cmp "$object" "$objects/$(basename "$object")"; done
+  echo "PASS independent memory objects match production byte-for-byte"
+else
+  python3 "$root/tests/runtime-probes/ch15/private-profile.py" bind "$out/site" "$out/config/FreeRTOSConfig.h"
+fi

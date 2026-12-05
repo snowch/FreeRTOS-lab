@@ -51,6 +51,7 @@ const PROFILE_SETTINGS = Object.freeze({
   'freertos-preemptive-200hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 200 Hz', preemption:true, timeSlicing:true, tickRateHz:200, timerIncrementsPerTick:5000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
   'freertos-timers-daemon-1-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 1 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:1, timerQueueLength:3, timerStackDepthWords:256},
   'freertos-timers-daemon-3-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 3 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:3, timerQueueLength:3, timerStackDepthWords:256},
+  'freertos-memory-100hz': {modeToken:'freertos-browser', label:'Memory · static and dynamic allocation · 64 KiB heap_4 · 100 Hz', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null,staticAllocation:true,kernelProvidedStaticMemory:true,mallocFailedHook:true,stackWatermark:true},
   'concept-model': {modeToken:'concept-model', label:'Standalone C concept model', preemption:null, timeSlicing:null, tickRateHz:null, timerIncrementsPerTick:null, timersEnabled:null, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null}
 });
 const TIMER_SCENARIO_PROFILES = Object.freeze({
@@ -58,6 +59,13 @@ const TIMER_SCENARIO_PROFILES = Object.freeze({
   'ch13-timer-callback-under-load':['freertos-timers-daemon-1-100hz','freertos-timers-daemon-3-100hz'],
   'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
 });
+const MEMORY_PROFILE = 'freertos-memory-100hz';
+const MEMORY_SCENARIO_PROFILES = Object.freeze({
+  'ch15-static-or-dynamic-queue':[MEMORY_PROFILE],
+  'ch15-bounded-heap-allocation-failure':[MEMORY_PROFILE],
+  'ch15-stack-headroom-and-watermark':[MEMORY_PROFILE],
+});
+const MEMORY_FIELDS = ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
 const profileChoices = new Map();
 function selectedProfileId() {
   const allowed = starters[selected].profiles;
@@ -261,7 +269,7 @@ function showProfile() {
   ui['execution-mode'].dataset.profile = profileId;
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
-    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + (settings.timersEnabled ? ' · preemptive · time slicing on' : ' · software timers off') + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
+    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + (settings.timersEnabled ? ' · preemptive · time slicing on' : settings.staticAllocation ? ' · preemptive · time slicing on · software timers off' : ' · software timers off') + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
     : modelIndexDomain(item) ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. '+modelIndexLabel(item)+' follow the program’s explicit rules; they are not elapsed time, kernel ticks or physical measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
@@ -318,12 +326,13 @@ async function load() {
       if (manifest.scenarios?.[item.scenario] !== item.mode || !MODES[item.mode])
         throw new Error('Starter execution mode disagrees with the runtime manifest: ' + item.scenario);
       const allowed = manifest.scenarioProfiles?.[item.scenario];
-      const timerChoices = Object.hasOwn(TIMER_SCENARIO_PROFILES,item.scenario) ? TIMER_SCENARIO_PROFILES[item.scenario] : null;
+      const fixedChoices = Object.hasOwn(TIMER_SCENARIO_PROFILES,item.scenario) ? TIMER_SCENARIO_PROFILES[item.scenario] :
+        Object.hasOwn(MEMORY_SCENARIO_PROFILES,item.scenario) ? MEMORY_SCENARIO_PROFILES[item.scenario] : null;
       if (!Array.isArray(allowed) || JSON.stringify(allowed) !== JSON.stringify(item.profiles) ||
           !allowed.length || new Set(allowed).size !== allowed.length ||
           allowed.some(id => PROFILE_SETTINGS[id]?.modeToken !== item.mode) ||
-          (timerChoices ? item.mode !== 'freertos-browser' || JSON.stringify(allowed) !== JSON.stringify(timerChoices) :
-            allowed[0] !== item.mode || allowed.some(id => PROFILE_SETTINGS[id]?.timersEnabled)))
+          (fixedChoices ? item.mode !== 'freertos-browser' || JSON.stringify(allowed) !== JSON.stringify(fixedChoices) :
+            allowed[0] !== item.mode || allowed.some(id => PROFILE_SETTINGS[id]?.timersEnabled || id===MEMORY_PROFILE)))
         throw new Error('Starter configuration choices disagree with the runtime manifest: ' + item.scenario);
       allowed.forEach(id => profileIds.add(id));
     }
@@ -333,13 +342,15 @@ async function load() {
       const {mode, path, paths} = fixedProfileSetup(id);
       if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
           profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick','timersEnabled','timerDaemonPriority','timerQueueLength','timerStackDepthWords'].every(field => profile[field] === settings[field]) ||
+          MEMORY_FIELDS.some(field => id===MEMORY_PROFILE ? profile[field]!==true : Object.hasOwn(profile,field)) ||
           !Array.isArray(profile.objects) || profile.objects.length === 0 ||
           JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
         throw new Error('Unsupported or missing runtime profile: ' + id);
       const configHash = await digestBytes(encoder.encode(data[profile.configPath]));
       if (configHash !== profile.configSha256 ||
-          (id === 'freertos-browser' && configHash !== manifest.configSha256))
+          (id === 'freertos-browser' && configHash !== manifest.configSha256) ||
+          (id === MEMORY_PROFILE && configHash !== 'eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5'))
         throw new Error('Fixed configuration integrity check failed: ' + id);
     }
     expectedManifestHash = await digestBytes(manifestBytes);

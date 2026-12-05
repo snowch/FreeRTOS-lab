@@ -186,3 +186,16 @@ copy and delete), `portable/MemMang/heap_4.c` (allocation, free, counters
 and heap stats), `tasks.c` (stack fill/scan and high-water API). No
 external reference or source download is required for a future student's
 chapter exercises.
+
+### Production-profile regression entry point
+
+For a generated site that already includes the memory profile, the
+preparation helper uses an independent compile-and-compare path instead
+of rewriting a worker or manifest:
+`bash tests/runtime-probes/ch15/run-production.sh SITE VERIFIED_BROWSER_CACHE`.
+The canonical production worker and assets remain unchanged; a temporary
+loopback server exercises the actual worker and verifies exact source
+and build receipts. Native GCC/ld independently compiles those exact
+receipts and runs them on the same selected CPU emulator. This explicit
+runtime gate is part of the static-browser CI job. Hardware and whole
+offline course tests remain separate.

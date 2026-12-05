@@ -1180,3 +1180,37 @@ published probe pass all variants; no compiler patch or general ban
 on logical conjunction is asserted. All Chapter 14 evidence here is
 local qualification pending independently reviewed exact authored
 lesson integration, Offline regression, CI and public verification.
+
+### Chapter 15 memory capability (fixed browser profile)
+
+The selected actual memory lessons use the independent fixed
+`freertos-memory-100hz` kernel/port build. It preserves single-core
+preemption, time slicing, 100 Hz ticks and the 64 KiB heap_4 configuration,
+with software timers disabled. It enables static and dynamic allocation,
+kernel-provided static idle-task memory, a required application-supplied
+malloc-failed hook, and `uxTaskGetStackHighWaterMark`. These additions
+are not enabled on previous fixed profiles. A complete original C
+program supplies the bounded returning hook; missing hook is a genuine
+link error. The kernel-free fragmentation model uses none of these APIs.
+
+Its exact generated header SHA256 is
+`eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5`.
+Only the three designated Ch15 actual lesson scenarios and internal
+`memory_probe` are allowed to use it. The complete separate object set,
+configuration, source export, typed capability metadata and scenario
+binding are checked by the worker, content/graph generation and offline
+closure tests. All preceding kernel/profile objects remain
+byte-identical when compiled from the same pinned inputs.
+
+Independent probes and a native host fixture are recorded in
+`docs/architecture/ch15-memory-prequalification.md`.
+From a generated canonical site, `bash tests/runtime-probes/ch15/run-production.sh`
+verifies exact copied production assets, independently rebuilds and
+compares the memory objects, runs 12 actual WASM C/linker/kernel
+experiments with exact source receipts, then runs native GCC/ld builds
+of the same C in the selected CPU emulator. It checks actual copied
+queue behavior, allocation/pointer ownership, failure/recovery, and
+safe calibrated stack watermarks. Numeric stack high-water readings can
+differ across compilers; they are scanned unused words, not exact
+current free bytes or proven worst-case headroom. Physical board memory
+and stack behavior are not implied by emulated execution.

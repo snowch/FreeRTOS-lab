@@ -41,6 +41,8 @@ jobs:
         run: bash tools/prepare-browser-runtime.sh
       - name: Install browser test runner
         run: npx playwright install --with-deps chromium
+      - name: Qualify actual memory profile with independent native RV32 compiler
+        run: bash tests/runtime-probes/ch15/run-production.sh
       - name: Record exact checkout revision in the published artifact
         run: printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
       - name: Stage immutable learner release and verify exact publication

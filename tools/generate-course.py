@@ -36,6 +36,11 @@ TIMER_SCENARIO_PROFILES = {
     "ch13-timer-callback-under-load": ["freertos-timers-daemon-1-100hz", "freertos-timers-daemon-3-100hz"],
     "ch13-timer-command-queue": ["freertos-timers-daemon-1-100hz"],
 }
+MEMORY_SCENARIO_PROFILES = {
+    "ch15-static-or-dynamic-queue": ["freertos-memory-100hz"],
+    "ch15-bounded-heap-allocation-failure": ["freertos-memory-100hz"],
+    "ch15-stack-headroom-and-watermark": ["freertos-memory-100hz"],
+}
 PROFILE_IDS = {
     "freertos-browser": {"freertos-browser", "freertos-noslice-100hz", "freertos-cooperative-100hz", "freertos-preemptive-200hz"},
     "concept-model": {"concept-model"},
@@ -129,10 +134,10 @@ def load_chapters() -> list[dict]:
             need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
             need(isinstance(lesson.get("events"), str) and lesson["events"] in SCHEMAS[mode], loc, "unsupported event schema for this mode")
             profiles = string_list(lesson.get("profiles", [mode]), f"{loc}.profiles", nonempty=True)
-            timer_choices = TIMER_SCENARIO_PROFILES.get(scenario)
-            if timer_choices is not None:
-                need(mode == "freertos-browser" and profiles == timer_choices, loc,
-                     "software timer lesson requires its exact qualified timer-enabled profiles")
+            fixed_choices = (TIMER_SCENARIO_PROFILES | MEMORY_SCENARIO_PROFILES).get(scenario)
+            if fixed_choices is not None:
+                need(mode == "freertos-browser" and profiles == fixed_choices, loc,
+                     "lesson requires its exact qualified fixed configuration profiles")
             else:
                 need(profiles[0] == mode and set(profiles) <= PROFILE_IDS[mode], loc,
                      "profiles must start with the default and list only qualified fixed configurations for this mode")

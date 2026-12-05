@@ -74,6 +74,23 @@ alteredSources[timerConfig]=alteredSources[timerConfig].replace(/^#define config
 alteredManifest.profiles[timer1].configSha256=createHash('sha256').update(alteredSources[timerConfig]).digest('hex');
 await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(alteredManifest))],['assets/sources.json',Buffer.from(JSON.stringify(alteredSources))]])}),/timer profile configuration mismatch/);
 await bad('assets/manifest.json',m=>{m.profiles['freertos-preemptive-200hz'].setupPaths=m.profiles['freertos-preemptive-200hz'].setupPaths.filter(n=>n!=='/support.c');},/incomplete fixed profile/);
+const memory='freertos-memory-100hz';
+await bad('assets/manifest.json',m=>{delete m.profiles[memory];},/missing fixed profile/);
+await bad('assets/manifest.json',m=>{delete m.assets[m.profiles[memory].objects.find(n=>n.endsWith('/heap_4.o'))];},/missing runtime dependency/);
+await bad('assets/manifest.json',m=>{m.profiles[memory].objects=m.profiles[memory].objects.filter(n=>!n.endsWith('/queue.o'));},/incomplete fixed profile/);
+await bad('assets/manifest.json',m=>{m.profiles[memory].setupPaths=m.profiles[memory].setupPaths.filter(n=>n!=='/support.c');},/incomplete fixed profile/);
+for (const field of ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark']) {
+  await bad('assets/manifest.json',m=>{delete m.profiles[memory][field];},/memory profile metadata mismatch/);
+  await bad('assets/manifest.json',m=>{m.profiles['freertos-browser'][field]=true;},/memory profile metadata mismatch/);
+}
+await bad('assets/manifest.json',m=>{m.scenarioProfiles.memory_probe=['freertos-browser'];},/scenario\/profile mismatch/);
+await bad('assets/manifest.json',m=>{m.scenarioProfiles['ch1-first-run']=['freertos-browser',memory];},/scenario\/profile mismatch/);
+const memoryManifest=await asJson('assets/manifest.json'),memorySources=await asJson('assets/sources.json');
+const memoryConfig=memoryManifest.profiles[memory].configPath;
+assert(memorySources[memoryConfig].includes('#define configUSE_MALLOC_FAILED_HOOK 1'));
+memorySources[memoryConfig]=memorySources[memoryConfig].replace('#define configUSE_MALLOC_FAILED_HOOK 1','#define configUSE_MALLOC_FAILED_HOOK 0');
+memoryManifest.profiles[memory].configSha256=createHash('sha256').update(memorySources[memoryConfig]).digest('hex');
+await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(memoryManifest))],['assets/sources.json',Buffer.from(JSON.stringify(memorySources))]])}),/memory profile configuration mismatch/);
 await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles.actual.runtime];},/missing runtime dependency/);
 await bad('assets/manifest.json',m=>{delete m.pico2.consoleStartPolicy;},/board console start policy mismatch/);
 await bad('assets/manifest.json',m=>{m.pico2.profiles.model.consoleStartPolicy='start-immediately';},/board console start policy mismatch/);

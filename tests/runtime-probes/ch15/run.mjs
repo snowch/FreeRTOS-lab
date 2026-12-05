@@ -1,5 +1,6 @@
-// Genuine private memory profile qualification. No board build or public
-// lesson route is asserted by this pre-qualification fixture.
+// Independent genuine memory profile qualification. Runs against the exact
+// generated production site, or the documented pre-memory private fixture.
+// Board build and public deployment are separately qualified.
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single source for the fixed browser build variants, never learner-edited."""
 from pathlib import Path
+import hashlib
 import re
 import sys
 
@@ -14,6 +15,7 @@ ACTUAL = {
     'freertos-preemptive-200hz': (True, True, 200),
     'freertos-timers-daemon-1-100hz': (True, True, 100),
     'freertos-timers-daemon-3-100hz': (True, True, 100),
+    'freertos-memory-100hz': (True, True, 100),
 }
 MODEL = 'concept-model'
 TIMER_PROFILES = {
@@ -27,16 +29,37 @@ TIMER_SCENARIOS = {
     'ch13-timer-command-queue': ['freertos-timers-daemon-1-100hz'],
 }
 
+MEMORY = 'freertos-memory-100hz'
+MEMORY_CONFIG_SHA256 = 'eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5'
+MEMORY_SCENARIOS = {scenario: [MEMORY] for scenario in (
+    'memory_probe',
+    'ch15-static-or-dynamic-queue',
+    'ch15-bounded-heap-allocation-failure',
+    'ch15-stack-headroom-and-watermark',
+)}
+MEMORY_DEFINES = (
+    'configSUPPORT_STATIC_ALLOCATION',
+    'configKERNEL_PROVIDED_STATIC_MEMORY',
+    'configUSE_MALLOC_FAILED_HOOK',
+    'INCLUDE_uxTaskGetStackHighWaterMark',
+)
+MEMORY_CAPABILITIES = {
+    'staticAllocation': True,
+    'kernelProvidedStaticMemory': True,
+    'mallocFailedHook': True,
+    'stackWatermark': True,
+}
+
 
 def allowed_profiles(scenario, mode, profiles):
     if not isinstance(profiles, list) or not profiles or len(set(profiles)) != len(profiles):
         return False
-    if scenario in TIMER_SCENARIOS:
-        return mode == DEFAULT and profiles == TIMER_SCENARIOS[scenario]
+    if scenario in TIMER_SCENARIOS or scenario in MEMORY_SCENARIOS:
+        return mode == DEFAULT and profiles == (TIMER_SCENARIOS | MEMORY_SCENARIOS)[scenario]
     if mode == MODEL:
         return profiles == [MODEL]
     return mode == DEFAULT and profiles[0] == DEFAULT and all(
-        token in ACTUAL and token not in TIMER_PROFILES for token in profiles)
+        token in ACTUAL and token not in TIMER_PROFILES and token != MEMORY for token in profiles)
 
 
 def config_text(default_text: str, token: str) -> str:
@@ -56,6 +79,16 @@ def config_text(default_text: str, token: str) -> str:
             '#define configTIMER_TASK_STACK_DEPTH 256'), text, flags=re.M)
         if n != 1:
             raise ValueError('Default profile must disable timers')
+    if token == MEMORY:
+        if any(re.search(r'^#define '+name+r'\b', text, flags=re.M) for name in MEMORY_DEFINES):
+            raise ValueError('Memory API flags must not change in the default profile')
+        text, n = re.subn(r'^#define configSUPPORT_DYNAMIC_ALLOCATION 1$',
+            '#define configSUPPORT_DYNAMIC_ALLOCATION 1\n' +
+            '\n'.join(f'#define {name} 1' for name in MEMORY_DEFINES), text, flags=re.M)
+        if n != 1:
+            raise ValueError('Memory profile requires dynamic allocation too')
+        if hashlib.sha256(text.encode('utf-8')).hexdigest() != MEMORY_CONFIG_SHA256:
+            raise ValueError('Fixed memory configuration changed; requalify before updating its identity')
     if token == DEFAULT and text != default_text:
         raise ValueError('Default profile header must declare the default configuration')
     if len(re.findall(r'^#define configCPU_CLOCK_HZ 1000000$', text, flags=re.M)) != 1:
