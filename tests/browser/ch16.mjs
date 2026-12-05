@@ -97,7 +97,7 @@ export function observedResponseOracle(hold=4,limit=100000){return r=>{
         `High release: planned ${released[0][2]}, actual ${released[0][3]}; due ${origin+4}`,
         op('Low Take',101),op('Low Give',102),op('High Take',201),op('High Give',202),
         `Observer tick ${origin+2}: Low ${hold===2?'Ready':'Blocked'}, base 1, effective 3; High Blocked`,
-        `Observed High Take wait interval: ${hold-1} ticks`,
+        `Observed High Take wait interval (ticks): ${hold-1}`,
         `High work: start ${work[0][2]}, end ${end}; target reached ${reached}; iterations ${counter[0][2]}`,
         reached?`Completion: ${end}; nominal response ${hold} ticks; actual-release response ${hold} ticks; ${hold>3?'missed deadline':'on time'}`:'Work guard reached: no complete response observation',
         'Mutex available at final sample: 1',`Capture ended at tick ${origin+9}`];
