@@ -33,7 +33,7 @@ function isrCommon(r,lesson,event,background,priority,horizon){
     for(const e of [...offers,...returns])assert(at(r,hook[0])<at(r,e)&&at(r,e)<at(r,wake[0]));
     assert(!r.events.slice(at(r,hook[0])+1,at(r,hook[1])).some(e=>e[0]===1),'No task selection in the one real tick hook');
     const bg=rows(r,140),iters=rows(r,141);assert.deepEqual(bg,[[140,2,1,1],[140,2,background,2]]);
-    assert.equal(iters.length,1);assert.equal(iters[0][1],2);assert(iters[0][2]>0&&iters[0][2]<2000000);assert.equal(iters[0][3],1);
+    assert.equal(iters.length,1);assert.equal(iters[0][1],2);assert(iters[0][2]>0&&iters[0][2]<1000000);assert.equal(iters[0][3],1);
     assert(at(r,bg[0])<at(r,hook[0])&&at(r,hook[1])<at(r,bg[1]));
     const states=rows(r,61);assert.deepEqual(states,[[61,handle(r,1),1,2],[61,handle(r,1),3,event===3||(event<3&&priority===1)?1:2]]);
     const workerTick=priority===3?event:background,selected=select(r,1,workerTick,priority);
@@ -207,7 +207,7 @@ export async function runCh1213Tests(browser,base){
     async function widths(){for(const width of [320,375,390,430,820,1440]){await page.setViewportSize({width,height:820});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Page overflow '+width);assert(await page.locator('#stdout').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Console wraps '+width);}await page.setViewportSize({width:390,height:820});}
     async function incomplete(src,{assertion=false,sealFault=false}={}){assert.notEqual(src,source);await set(src);const r=await run();if(assertion||sealFault){assert.equal(r.status,2);assert.equal(r.error,sealFault?7:99);assert(!rows(r,100).length);}else{assert.equal(r.status,1);assert(rows(r,100).length===1);}assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'false');if(!assertion&&!sealFault)assert.match(await page.locator('#status').innerText(),/incomplete/i);return r;}
     async function download(selector){const [d]=await Promise.all([page.waitForEvent('download'),page.locator(selector).click()]);assert.equal(await d.failure(),null);return readFile(await d.path());}
-    async function setupIdentity(p){await editorTools(page);const heading=page.locator('#setup-heading');if(!await heading.locator('xpath=..').evaluate(e=>e.open))await heading.click();const conf=manifest.profiles[p];const text=await page.locator('#config-files').textContent();assert(text.includes(conf.configSha256));assert(text.includes(sources[conf.configPath]));const zip=readZip(await download('#download-bundle'));assert.equal(zip.get('main.c'),await editor.inputValue());assert.equal(zip.get('FreeRTOSConfig.h'),sources[conf.configPath]);const selected=JSON.parse(zip.get('selected-profile.json'));assert.equal(selected.profileId,p);assert.equal(selected.configSha256,conf.configSha256);return zip;}
+    async function setupIdentity(p){assert.match(await page.locator('#mode-description').textContent(),new RegExp('timer service priority '+daemonPriority(p)+' · command queue 3'));await editorTools(page);const heading=page.locator('#setup-heading');if(!await heading.locator('xpath=..').evaluate(e=>e.open))await heading.click();const conf=manifest.profiles[p];const text=await page.locator('#config-files').textContent();assert(text.includes(conf.configSha256));assert(text.includes(sources[conf.configPath]));const zip=readZip(await download('#download-bundle'));assert.equal(zip.get('main.c'),await editor.inputValue());assert.equal(zip.get('FreeRTOSConfig.h'),sources[conf.configPath]);const selected=JSON.parse(zip.get('selected-profile.json'));assert.equal(selected.profileId,p);assert.equal(selected.configSha256,conf.configSha256);await showTrace(page);const trace=JSON.parse((await download('button:has-text("Export recorded trace (JSON)")')).toString('utf8'));assert.equal(trace.profileId,p);assert.equal(trace.profileConfigSHA256,conf.configSha256);assert.equal(trace.submittedSource,await editor.inputValue());assert.equal(trace.submittedSourceSha256,sha(await editor.inputValue()));assert.deepEqual(trace.result,await page.evaluate(()=>window.output));return zip;}
     async function direct(scenario,p,src,mode=ACTUAL){return page.evaluate(({url,scenario,p,src,mhash,mode})=>new Promise((resolve,reject)=>{const worker=new Worker(url,{type:'module'}),timer=setTimeout(()=>{worker.terminate();reject(Error('Worker test timeout'));},30000);worker.onmessage=({data})=>{if(data.done){clearTimeout(timer);worker.terminate();resolve(data);}};worker.onerror=e=>{clearTimeout(timer);worker.terminate();reject(Error(e.message));};worker.postMessage({protocol:1,runId:1213,scenario,mode,profileId:p,source:src,expectedManifestHash:mhash});}),{url:new URL('worker.js?v='+mhash,base).href,scenario,p,src,mhash,mode});}
     try{
         // All old settings remain timer-free, model unchanged. The two new
@@ -244,6 +244,9 @@ export async function runCh1213Tests(browser,base){
         await incomplete(editDefines(source,{REPEATING_PERIOD:1}),{assertion:true});
         await incomplete(source.replace('lab_event(154, r->id, r->tick, r->in_daemon);','lab_event(154, r->id, r->tick, 0);'));
         await incomplete(source.replace('lab_event(156, spec->id, r->call, spec->period);','lab_event(156, spec->id, r->call + 1, spec->period);'));
+        // One actual periodic invocation omitted despite a matching terminal
+        // count: the remaining rows cannot prove a complete repeating timer.
+        await incomplete(source.replace('lab_event(154, r->id, r->tick, r->in_daemon);','if (r->id != 2 || r->tick != 4) lab_event(154, r->id, r->tick, r->in_daemon);').replace('lab_event(100, accepted, callback_count, horizon);','lab_event(100, accepted, callback_count - 1, horizon);'));
         await open(13,ch13[1],'software-timers-summary');
         const cases=[[{},6],[{BACKGROUND_END_TICK:2},2],[{BACKGROUND_END_TICK:4},4],[{BACKGROUND_END_TICK:5},5]];
         const selectedResults=[];
@@ -264,6 +267,7 @@ export async function runCh1213Tests(browser,base){
         await incomplete(editDefines(source,{START_COUNT:6}),{assertion:true});
         await incomplete(source.replace('lab_event(154, r->id, r->tick, r->in_daemon);','lab_event(154, r->id + 2, r->tick, r->in_daemon);'));
         await incomplete(source.replace('lab_event(153, id, r->returned, r->accepted);','lab_event(153, id, r->returned, 1);'));
+        const badMarker=source.replace('lab_event(100, accepted, callback_count, horizon);','lab_event(100, accepted, callback_count, horizon + 1);');await incomplete(badMarker,{sealFault:true});
         // Additional actual source edit, not one of the documented exercises.
         const orig=await check({COMMAND_WAIT_TICKS:2},timerQueueOracle(2,5),DAEMON1);
         const edited=await check({COMMAND_WAIT_TICKS:2},r=>{line(r,'Independent timer queue probe');timerQueueOracle(2,5)({...r,stdout:r.stdout.replace('Independent timer queue probe\n','')});},DAEMON1,s=>s.replace('lab_trace_seal(horizon);','lab_trace_seal(horizon); puts("Independent timer queue probe");'));
