@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import sys
 import json
+import hashlib
 import runpy
 
 SITE = Path(__file__).resolve().parents[1] / "site"
@@ -47,6 +48,28 @@ def main():
             errors.append("Pico 2 source kit is stale or mismatched")
     except (OSError, ValueError) as exc:
         errors.append(f"Cannot validate Pico 2 source kit: {exc}")
+    # Validate the exact generated board-target payloads referenced by the
+    # manifest, and reject stale worker/build/converter scripts before Pages.
+    try:
+        manifest = json.loads((SITE / "assets/manifest.json").read_text())
+        board = manifest["pico2"]
+        assert board["target"] == "rp2350-riscv"
+        for name, path in (("workerSha256", "pico2-worker.js"),
+                           ("builderSha256", "pico2/build.js"),
+                           ("converterSha256", "pico2/uf2.js")):
+            if hashlib.sha256((SITE / path).read_bytes()).hexdigest() != board[name]:
+                raise ValueError(f"Stale Pico 2 script {path}")
+        for token in ("actual", "model"):
+            for field in ("headers", "runtime", "script"):
+                name = board["profiles"][token][field]
+                target = (SITE / "assets" / name).resolve()
+                if not target.is_relative_to((SITE / "assets/pico2-rv32" / token).resolve()):
+                    raise ValueError(f"Invalid Pico 2 path {name}")
+                data = target.read_bytes()
+                if manifest["assets"][name] != {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}:
+                    raise ValueError(f"Stale Pico 2 asset {name}")
+    except (OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+        errors.append(f"Cannot validate browser Pico 2 firmware assets: {exc}")
     refs = 0
     for path, page in pages.items():
         for reference in page.refs:
