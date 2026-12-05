@@ -18,6 +18,19 @@
 #define configUSE_COUNTING_SEMAPHORES 1
 #define configUSE_TASK_NOTIFICATIONS 1
 #define INCLUDE_vTaskDelay 1
+#define INCLUDE_vTaskSuspend 1
+#define INCLUDE_vTaskDelete 1
+#define INCLUDE_eTaskGetState 1
+#define INCLUDE_xTaskGetIdleTaskHandle 1
+#define INCLUDE_xTaskGetCurrentTaskHandle 1
 #define INCLUDE_uxTaskPriorityGet 1
+#ifdef LAB_NATIVE_LIFECYCLE_TRACE
+void lab_native_created(const void *task);
+void lab_native_deleted(const void *task);
+void lab_native_switched(const void *task);
+#define traceTASK_CREATE(task) lab_native_created(task)
+#define traceTASK_DELETE(task) lab_native_deleted(task)
+#define traceTASK_SWITCHED_IN() lab_native_switched(pxCurrentTCB)
+#endif
 #define configASSERT(x) do { if (!(x)) abort(); } while (0)
 #endif
