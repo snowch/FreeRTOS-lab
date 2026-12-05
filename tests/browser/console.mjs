@@ -204,7 +204,7 @@ export async function runConsoleTests(browser, base) {
 // profile match, and the entire reviewed board kit. A network failure must
 // produce an honest error rather than a stale/cached or incomplete archive.
 export async function assertPicoKit(page,base,readZip,draft,profile) {
-    const route='hardware/pico2-kit.json';
+    const route='assets/pico2-kit.json';
     const response=await page.request.get(new URL(route,base).href);
     assert(response.ok());
     const kit=await response.json();
