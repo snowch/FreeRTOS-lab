@@ -4,7 +4,9 @@
 #define configUSE_PREEMPTION 1
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
+#ifndef configUSE_TIME_SLICING
 #define configUSE_TIME_SLICING 1
+#endif
 #define configTICK_RATE_HZ 100
 #define configMAX_PRIORITIES 5
 #define configMINIMAL_STACK_SIZE 2048

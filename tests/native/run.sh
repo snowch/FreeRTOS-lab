@@ -13,12 +13,37 @@ fi
 [[ "$(git -C "$kernel" rev-parse HEAD)" == "$revision" ]]
 [[ -z "$(git -C "$kernel" status --porcelain)" ]]
 port="$kernel/portable/ThirdParty/GCC/Posix"
-for value in 731 1937; do
-  gcc -std=gnu11 -O2 -g -pthread -DSENSOR_VALUE="$value" \
+compile() {
+  local fixture="$1" output="$2"
+  shift 2
+  gcc -std=gnu11 -O2 -g -pthread "$@" \
     -I"$here" -I"$kernel/include" -I"$port" \
-    "$here/reference.c" "$kernel/tasks.c" "$kernel/list.c" "$kernel/queue.c" \
+    "$here/$fixture.c" "$kernel/tasks.c" "$kernel/list.c" "$kernel/queue.c" \
     "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/utils/wait_for_event.c" \
-    -o "$build/reference"
-  # Bound failure cases (e.g. an unexpected block) outside the kernel.
-  timeout 10 "$build/reference" | grep -Fx "PASS: native queue=$value; retained local=42; order=1,2,3,4,5,6,7,8"
+    -o "$build/$output"
+}
+
+# SIGTERM alone cannot guarantee termination: the POSIX port masks signals
+# in a critical section. Escalate to SIGKILL after a one-second grace period.
+run_bounded() {
+  timeout --kill-after=1s "$@"
+}
+
+for value in 731 1937; do
+  compile reference reference -DSENSOR_VALUE="$value"
+  run_bounded 10s "$build/reference" | grep -Fx "PASS: native queue=$value; retained local=42; order=1,2,3,4,5,6,7,8"
 done
+
+for slicing in 0 1; do
+  compile slicing slicing -DconfigUSE_TIME_SLICING="$slicing"
+  run_bounded 10s "$build/slicing" | grep -Fx "PASS: slicing=$slicing; busy peers=$((1 + slicing)); high woke through busy loops"
+done
+
+# Deliberately wedge a real task while signals are masked. The same watchdog
+# must terminate it, not let the test hang or exit as if execution succeeded.
+compile wedged wedged
+status=0
+run_bounded 1s "$build/wedged" > "$build/wedged.log" || status=$?
+test "$status" -eq 124 || test "$status" -eq 137
+grep -Fx "WEDGED: entered critical section" "$build/wedged.log"
+echo "PASS: watchdog terminated wedged task (status $status)"
