@@ -181,12 +181,19 @@ export async function runCh14Tests(browser,base){
         await incomplete(editDefines(source,{LOCK_ORDER:2}),{assertion:true});
         await incomplete(source.replace('lab_event(161, r->id, resource, action * 100 + wait);','lab_event(161, r->id, r->id == 103 ? 2 : resource, action * 100 + wait);'));
         await incomplete(source.replace('lab_event(164, i + 1, xTaskGetTickCount(), final[i]);','lab_event(164, i + 1, xTaskGetTickCount(), 0);'));
+        // The actual Observer owns this single-core selection; a different
+        // worker claimed Running cannot be a consistent state sample, even
+        // in common-order (no cycle) mode where state alone is insufficient.
+        const impossibleLock=editDefines(source,{LOCK_ORDER:1}).replace('lab_event(61, (unsigned)handles[0], sampled, (unsigned)state_a);','lab_event(61, (unsigned)handles[0], sampled, eRunning);');
+        await incomplete(impossibleLock);
         await widths();
         await open(lessons[1]);
         await variants([[{},0,1],[{RETRY_MODE:1},1,1],[{RETRY_MODE:2},2,1],[{RETRY_MODE:1,RETRY_GAP:2},1,2],[{RETRY_MODE:2,RETRY_GAP:2},2,2]],retryOracle);
         await incomplete(editDefines(source,{RETRY_MODE:3}),{assertion:true});
         await incomplete(source.replace('lab_event(172, 1, last_return, attempts);','lab_event(172, 1, last_return, ATTEMPT_LIMIT);').replace('lab_event(100, attempts, high_success, horizon);','lab_event(100, ATTEMPT_LIMIT, high_success, horizon);'));
         await incomplete(source.replace('lab_event(177, 1, high_exit, ATTEMPT_LIMIT);','lab_event(177, 1, high_exit - 1, ATTEMPT_LIMIT);'));
+        const impossibleRetry=editDefines(source,{RETRY_MODE:1}).replace('lab_event(61, (unsigned)low_handle, sampled[i], (unsigned)states[i]);','lab_event(61, (unsigned)low_handle, sampled[i], eRunning);');
+        await incomplete(impossibleRetry);
         await widths();
         await open(lessons[2]);
         await variants([[{},0,1,100],[{OVERLOAD_POLICY:1},1,1,100],[{PRODUCER_GAP:2},0,2,100],[{PRODUCER_GAP:2,OVERLOAD_POLICY:1},1,2,100],[{PRODUCER_GAP:3},0,3,100],[{PRODUCER_GAP:3,OVERLOAD_POLICY:1},1,3,100],[{READING_BASE:137,OVERLOAD_POLICY:1},1,1,137]],snapshotOracle);
