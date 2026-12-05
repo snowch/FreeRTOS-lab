@@ -8,6 +8,7 @@ An original browser-first course in active development, using the actual FreeRTO
 
 - [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
 - [Console-first course-family design gate](docs/architecture/console-design-gate.md)
+- [Browser-built Pico 2 UF2 qualification](docs/architecture/browser-pico2-uf2-gate.md)
 - [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
 - [Course authoring and verification guide](docs/authoring.md)
 - [Reference lab findings, staged curriculum and authoring criteria](docs/architecture/reference-and-delivery-plan.md)
@@ -43,4 +44,4 @@ Use a lesson or the independent playground to edit `main.c`, compile and link it
 
 Original course licence is not yet selected. Pinned MIT-licensed FreeRTOS Kernel and mini-rv32ima notices and source, the applicable TinyCC and GNU binutils corresponding source and licences, and original build recipes are included in generated site downloads. See [provenance](docs/third-party-browser.md).
 
-The optional Pico 2 track offers each published lesson as a project ZIP containing the current edited C draft and a pinned Arm Secure build adapter (or the standalone conceptual-model profile). On the supported x86_64 Linux host, run `tests/firmware/run.sh` for the qualification candidate and `tests/firmware/run-lessons.sh CACHE OUTPUT` for the lesson starter and meaningful-edit build matrix (see [firmware setup and validation](firmware/pico2/README.md)). The matrix verifies exact source, target/profile linkage and ELF/UF2 consistency. An exported arbitrary edit is not automatically firmware-validated; compiling firmware is not proof that it ran on a board.
+The optional Pico 2 track includes a separate local browser firmware build for RP2350 RISC-V, using the current edited C and pinned Pico SDK/FreeRTOS port (or standalone conceptual-model firmware), plus an advanced source project ZIP with pinned native Arm Secure adapter. Download UF2 only after a successful current board-target build; copy via BOOTSEL on a USB-host-capable computer/phone that mounts the boot volume. Neither the browser emulation nor a firmware build verifies physical execution or Android USB transfer. On the supported x86_64 Linux host, run `tests/firmware/run.sh` for the qualification candidate and `tests/firmware/run-lessons.sh CACHE OUTPUT` for the lesson starter and meaningful-edit build matrix (see [firmware setup and validation](firmware/pico2/README.md)). The matrix verifies exact source, target/profile linkage and ELF/UF2 consistency. An exported arbitrary edit is not automatically firmware-validated; compiling firmware is not proof that it ran on a board.
