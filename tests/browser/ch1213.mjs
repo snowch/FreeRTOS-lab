@@ -214,7 +214,7 @@ export async function runCh1213Tests(browser,base){
         // profiles are separate actual pinned builds; exact config text and
         // timer object digests are checked, not only UI labels.
         const old=[ACTUAL,'freertos-cooperative-100hz','freertos-noslice-100hz','freertos-preemptive-200hz'];
-        assert.deepEqual(Object.keys(manifest.profiles).sort(),[...old,DAEMON1,DAEMON3,MODEL].sort());
+        assert.deepEqual(Object.keys(manifest.profiles).sort(),[...old,DAEMON1,DAEMON3,'freertos-memory-100hz',MODEL].sort());
         for(const [p,conf] of Object.entries(manifest.profiles)){
             const enabled=[DAEMON1,DAEMON3].includes(p);assert.equal(conf.timersEnabled,p===MODEL?null:enabled);
             assert.equal(conf.timerDaemonPriority,enabled?daemonPriority(p):null);assert.equal(conf.timerQueueLength,enabled?3:null);assert.equal(conf.timerStackDepthWords,enabled?256:null);
