@@ -567,5 +567,185 @@ within one tick. No claims about ISR queue functions, physical throughput,
 general pointer lifetime safety, arbitrary queue types or alternate
 emulated scheduling configurations follow from the above qualification.
 The chapter sources and independent native/browser/firmware tests in #19
-supply the canonical reproducible qualification matrix; public
-requalification remains a separate merge/deployment gate.
+supply the canonical reproducible qualification matrix; integrated and
+public qualification passed on exact main `a2ee52680f4eb5a298768a0481f61d5e6b70271a`
+(CI [47532428802](https://github.com/snowch/FreeRTOS-lab/actions/runs/47532428802)).
+The subsequent shared Offline/style gate #22 at `1e54f0b1f8124e51c5794160654a93d73c2c386c`
+(CI [47535685788](https://github.com/snowch/FreeRTOS-lab/actions/runs/47535685788))
+retained those 26 lessons and exact firmware source-edit regressions.
+
+## Chapters 8–9 protection and synchronization qualification (#23)
+
+No kernel/configuration/header/worker changes or additional immutable kernel
+hooks are needed for the bounded actual examples. These local qualification
+results use the exact generated runtime of public #22
+`1e54f0b1f8124e51c5794160654a93d73c2c386c` with the actual single-core RV32
+default 100 Hz preemptive/time-sliced profile, not a simulation of the
+FreeRTOS APIs. Separate original independent probe sources and runner are
+stored in `tests/runtime-probes/ch89/` (not canonical lesson programs):
+
+```sh
+bash tools/prepare-browser-runtime.sh
+python3 -m http.server 8000 --directory site
+# In another terminal, with the repository's pinned Playwright installed:
+PLAYWRIGHT_EXECUTABLE=/usr/bin/chromium node tests/runtime-probes/ch89/run.mjs http://127.0.0.1:8000/
+```
+
+The runner compiled and linked the actual source with the pinned compiler/
+kernel worker, checked each observed order and API result, verified the
+submitted source hash and default actual profile, and independently invoked
+the real board-target compiler for nine variants. All **21 actual worker
+runs and nine distinct UF2 build-only variants passed**; the new native
+reference also passed. This is local #23 capability evidence, not a
+substitute for integrated exact-head independent reviews, native/browser/
+firmware regressions and public deployment.
+
+### Bounded diagnostic critical region and scheduler suspension
+
+The independent protection source delays High (p3) for one emulated tick
+before it accesses the counter; Low (p2) begins at tick 0 and executes
+a finite, fixed local loop between separate shared unsigned load/store
+operations. Reporter p4 waits until tick 20 and emits actual values only
+after both tasks finish and the capture is sealed. It records bounded
+application checkpoints around real operations using the existing
+nonblocking `lab_event` helper: GCC-built bounded stack record plus single
+MMIO commit in the browser (no kernel call); the separate Pico 2 adapter
+records in its bounded buffer without USB I/O. The helper is not evidence
+of arbitrary guest or physical interrupt state.
+
+The calibrated loop is precisely:
+
+```c
+volatile unsigned work = 0;
+for (unsigned i = 0; i < WORK_ITERATIONS; ++i) work = work + 1;
+```
+
+The tested allowed work range is 10 through 6000 iterations; 3000 is the
+default diagnostic window. Bounds enforce a positive release delay of
+1 and capture delay20 for this independent probe. The following are **observed
+emulated results**, not a mapping from loop work to ticks or measured
+CPU time. Protection mode numbers here identify the independent probe
+(0 none, 1 critical, 2 suspend scheduler), not any lesson's UI values.
+
+| Work count | No protection (final count / hook delta inside) | Critical (final / hook delta) | Scheduler suspended (final / hook delta) |
+| --- | --- | --- | --- |
+| 10 | 2 / 0 | 2 / 0 | 2 / 0 |
+| 1000 | 1 / 1 | 2 / 0 | 2 / 1 |
+| 2000 | 1 / 2 | 2 / 0 | 2 / 2 |
+| 3000 | 1 / 4 | 2 / 0 | 2 / 4 |
+| 6000 | 1 / 8 | 2 / 0 | 2 / 8 |
+
+At the default work length without protection, Low actually read 0,
+High preempted and read 0 then stored 1, and Low resumed to store 1.
+With critical protection Low read 0, stored 1 before leaving the region,
+and High then read 1/stored 2. Suspension also prevents High selecting
+inside the low region although the actual timer hook was invoked four
+times there. The critical run's inside-hook delta was zero; pending
+timer delivery could occur at exit, and High's outside checkpoint was
+observed at tick4. The suspended run's outside sample also reached tick4.
+Do not claim equal interrupt behavior from equal outside samples. The
+transfer to only ten iterations avoided the lost update even without
+protection; a single favorable schedule does not establish exclusion.
+All tested runs sealed at the intended bounded horizon and completed well
+under the 1,000,000 emulated step cap. No task waits on a tick inside either
+protected region and the short deliberately enlarged diagnostic should
+not be copied as a production hold time.
+
+The actual C hook only increments a bounded, naturally aligned global
+`static volatile unsigned hook_calls` (positive bound 10000) and the
+reader samples it using a single unsigned load before and after local
+work, both *inside* the region. The independent probe checks the
+32-bit unsigned size and natural alignment of this known static object.
+This qualifies the selected single-writer hook and aligned task-load
+observation in this RV32 scenario, not a general atomicity, lock-free C,
+read/modify/write, multicore, memory-ordering or inline CSR capability.
+Volatile alone does not provide any of those guarantees. The canonical
+lesson protects both participating updates where required; this independent
+mechanism probe deliberately examines Low's region only, with no other
+counter writers beyond its one preempting High task.
+
+Pinned source explains the mechanism:
+
+- [RV32 portmacro.h lines 110–138](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V/portmacro.h#L110-L138):
+  enter masks machine interrupt acceptance and increments critical
+  nesting; exit restores acceptance only at outermost exit. The
+  application compiler uses the existing qualified GCC-built port
+  adapter for CSR operations; upstream kernel/port compile unchanged.
+- [tasks.c lines 3837–3944](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L3837-L3944)
+  and [4956–4969](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L4956-L4969):
+  suspending scheduler decisions does not itself stop timer interrupt
+  service. The suspended tick branch increments pended ticks and calls the
+  configured application tick hook.
+- [tasks.c lines 4088–4145](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L4088-L4145):
+  resume consumes pended ticks and can request a switch before the caller
+  returns. It is not a count of deferred switches. A request-to-resume marker
+  therefore precedes a possible higher-priority task checkpoint, and a
+  later low return observation does not imply the switch occurred inside
+  the still-suspended region.
+
+This is the selected emulated RV32 behavior. No inference of all interrupt
+sources, physical IRQ latency, timer frequency accuracy, absolute cycle
+count, dropped interrupts or SMP memory behavior is justified.
+
+### Actual binary/counting semaphore and ordinary mutex API combinations
+
+The independent semaphore probe records actual initial/final counts,
+an observed Blocked waiter sample, API results and observed return ticks.
+The meaningful wait edit is separately compiled (real changed ELF/UF2).
+No arbitrary mutex ownership inspection or payload reconstruction is used.
+A timeout is a real zero return, not an assertion pretending to be a failed
+take; the failed taker neither touches protected data nor gives.
+
+| Independent probe | Actual default-profile result | Actual edited longer wait / later signal |
+| --- | --- | --- |
+| Binary initial count 0, first/second successful give at ticks 2/3, last give 4 | Immediate empty take failed by real API; receiver sampled Blocked at1/count0; successes take@2 and6, timeout@8; last give failed full at4; final0 | Last give at7 while third take waiting: actual three successful give/take, third take@7, final0 |
+| Counting initial count/capacity 2 | Immediate full give failed without count change; A/B took at0, gave at4/6; C sampled Blocked at1/count0, timeout@3 and no give; final2 | C wait5 instead of3: take@4, give@6, final2 |
+| Ordinary mutex initial available count1 | A acquired0, released4, B began at1, sampled Blocked at2/count0 then timeout@3; actual protected record2/4; final count1 | B wait5 instead of2: take@4, own give@4, protected record5/10, final available count1 |
+
+Relevant pinned definitions in
+[semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/semphr.h)
+are creation macros at lines167,735,1025, take/give at298/460 and count at1177.
+They invoke actual queue primitives, with the binary's zero-sized one-item
+queue initially empty, counting capacity and initial count validated and
+initialized in [queue.c 905–936](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L905-L936).
+[Mutex initialization 617–661](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L617-L661)
+introduces holder bookkeeping and an initial give; [semaphore take
+1690–1726](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1690-L1726)
+observes/decrements the token count and records a mutex holder where
+applicable. A successful give can wake a receiver before the giver
+returns; an app count sample after the return may already have changed.
+These are sampled counts and actual call/return evidence plus source
+protocol, not a reconstruction of private wait lists or holder state.
+
+### Independent native synchronization reference
+
+`tests/native/synchronization.c` runs genuine FreeRTOS at the pinned POSIX
+port, compiled by `tests/native/run.sh` with two bounded variants:
+permit capacity1 + critical, permit capacity2 + scheduler lock. It checks
+binary initially empty, zero-wait empty take/full give failure, actual
+finite Blocked state/wake and timeout; counting capacity/permits and
+restoration, timeout without over-release; ordinary mutex initially
+available, failed waiter doesn't give, actual acquiring controller and
+then worker each give their own mutex, record invariant after contention.
+Completion flags and state samples are synchronized using native-only
+C11 lock-free atomics to avoid a POSIX host-language data race. No claim
+of learner compiler or RP2350/SMP atomic RMW support is made.
+
+Only this independent native fixture enables the tick hook. It uses a
+single-writer bounded hook counter accessed as a lock-free C11 atomic
+in the host signal handler, and a separate fixed 200,000,000-iteration
+local diagnostic loop. Under critical exclusion the observed inside
+hook delta is zero; under scheduler lock it is at least two and High
+does not run until Low's end-of-region/release request. No numerical
+native ticks or native-loop duration are compared with the browser,
+and no masked tick wait, blocking kernel call, yield, printf or allocation
+occurs inside the region. The existing native watchdog remains enforced.
+Full previous native suite plus both new cases passed locally.
+
+All separate board-target compiler/link outputs remain build-only
+qualification. No physical Pico 2 board run, Android transfer, serial
+behavior or interrupt/timing measurement was observed. The #23 probes
+do not expand ISR semaphore APIs, recursive mutexes, optional
+`xSemaphoreGetMutexHolder`, general atomics, multicore or other unqualified
+features. Priority inversion/inheritance analysis remains the next
+chapter's separate experiment.
