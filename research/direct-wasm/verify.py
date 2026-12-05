@@ -4,7 +4,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description="Validate both independent browser-result matrices")
 parser.add_argument("--recorded", action="store_true", help="Validate committed captured evidence instead of latest local test results")
 args = parser.parse_args()
-directory = Path("records") if args.recorded else Path(".")
+directory = Path(__file__).resolve().parent / "records" if args.recorded else Path(".")
 r=json.loads((directory / "worker-results.json").read_text())
 assert all(r[k]['type']=='result' and r[k]['crossOriginIsolated'] is False for k in
            ['starter','starter-edit','replay','equal','no-slicing','mutex','semaphore','critical','isr'])
