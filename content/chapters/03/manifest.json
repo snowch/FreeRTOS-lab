@@ -129,7 +129,7 @@
       "id": "suspend-resume-delete",
       "title": "Suspend, resume and finish a task",
       "goal": "See a task pause, resume and delete itself. Change `RESUME_TICK` from 5 to 7.",
-      "firstRun": "Build & run. Compare Worker state and self-delete request ticks in Console; inspect the actual deletion hook if desired.",
+      "firstRun": "Build & run. Compare Worker state and self-delete request ticks in Console. Open Trace, timeline and metrics to confirm actual deletion.",
       "minutes": 10,
       "mode": "freertos-browser",
       "prerequisites": [

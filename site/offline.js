@@ -105,10 +105,9 @@
   // If the root metadata cannot be checked, do not replace a newer saved
   // release with the older page's immutable release accidentally.
   function targetRelease() {
-    if (latest) return latest.id;
-    if (!snapshot?.active) return snapshot?.partial || running;
-    if (snapshot.active === running) return running;
-    return null;
+    // Never consent to an unknown-size download, even for an older running
+    // page or partial release. Recheck online metadata before saving/repair.
+    return latest?.id || null;
   }
   function render() {
     const priorFocus = document.activeElement;
@@ -153,7 +152,7 @@
       note = 'Save a copy to access the course and local builds when you lose your internet connection.';
       state = 'idle';
     }
-    if (supported && !checking && !busy && latestError && !latest) note += ' The latest online release could not be checked.';
+    if (supported && !checking && !busy && latestError && !latest) note += ' The latest online release and its download size could not be checked. Check again when connected before saving or repairing.';
     if (!busy && snapshot?.partial && latest && snapshot.partial !== latest.id && snapshot.partial !== active) note += ' Saving the latest release replaces the older incomplete download.';
     $('offline-status').textContent = text;
     $('offline-note').textContent = note.trim();
@@ -187,7 +186,7 @@
     $('offline-verify').hidden = !supported || !active || busy;
     $('offline-verify').disabled = locked;
     $('offline-check').disabled = !supported || locked;
-    $('offline-remove').hidden = !supported || !(active || snapshot?.partial || snapshot?.error);
+    $('offline-remove').hidden = !supported || !(active || snapshot?.partial || snapshot?.error || snapshot?.hasStoredData);
     $('offline-remove').disabled = locked;
     $('offline-confirm-remove').disabled = locked;
     if (!$('offline-remove').hidden && locked) $('offline-remove-confirmation').hidden = true;
@@ -227,7 +226,7 @@
     })().finally(() => { connecting = null; });
     return connecting;
   }
-  async function request(action, id) {
+  async function request(action, id, expectedBytes) {
     const worker = await connect();
     return new Promise((resolve, reject) => {
       const channel = new MessageChannel();
@@ -250,7 +249,7 @@
       };
       channel.port1.onmessageerror = () => finish(new Error('Could not read offline worker response.'));
       arm();
-      try { worker.postMessage({schema:1, action, ...(id ? {id} : {})}, [channel.port2]); }
+      try { worker.postMessage({schema:1, action, ...(id ? {id} : {}), ...(action === 'save' ? {expectedBytes} : {})}, [channel.port2]); }
       catch (error) { finish(error); }
     });
   }
@@ -276,7 +275,7 @@
       let cursor = 0;
       for (const chunk of chunks) { bytes.set(chunk, cursor); cursor += chunk.length; }
       const metadata = JSON.parse(new TextDecoder().decode(bytes));
-      if (metadata?.schema !== 1 || !HASH.test(metadata.id || '') || !Array.isArray(metadata.files) || metadata.files.length === 0 || !Number.isSafeInteger(metadata.bytes) || metadata.bytes < 1) throw new Error('Invalid release metadata.');
+      if (metadata?.schema !== 1 || !HASH.test(metadata.id || '') || !Array.isArray(metadata.files) || metadata.files.length === 0 || !Number.isSafeInteger(metadata.bytes) || metadata.bytes < 1 || metadata.bytes > 128 * 1048576 || metadata.files.some(file => !Number.isSafeInteger(file.bytes) || file.bytes < 0) || metadata.files.reduce((sum,file)=>sum+file.bytes,0) !== metadata.bytes) throw new Error('Invalid release metadata.');
       // The worker separately validates every path, size and digest before
       // fetching and promoting; this small metadata is only the UI estimate.
       return {id:metadata.id, bytes:metadata.bytes};
@@ -302,7 +301,7 @@
     await online;
     if (generation === checkNumber) { checking = false; render(); }
   }
-  async function mutate(action, id) {
+  async function mutate(action, id, expectedBytes) {
     if (!supported || pending || checking) return;
     pending = action;
     operationError = '';
@@ -313,7 +312,7 @@
       // Persistent storage is a best-effort permission request, not a
       // promise. It is made only following explicit download consent.
       if (action === 'save' && navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-      const result = await request(action, id);
+      const result = await request(action, id, expectedBytes);
       if (result.status) setSnapshot(result.status);
       if (!result.ok) operationError = result.error || 'Offline operation failed.';
       else if (result.status) connectionError = '';
@@ -340,7 +339,7 @@
     const focused = document.activeElement;
     if (!dialog.open && (!focused || focused === document.body || dialog.contains(focused))) button.focus();
   });
-  $('offline-save').addEventListener('click', () => { const target = targetRelease(); if (target) mutate('save', target); });
+  $('offline-save').addEventListener('click', () => { const target = targetRelease(); if (target && latest?.id === target && Number.isSafeInteger(latest.bytes)) mutate('save', target, latest.bytes); });
   $('offline-cancel').addEventListener('click', cancel);
   $('offline-check').addEventListener('click', () => { operationError = ''; refresh(true); });
   $('offline-verify').addEventListener('click', () => { operationError = ''; refresh(false); });

@@ -6,7 +6,7 @@
     {
       "id": "polling-superloop",
       "title": "When a single loop stops checking inputs",
-      "goal": "Use a small C model to see why a single waiting loop can miss an input. Change `SENSOR_WAIT_STEPS` from 5 to 7.",
+      "goal": "Use a small C model to see why a single waiting loop can delay checking an input. Change `SENSOR_WAIT_STEPS` from 5 to 7.",
       "firstRun": "Build & run. In Console, compare conversion completion and button observation delay (logical model slots, not ticks).",
       "minutes": 8,
       "mode": "concept-model",
