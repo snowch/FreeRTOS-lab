@@ -1,0 +1,143 @@
+# Browser RV32 feasibility runtime — execution contract and provenance
+
+This is an **actual FreeRTOS (browser)** experiment, not a conceptual
+scheduler and not firmware for a physical Pico 2. The fixed target is one
+RV32IM machine-mode hart with 1 MiB RAM starting at `0x80000000` and a
+machine timer mapped at `0x1100bff8` (time) and `0x11004000` (compare).
+An upstream CPU interpreter runs as WebAssembly in an isolated browser
+module worker. It executes the actual compiled RV32 instructions, including
+kernel context save/restore, ECALL and MRET.
+
+## Exact runtime inputs
+
+- [FreeRTOS Kernel 11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386),
+  MIT: [license](FreeRTOS-Kernel-LICENSE.md), [source archive](FreeRTOS-Kernel-source.tar.gz).
+  `tasks.c`, `queue.c`, `list.c`, `heap_4.c` and the original portable
+  GCC/RISC-V `port.c` / `portASM.S` with the original MTIME/CLINT no-extension
+  header are compiled for RV32IM_Zicsr_Zifencei, ILP32, O2, with relaxation
+  and small-data disabled. The learner's just-compiled C object is linked
+  against these exact, immutable real kernel objects.
+- [mini-rv32ima CPU interpreter](https://github.com/cnlohr/mini-rv32ima/tree/84858f58cb41899705e2ff2d6ee3b2d5c0795bfe):
+  [MIT license](mini-rv32ima-LICENSE), [unmodified header/source](mini-rv32ima-source.tar.gz).
+  The surrounding adapter is original and uses the upstream memory-bus and
+  MMIO callback interfaces. It supplies bounded memory, selected machine
+  timer registers, hart ID 0, event-record MMIO and explicit failure for
+  unsupported MMIO/CSR accesses and synchronous traps other than M-mode ECALL.
+- Browser application compiler: [TinyCC RV32 and GNU linker notices and source](THIRD-PARTY.md).
+  The compiler and linker run locally in WebAssembly; the native toolchain
+  below is only used to generate reproducible kernel objects and the emulator,
+  and is not redistributed by the site.
+- Kernel cross compiler: Debian trixie
+  `gcc-riscv64-unknown-elf_14.2.0+19_amd64.deb`, SHA-256
+  `c5637d336d9bb18dcba60c6cdee40a61a55eb45f7a5637bce00ecdc47b8295dc`,
+  plus `binutils-riscv64-unknown-elf_2.44-3+7+b1_amd64.deb`, SHA-256
+  `5e2d6b9fd803b475be267917ce543e79d3894026132aba91488736e6b17144a3`.
+  [GCC package](https://packages.debian.org/trixie/gcc-riscv64-unknown-elf)
+  and [binutils package](https://packages.debian.org/trixie/binutils-riscv64-unknown-elf).
+  Only compiler-generated objects of the MIT kernel and original source
+  are distributed; no native compiler, libgcc, or native C library is linked.
+- Emulator build: [WASI SDK 25.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-25)
+  (`clang 19.1.5-wasi-sdk`, LLVM commit
+  `ab4b5a2db582958af1ee308a790cfdb42bd24720`); archive sha256
+  `52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c`.
+  The emulator compiles using the SDK as a compiler only, with
+  `-nostdlib -ffreestanding -fno-builtin`; no WASI/libc binary imports or
+  runtime libraries. Its sole third-party implementation source is the
+  MIT header above.
+- [Lab runtime integration source and build recipe](lab-rv32-runtime-source.tar.gz).
+  The site provides the exact fixed profile, startup, linker script and support
+  C in the read-only setup disclosure. The browser also exposes the compiled
+  input source as `assets/sources.json`.
+
+TinyCC's inline assembly is narrower than GCC's (CSR operations are not
+accepted). The source generator changes five macros in the *learner-facing*
+copy of `portmacro.h`: yield, interrupt enable/disable, NOP and memory
+barrier become calls to the corresponding native GCC-compiled helpers in
+`support.c`. These helpers emit the actual instructions; the upstream
+kernel and port are built using the unchanged header. The learner can call
+the supported API macros but not modify the kernel configuration or write
+arbitrary inline assembly in this spike. Other TCC constraints include the
+freestanding integer subset and unsupported floating-point / hosted C
+libraries. The compiler's ELF RVC flag does not qualify compressed instructions;
+the tested code uses 32-bit instructions. The emulator rejects unsupported
+instructions/traps.
+
+## Time and evidence
+
+The emulator increments its modeled timer once per CPU step (including
+exception boundary steps); the fixed kernel profile uses 10,000 modeled
+increments per tick. The upstream timer comparator triggers after exceeding
+the match value, not on exact equality. These are deterministic *virtual*
+ticks and a functional model of interrupts, not cycle-accurate behavior,
+browser milliseconds or actual RP2350 microseconds. Timer, ECALL and MRET
+operate on the emulated RISC-V architectural state. This profile can
+preempt arbitrary supported RV32 busy loops at emulated machine-timer
+boundaries when MIE/MTIE is set, not only API-call boundaries.
+
+The timer hook in `busy.c` reads actual MCAUSE and calls
+`vTaskNotifyGiveFromISR`. The kernel's timer handler sees the yield-pending
+state and dispatches the unblocked higher-priority task. No implication of
+external peripheral IRQ support. One core only; no compressed, floating-point,
+SMP, real hardware timing, privilege transition, general IRQ controller,
+Pico boot or peripheral support.
+
+The trace comes from actual executing C and `traceTASK_SWITCHED_IN` in
+the actual kernel; the hook implementation is part of immutable support.o. The recorded task ID is the TCB RAM address, unique
+within the bounded capture (not stable across builds). Effective priority
+is the actual field at the kernel hook. For each record the guest passes an
+array address to a single MMIO word store. The host reads all four fields in
+that emulation step, preventing interleaving between records. Some event
+kinds are authored application markers, so arbitrary edited code can change
+their meaning; no claim of proof from an arbitrary self-reported marker.
+Switch records alone cannot reconstruct every task's full state; missing
+ticks and end-of-capture are explicit.
+
+Trace schema v1: each record is a tuple of four unsigned 32-bit integers
+`[kind, idOrValue, valueA, valueB]`; array order is observed capture order.
+Kind 1 = kernel switch-in (TCB address, tick, effective priority);
+kind 2/3 = application receive / send-attempt (application task tag, count,
+value); kind 10 = application checkpoint (tag, ordinal, tick);
+kind 11 = timer-hook (tag, tick, actual MCAUSE);
+kind 12 = notification checkpoint (tag, higher-priority-woken, reserved);
+kind 99 = assertion (tag,line/code,extra); kind 100 = application
+completion (value A,value B,tick). Build identity hashes the selected
+scenario, submitted C bytes, fixed config digest and the manifest of all
+runtime/binary inputs. The separate ELF digest is the hash of linked
+machine-code artifact. The manifest contains the exact asset hashes and
+kernel, compiler, port, emulator identities.
+
+Each run has a fresh worker and emulator state with a 1,000,000-step hard
+cap, 4,096-record cap, 1 MiB emulated RAM, 512 KiB executable ELF cap (with top 128 KiB guest RAM reserved for the startup stack),
+65,536-byte source cap, browser timeout and immediate worker termination. Compiler WASM memory
+is capped at 64 MiB; linker WASM memory is fixed at 319 pages (20,905,984
+bytes); emulator WASM memory is capped at 2 MiB.
+Status 0 denotes step-limit partial capture, 1 application marker, 2
+emulator error; compiler/linker errors return diagnostics without trace.
+A worker is disposed after completion, cancellation, timeout or editing.
+No physical measurements, mobile hardware performance or runtime safety
+certification are claimed.
+
+## Reproduction
+
+On Ubuntu 24.04 x64 with git, curl, Python 3, dpkg-deb and native GCC
+tool dependencies (`libisl23 libmpc3 libmpfr6 libgmp10`) run:
+
+```sh
+bash tools/prepare-browser-runtime.sh
+# static server, no remote compile API:
+python3 -m http.server 3000 --directory site
+```
+
+The asset generator verifies exact downloads, pinned Git commit and clean
+checkout, extracts verified tool archives and pinned source into a fresh
+temporary directory for every build, compiles kernel and emulator, generates a manifest, copies compiler
+provenance, and exposes source downloads. Generated assets are untracked.
+The native GCC pointer-width warning in upstream `port.c` is from the
+portable 64-bit compare address cast on RV32; the fixed address fits RV32.
+Browser GNU ld may warn that the teaching RAM image uses a writable/
+executable LOAD segment: it is an emulated bare-metal guest with no memory
+protection or host access. Those warnings are not suppressed.
+
+Qualifying tests must run from a Pages-compatible subpath and actual public
+deployment before qualification is claimed. Neither local browser results
+nor compile success prove a physical hardware result.
