@@ -177,7 +177,7 @@
     if (item.events === 'synchronization') {
       const op=operationName(item,id);
       if (kind===82) { const call=decodeQueueCall(b); return ['Synchronization API call',time+a,op+' · '+(SYNC_OPERATIONS[call.operation]||'Unknown API')+' · requested wait '+call.wait+' ticks']; }
-      if (kind===83) return ['Synchronization API return',time+a,op+' · '+(b===1?'Success':b===0?'Failure / timeout':'Unknown return '+b)];
+      if (kind===83) return ['Synchronization API return',time+a,op+' · '+(b===1?'Success':b===0?'Failure':'Unknown return '+b)];
       if (kind===85) return ['Count sample after API return',time+a,op+' · '+b];
       if (kind===87) return ['Synchronization capacity (application record)',time+a,'Capacity '+b];
       if (kind===88) return ['Observer count sample',time+a,'Count '+b];
