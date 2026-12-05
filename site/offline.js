@@ -102,6 +102,14 @@
     $('offline-error').textContent = message;
     $('offline-error').hidden = !message;
   }
+  // If the root metadata cannot be checked, do not replace a newer saved
+  // release with the older page's immutable release accidentally.
+  function targetRelease() {
+    if (latest) return latest.id;
+    if (!snapshot?.active) return snapshot?.partial || running;
+    if (snapshot.active === running) return running;
+    return null;
+  }
   function render() {
     const priorFocus = document.activeElement;
     const busy = Boolean(pending === 'save' || snapshot?.busy);
@@ -109,7 +117,7 @@
     const active = snapshot?.active || null;
     const ready = Boolean(snapshot?.activeReady && active);
     const currentReady = ready && active === running;
-    const target = latest?.id || running;
+    const target = targetRelease();
     const update = Boolean(latest?.id && active && latest.id !== active);
     let text, note = '', state;
     if (!supported) {
@@ -146,6 +154,7 @@
       state = 'idle';
     }
     if (supported && !checking && !busy && latestError && !latest) note += ' The latest online release could not be checked.';
+    if (!busy && snapshot?.partial && latest && snapshot.partial !== latest.id && snapshot.partial !== active) note += ' Saving the latest release replaces the older incomplete download.';
     $('offline-status').textContent = text;
     $('offline-note').textContent = note.trim();
     $('offline-scope').textContent = supported ? `Includes the published course and local C/UF2 builds${latest ? ' (about ' + size(latest.bytes) + ')' : ''}. Large compliance archives and external links still need internet.` : '';
@@ -154,7 +163,7 @@
 
     const counts = progress || snapshot?.progress;
     const track = $('offline-progress');
-    $('offline-download-feedback').hidden = !counts || (!busy && (!snapshot?.partial || snapshot.partial === active));
+    $('offline-download-feedback').hidden = !counts || (!busy && (!snapshot?.partial || (ready && snapshot.partial === active)));
     if (counts) {
       const total = Math.max(1, Number(counts.totalBytes) || 1);
       const done = Math.max(0, Math.min(total, Number(counts.doneBytes) || 0));
@@ -178,7 +187,7 @@
     $('offline-verify').hidden = !supported || !active || busy;
     $('offline-verify').disabled = locked;
     $('offline-check').disabled = !supported || locked;
-    $('offline-remove').hidden = !supported || !(active || snapshot?.partial);
+    $('offline-remove').hidden = !supported || !(active || snapshot?.partial || snapshot?.error);
     $('offline-remove').disabled = locked;
     $('offline-confirm-remove').disabled = locked;
     if (!$('offline-remove').hidden && locked) $('offline-remove-confirmation').hidden = true;
@@ -331,7 +340,7 @@
     const focused = document.activeElement;
     if (!dialog.open && (!focused || focused === document.body || dialog.contains(focused))) button.focus();
   });
-  $('offline-save').addEventListener('click', () => mutate('save', latest?.id || running));
+  $('offline-save').addEventListener('click', () => { const target = targetRelease(); if (target) mutate('save', target); });
   $('offline-cancel').addEventListener('click', cancel);
   $('offline-check').addEventListener('click', () => { operationError = ''; refresh(true); });
   $('offline-verify').addEventListener('click', () => { operationError = ''; refresh(false); });
