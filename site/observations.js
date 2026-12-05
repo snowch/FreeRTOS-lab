@@ -1340,7 +1340,7 @@
     const phases=tag=>points.filter(e=>e.row[1]===tag);
     const low=phases(1),high=phases(2),medium=phases(3);
     const highWait=high.length>=2 ? high[1].row[2]-high[0].row[2] : null;
-    let valid=horizon!==null&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,120,121,122,123,124,125,126,127].includes(row[0]))&&
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,120,121,122,123,124,125,126,127].includes(row[0]))&&
       setup&&capture&&setup.index<capture.index&&setup.row[1]===(hold?1:0)&&
       (hold?[0,1].includes(mode)&&delay>=2&&delay<=5&&end===6:[0,1,2].includes(mode)&&delay>=2&&delay<=4&&end>=5&&end<=7)&&
       capture.row[3]===10&&horizon>=10&&[1,2,3,4].every(tag=>knownTag(item,trace,tag))&&
@@ -1375,8 +1375,8 @@
       if(hold){
         const prep=work.filter(e=>e.row[1]===1&&e.row[3]!==3),commits=work.filter(e=>e.row[3]===3);
         const final=observeOne(records,127,0);
-        if(work.length!==4||prep.length!==2||prep[0].row[3]!==1||prep[1].row[3]!==2||prep[1].row[2]<prep[0].row[2]||
-          prep[1].row[2]-prep[0].row[2]<delay||(mode===1?(prep[0].index<=low[1].index||prep[1].index>=low[2].index):prep[1].index>=low[0].index)||
+        if(work.length!==4||work.some(e=>e.row[2]>horizon)||prep.length!==2||prep[0].row[3]!==1||prep[1].row[3]!==2||prep[1].row[2]<prep[0].row[2]||
+          prep[1].row[2]-prep[0].row[2]<delay||(mode===1?(prep[0].index<=low[1].index||prep[1].index>=low[2].index||prep[0].row[2]<low[1].row[2]||prep[1].row[2]>low[2].row[2]):prep[1].index>=low[0].index||prep[1].row[2]>low[0].row[2])||
           commits.length!==2||!plan||!completion||entries.filter(e=>[125,126].includes(e.row[0])).length!==2||plan.row[2]!==origin+1||plan.row[3]!==origin+3||
           plan.index>=high[0].index||completion.index<=high[3].index||completion.row[2]<high[3].row[2]||completion.row[2]>horizon||completion.row[3]!==Number(completion.row[2]<=plan.row[3])||
           records.length!==3||!final||final.index<=Math.max(low[3].index,high[3].index,medium[1].index)||final.row[2]!==marker[2]||records.some(e=>e.row[3]!==2*e.row[2]))valid=false;
@@ -1425,7 +1425,7 @@
     function matched(op){return group?Boolean(op.args&&groupMatched(op.args.row[2],op.args.row[3],op.result)):op.result>0;}
     const successes=waits.filter(matched);
     const tags=shared?[1,2,3,4]:[1,2,3];
-    let valid=horizon!==null&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,111,112,113,114,115].includes(row[0]))&&
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,111,112,113,114,115].includes(row[0]))&&
       horizon>=(group?(shared?7:6):8)&&tags.every(tag=>knownTag(item,trace,tag))&&
       ops.length===marker[1]&&successes.length===marker[2]&&ops.every(op=>{
         const {call,ret,args,payload,sample,operation,wait,result,list}=op;
