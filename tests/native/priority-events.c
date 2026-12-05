@@ -1,5 +1,6 @@
 /* Independent POSIX FreeRTOS checks, not numerical emulator timing tests. */
 #include <stdio.h>
+#include <stdatomic.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -14,8 +15,11 @@
 static TaskHandle_t low_handle, receiver;
 static SemaphoreHandle_t lock;
 static EventGroupHandle_t group;
-static volatile unsigned done[3], middle_finished;
-static unsigned inherited, base, released_priority, interference, values[4], ok[4], current;
+/* Native POSIX tasks are host threads. Use lock-free host-only atomics
+ * for observation bookkeeping, not a browser or board C capability claim. */
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Native fixture requires lock-free unsigned atomics");
+static _Atomic unsigned done[3], middle_finished;
+static _Atomic unsigned inherited, base, released_priority, interference, values[4], ok[4], current;
 static void park(void) { for (;;) vTaskDelay(portMAX_DELAY); }
 
 static void low(void *p) {
