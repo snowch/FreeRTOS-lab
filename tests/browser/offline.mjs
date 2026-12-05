@@ -44,14 +44,17 @@ async function serve(initialRoot){
             if(relative(current,file).startsWith('..'))return res.writeHead(404).end();
             if((await stat(file)).isDirectory())file=resolve(file,'index.html');
             if(!(await stat(file)).isFile())return res.writeHead(404).end();
+            // Recheck transport after asynchronous filesystem/gate work:
+            // an already in-flight response cannot leak bytes after the cut.
+            const bytes=req.method==='HEAD'?null:await readFile(file);
+            if(!networkAllowed){req.socket.destroy();return;}
             res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
-            if(req.method==='HEAD')return res.end();
-            res.end(await readFile(file));
+            res.end(bytes);
         }catch{res.writeHead(404).end();}
     });
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
     const base=new URL(`http://127.0.0.1:${server.address().port}${basePath}`);
-    return {base,requests,change(root){current=root;},network(allowed){networkAllowed=allowed;},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
+    return {base,requests,change(root){current=root;},network(allowed){networkAllowed=allowed;if(!allowed)server.closeAllConnections();},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
         let reached,release;
         const waiting=new Promise(r=>{reached=r;});
         const promise=new Promise(r=>{release=r;});
