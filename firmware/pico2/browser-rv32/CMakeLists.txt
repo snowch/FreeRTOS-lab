@@ -24,7 +24,20 @@ if(LAB_PROFILE STREQUAL "actual")
   set(FREERTOS_KERNEL_PATH "$ENV{FREERTOS_KERNEL_PATH}" CACHE PATH "Pinned kernel")
   set(COMMUNITY_PORT_PATH "$ENV{COMMUNITY_PORT_PATH}" CACHE PATH "Pinned community ports")
   set(FREERTOS_CONFIG_FILE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-  add_subdirectory("${COMMUNITY_PORT_PATH}/GCC/RP2350_RISC-V" "${CMAKE_CURRENT_BINARY_DIR}/freertos-port")
+  # Build the single audited port fix from the pinned checkout in a private
+  # generated tree. The cache and original upstream source are never edited.
+  set(LAB_PORT_PATCH_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched-community-port")
+  set(LAB_PORT_MATERIALIZER "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/prepare-pico2-rv32-port.py")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${LAB_PORT_MATERIALIZER}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pins.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../pins.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/preserve-tick-switch.patch")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${LAB_PORT_MATERIALIZER}"
+    "${COMMUNITY_PORT_PATH}" "${LAB_PORT_PATCH_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY)
+  add_subdirectory("${LAB_PORT_PATCH_DIR}/GCC/RP2350_RISC-V" "${CMAKE_CURRENT_BINARY_DIR}/freertos-port")
   target_sources(pico2_lesson PRIVATE app_port.c)
   target_link_libraries(pico2_lesson PRIVATE FreeRTOS-Kernel-Heap4)
   target_compile_definitions(pico2_lesson PRIVATE LAB_ACTUAL=1)
@@ -46,3 +59,8 @@ target_compile_options(pico2_lesson PRIVATE
   "-ffile-prefix-map=${FREERTOS_KERNEL_PATH}=/FreeRTOS-Kernel"
   "-ffile-prefix-map=${COMMUNITY_PORT_PATH}=/community-ports"
   "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/build")
+
+if(LAB_PROFILE STREQUAL "actual")
+  target_compile_options(pico2_lesson PRIVATE
+    "-ffile-prefix-map=${LAB_PORT_PATCH_DIR}=/community-ports")
+endif()

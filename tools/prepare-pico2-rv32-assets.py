@@ -94,6 +94,18 @@ for symbol in ('vTaskStartScheduler', 'xTaskCreate', 'xTaskGetTickCount', 'xPort
     if present != (profile == 'actual'):
         raise ValueError(f'Wrong kernel/profile identity: {symbol}')
 
+port_patch = json.loads((root/'firmware/pico2/browser-rv32/pins.json').read_text())['portPatch']
+port_assembly = build/'patched-community-port/GCC/RP2350_RISC-V/portASM.S'
+if profile == 'actual':
+    port_assembly_sha = hashlib.sha256(port_assembly.read_bytes()).hexdigest()
+    if port_assembly_sha != port_patch['patchedSha256']:
+        raise ValueError('Compiled board port source identity mismatch')
+    if sum('/patched-community-port/GCC/RP2350_RISC-V/portASM.S.o' in x for x in objects) != 1:
+        raise ValueError('Expected exactly one patched port assembly object in SDK link')
+else:
+    port_assembly_sha = None
+    if port_assembly.exists() or any('/patched-community-port/' in x for x in objects):
+        raise ValueError('Model must not link the community port')
 headers = {}
 for p in sorted((root / 'runtime/rv32/headers').glob('*.h')):
     headers['/headers/' + p.name] = p.read_text()
@@ -108,7 +120,7 @@ if profile == 'actual':
     # Preserve the upstream actual board port ABI/types, including TickType_t,
     # priority and stack alignment; only application-facing unsupported SDK
     # inline assembly is forwarded to the same native port compiled above.
-    s = (cache / 'community/GCC/RP2350_RISC-V/include/portmacro.h').read_text()
+    s = (build / 'patched-community-port/GCC/RP2350_RISC-V/include/portmacro.h').read_text()
     original = '#include "pico.h"\n#include "hardware/sync.h"'
     if s.count(original) != 1:
         raise ValueError('Board port include seam changed')
@@ -172,7 +184,7 @@ prefix = 'pico2-rv32/' + profile + '/'
 meta = {'headers': prefix + 'headers.json', 'runtime': prefix + 'runtime.o',
         'script': prefix + 'runtime.ld', 'includePaths': includes, 'wrapSymbols': wrap_symbols,
         'configPath': config, 'configSha256': hashlib.sha256(headers[config].encode()).hexdigest(),
-        'kernelLinked': profile == 'actual'}
+        'kernelLinked': profile == 'actual', 'portAssemblySha256': port_assembly_sha}
 (out / 'profile.json').write_text(json.dumps(meta, indent=2) + '\n')
 print(f'PASS: {profile} board-only relocatable: {len(objects)} objects, ' +
       f'{(out / "runtime.o").stat().st_size} bytes; excludes learner object')

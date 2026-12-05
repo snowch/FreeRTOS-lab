@@ -156,6 +156,13 @@ export async function verifyLearnerGraph({names,read}) {
 
   const board=runtime.pico2;
   if(!object(board)||board.target!=='rp2350-riscv'||!object(board.profiles)||!object(board.scenarios)) fail('invalid board manifest');
+  const patch=board.pins?.portPatch;
+  // This closure validator applies only to the current release; retained
+  // immutable releases can legitimately predate this repair.
+  if(!object(patch)||patch.file!=='preserve-tick-switch.patch'||
+     !['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(patch[key]))||
+     board.profiles.actual?.portAssemblySha256!==patch.patchedSha256||board.profiles.model?.portAssemblySha256!==null)
+    fail('board pinned port source identity mismatch');
   for(const id of ['actual','model']) {
     const profile=board.profiles[id];
     if(!object(profile) || profile.kernelLinked!==(id==='actual')) fail('invalid board profile '+id);

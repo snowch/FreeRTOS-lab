@@ -24,7 +24,14 @@ archive() {
 }
 archive "$cache/kernel" "$(pin "$common" kernel.commit)" FreeRTOS-Kernel-source.tar.gz
 cp "$cache/kernel/LICENSE.md" "$out/FreeRTOS-Kernel-LICENSE.md"
-archive "$cache/community" "$(pin "$common" community.commit)" pico-rv32-port-source.tar.gz GCC/RP2350_RISC-V LICENSE.md LICENSE_NOTICE.md
+# Corresponding source must contain the same patched assembly as both
+# separately built native and learner-free browser board firmware.
+port_source="$(mktemp -d)"
+trap 'rm -rf "$port_source"' EXIT
+python3 "$root/tools/prepare-pico2-rv32-port.py" "$cache/community" "$port_source/tree"
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
+  -cf - -C "$port_source/tree" GCC LICENSE.md LICENSE_NOTICE.md "$(pin "$pins" portPatch.file)" \
+  | gzip -n > "$out/pico-rv32-port-source.tar.gz"
 archive "$cache/sdk" "$(pin "$common" sdk.commit)" pico-rv32-sdk-source.tar.gz
 archive "$cache/sdk/lib/tinyusb" "$(pin "$common" tinyusb.commit)" pico-rv32-tinyusb-source.tar.gz
 cp "$cache/sdk/LICENSE.TXT" "$out/pico-rv32-sdk-LICENSE.TXT"
@@ -61,7 +68,7 @@ tar -xOf "$cache/downloads/pico-rv32-gcc-base-source.tar.gz" "$gcc/COPYING.RUNTI
 tar -xOf "$out/pico-rv32-newlib-source.tar.gz" "$newlib/COPYING.NEWLIB" > "$out/pico-rv32-newlib-COPYING.NEWLIB"
 tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
   firmware/pico2/browser-rv32 firmware/pico2/lesson/board.c firmware/pico2/pins.json runtime/rv32/headers runtime/rv32/model/lab_model.h \
-  tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh \
+  tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh tools/prepare-pico2-rv32-port.py \
   tests/firmware/prepare-lesson-matrix.py tests/firmware/lesson-matrix.json content/chapters | gzip -n > "$out/pico-rv32-lab-runtime-source.tar.gz"
 cp "$root/firmware/pico2/browser-rv32/THIRD_PARTY.md" "$out/pico-rv32-PROVENANCE.md"
 (cd "$out" && find . -maxdepth 1 -type f \( -name 'pico-rv32-*' -o -name 'FreeRTOS-Kernel-*' \) ! -name 'pico-rv32-SHA256SUMS*' -print0 | sort -z | xargs -0 sha256sum > pico-rv32-SHA256SUMS.tmp && mv pico-rv32-SHA256SUMS.tmp pico-rv32-SHA256SUMS)

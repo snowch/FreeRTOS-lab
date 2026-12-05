@@ -69,6 +69,7 @@ rv=json.loads((root/'firmware/pico2/browser-rv32/pins.json').read_text())
 manifest={'profile':profile,'target':'rp2350-riscv','sourceSha256':hashlib.sha256((target/'lesson.c').read_bytes()).hexdigest(),
           'physical_execution_verified':False,'kernelRevision':pins['kernel']['commit'] if profile=='actual' else None,
           'communityPortRevision':pins['community']['commit'] if profile=='actual' else None,
+          'portAssemblySha256':rv['portPatch']['patchedSha256'] if profile=='actual' else None,
           'sdkRevision':pins['sdk']['commit'],'tinyusbRevision':pins['tinyusb']['commit'],'compiler':rv['compiler']}
 (target/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 PY
