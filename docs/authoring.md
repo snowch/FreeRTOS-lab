@@ -62,7 +62,7 @@ provenance, and a nonempty ordered lessons array. Each lesson records
 unique stable `id` (lowercase hyphenated slug), title, estimated minutes,
 mode (`freertos-browser` or `concept-model`), optional qualified `profiles` list of immutable browser build profile IDs (default first), earlier prerequisite lesson IDs
 (or `basic-c`), measurable objectives, context, definitions (term/meaning),
-a complete relative .c source, unique scenario `chN-<id>`, supported
+a concise original `goal` and `firstRun` lead (essential term plus actual starter observation; keep mobile first viewport focused on code), a complete relative .c source, unique scenario `chN-<id>`, supported
 event convention, optional application task-label map, prediction, run, inspect, edit, interpretation,
 exercise, hint, separate assessment prompt/answer and transfer.
 
@@ -158,3 +158,15 @@ use bounded static ownership and explicit transfer/return, never dangling or
 unowned pointers. Seal captures before reporting, and display incomplete or
 inconsistent records as such; don't derive successful metrics from missing
 or reordered events.
+
+## Goal-first and offline release acceptance
+
+Follow the [RISC-V-style design gate](architecture/offline-style-gate.md).
+Keep the visible goal and first run action concise; do not delete complete
+context, definitions, prediction, inspection or transfer. New lesson links,
+assets and source bundles must appear in the generated immutable learner
+release. Test actual code execution and current-source Pico 2 UF2 while the
+browser network is denied after explicit Offline save. Offline readiness
+means a fully verified learning release; optional large corresponding-source
+archives and external websites are clearly online-only. Profile changes and
+updates may never silently overwrite a draft or open another version's assets.

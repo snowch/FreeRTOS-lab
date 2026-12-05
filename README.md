@@ -8,6 +8,7 @@ An original browser-first course in active development, using the actual FreeRTO
 
 - [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
 - [Console-first course-family design gate](docs/architecture/console-design-gate.md)
+- [Goal-first layout and verified Offline release](docs/architecture/offline-style-gate.md)
 - [Browser-built Pico 2 UF2 qualification](docs/architecture/browser-pico2-uf2-gate.md)
 - [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
 - [Course authoring and verification guide](docs/authoring.md)
