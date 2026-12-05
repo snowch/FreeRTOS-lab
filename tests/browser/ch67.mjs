@@ -69,12 +69,13 @@ export async function runCh67Tests(browser,base) {
     const baseline=(ch,id)=>{const s=sources['/'+scenario(ch,id)+'.c'];assert.equal(typeof s,'string');return s;};
     const modeFor=id=>id===ch6[1]?MODEL:ACTUAL;
     async function ready(){await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');}
-    async function open(ch,id){
+    async function open(ch,id,previousDraft){
         await page.goto(local('chapters/'+String(ch).padStart(2,'0')+'/'+id+'/'));await ready();
         const sc=scenario(ch,id),mode=modeFor(id);
         assert.equal(await page.locator('#scenario').inputValue(),sc);
         assert.deepEqual(manifest.scenarioProfiles[sc],[mode]);
         assert.equal(await profile.inputValue(),mode);assert(!await page.locator('#profile-field').isVisible());
+        if(previousDraft!==undefined){assert.equal(await editor.inputValue(),previousDraft,'Edited draft persists across lessons');await editorTools(page);await page.click('#reset');}
         assert.equal(await editor.inputValue(),baseline(ch,id));
     }
     function identity(r,source,ch,id){
@@ -273,7 +274,7 @@ export async function runCh67Tests(browser,base) {
 
         // An actual C run can contain a marker without the expected evidence.
         // Derived summaries must mark it incomplete, never fabricate rows.
-        await open(7,ch7[0]);
+        await open(7,ch7[0],editDefines(baseline(7,ch7[0]),{THIRD_VALUE:73}));
         const source=baseline(7,ch7[0]);
         const missing=source.replace('lab_event(85, id, r->sampled, r->count);','if (id != 101) lab_event(85, id, r->sampled, r->count);');
         assert.notEqual(missing,source);await set(missing);const incomplete=await run();assert.equal(incomplete.status,1);assert.equal(rows(incomplete,100).length,1);
