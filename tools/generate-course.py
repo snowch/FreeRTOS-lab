@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Validate canonical lesson manifests and generate the static course pages.
+
+Run from anywhere. The generated HTML/JSON belongs to the Pages artifact,
+not version control. Workbench, runtime and content remain separate sources.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import re
+import shutil
+from pathlib import Path
+from string import Template
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTENT = ROOT / "content" / "chapters"
+SITE = ROOT / "site"
+TEMPLATE = Template((ROOT / "tools/templates/workbench.html").read_text(encoding="utf-8"))
+SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+TEXT_FIELDS = (
+    "context", "prediction", "run", "inspect", "edit", "interpret",
+    "exercise", "hint", "transfer",
+)
+EXPERIMENTS = [
+    {
+        "scenario": "starter", "title": "Two-task queue starter", "events": "experiment",
+        "description": "A sender passes values through a queue to a receiver. Run once; then change 37+count++ to 53+count++ in the sender and run again. Compare the first received value. This program loops until the capture step limit.",
+    },
+    {
+        "scenario": "reference", "title": "Priority inheritance", "events": "experiment",
+        "description": "Run the mutex experiment, then change SENSOR_VALUE 731 to SENSOR_VALUE 9927 and run again. Compare the final received value and inspect the application checkpoints and kernel switch hook.",
+    },
+    {
+        "scenario": "busy", "title": "Timer and preemption", "events": "experiment",
+        "description": "Two busy-loop tasks share one CPU. Observe kernel switch records and the application’s timer-hook checkpoint; the high-priority task waits for a notification.",
+    },
+]
+
+
+def need(condition: bool, where: str, reason: str) -> None:
+    if not condition:
+        raise ValueError(f"{where}: {reason}")
+
+
+def string(value: object, where: str) -> str:
+    need(isinstance(value, str) and bool(value.strip()), where, "expected a nonempty string")
+    return value
+
+
+def string_list(value: object, where: str, *, nonempty: bool = False) -> list[str]:
+    need(isinstance(value, list), where, "expected a list")
+    actual = [string(item, f"{where}[{i}]") for i, item in enumerate(value)]
+    need(not nonempty or bool(actual), where, "must not be empty")
+    need(len(actual) == len(set(actual)), where, "duplicate entries")
+    return actual
+
+
+def read_manifest(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path.relative_to(ROOT)}: {exc}") from exc
+    need(isinstance(value, dict), str(path), "expected an object")
+    return value
+
+
+def load_chapters() -> list[dict]:
+    chapters: list[dict] = []
+    known_ids: set[str] = set()
+    scenarios = {item["scenario"] for item in EXPERIMENTS}
+    manifests = sorted(CONTENT.glob("*/manifest.json"))
+    need(bool(manifests), str(CONTENT), "no canonical chapter manifests")
+    for path in manifests:
+        where = str(path.relative_to(ROOT))
+        chapter = read_manifest(path)
+        number = chapter.get("chapter")
+        need(type(number) is int and 1 <= number <= 21, where, "chapter must be an integer from 1 to 21")
+        need(path.parent.name == f"{number:02d}", where, "chapter number must match manifest directory")
+        need(number == len(chapters) + 1, where, "chapters must be sequential from 1")
+        string(chapter.get("title"), f"{where}.title")
+        string(chapter.get("provenance"), f"{where}.provenance")
+        lessons = chapter.get("lessons")
+        need(isinstance(lessons, list) and bool(lessons), where, "lessons must be a nonempty list")
+        for index, lesson in enumerate(lessons):
+            loc = f"{where}.lessons[{index}]"
+            need(isinstance(lesson, dict), loc, "expected an object")
+            ident = string(lesson.get("id"), f"{loc}.id")
+            need(bool(SLUG.fullmatch(ident)) and ident not in known_ids, loc, "invalid or duplicate lesson ID")
+            scenario = string(lesson.get("scenario"), f"{loc}.scenario")
+            need(scenario == f"ch{number}-{ident}" and scenario not in scenarios, loc, "invalid or duplicate scenario ID")
+            string(lesson.get("title"), f"{loc}.title")
+            need(type(lesson.get("minutes")) is int and 1 <= lesson["minutes"] <= 120, loc, "invalid estimated minutes")
+            need(lesson.get("mode") == "freertos-browser", loc, "execution mode is not qualified by this workbench")
+            need(lesson.get("events") in {"periodic", "deadlines"}, loc, "unsupported event schema")
+            prerequisites = string_list(lesson.get("prerequisites"), f"{loc}.prerequisites")
+            need(set(prerequisites) <= (known_ids | {"basic-c"}), loc, "prerequisites must be known earlier lesson IDs")
+            string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)
+            for field in TEXT_FIELDS:
+                string(lesson.get(field), f"{loc}.{field}")
+            definitions = lesson.get("definitions")
+            need(isinstance(definitions, list) and bool(definitions), loc, "definitions must be nonempty")
+            terms = []
+            for i, definition in enumerate(definitions):
+                need(isinstance(definition, dict), loc, "definition must be an object")
+                terms.append(string(definition.get("term"), f"{loc}.definitions[{i}].term"))
+                string(definition.get("meaning"), f"{loc}.definitions[{i}].meaning")
+            need(len(set(terms)) == len(terms), loc, "duplicate definitions")
+            assessment = lesson.get("assessment")
+            need(isinstance(assessment, dict), loc, "assessment is required")
+            string(assessment.get("prompt"), f"{loc}.assessment.prompt")
+            string(assessment.get("answer"), f"{loc}.assessment.answer")
+            source = string(lesson.get("source"), f"{loc}.source")
+            source_path = (path.parent / source).resolve()
+            need(not Path(source).is_absolute() and source_path.is_relative_to(path.parent.resolve()),
+                 loc, "source must remain in chapter directory")
+            need(source_path.is_file() and source_path.suffix == ".c", loc, "source must be an existing .c file")
+            code = source_path.read_text(encoding="utf-8")
+            need(bool(re.search(r"\bint\s+main\s*\(", code)) and "#include" in code,
+                 loc, "source must be a complete C program (compile tests establish actual buildability)")
+            lesson["route"] = f"chapters/{number:02d}/{ident}/"
+            lesson["chapter"] = number
+            known_ids.add(ident)
+            scenarios.add(scenario)
+        chapters.append(chapter)
+    return chapters
+
+
+def e(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def inline(text: str) -> str:
+    # References are authored plain text. Only HTTP(S) links are recognized;
+    # all other content remains escaped, never interpreted as raw HTML.
+    pieces = re.split(r"(https?://[^\s<>)]+)", text)
+    return "".join(
+        f'<a href="{e(piece)}">{e(piece)}</a>' if i % 2 else e(piece)
+        for i, piece in enumerate(pieces)
+    )
+
+
+def paragraphs(text: str) -> str:
+    return "\n".join(f"<p>{inline(part.strip())}</p>" for part in re.split(r"\n\s*\n", text) if part.strip())
+
+
+def script_json(value: object) -> str:
+    # Inert JSON inside script elements: prevent closing the element even if
+    # an authored text happens to contain markup.
+    return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
+
+
+def page(title: str, body: str, prefix: str, *, stage: str = "Active development",
+         workbench: dict | None = None) -> str:
+    extra_scripts = ""
+    config = ""
+    if workbench is not None:
+        extra_scripts = "\n".join(
+            f'<script defer src="{prefix}{name}.js"></script>'
+            for name in ("observations", "zip", "workbench")
+        )
+        config = f'<script id="workbench-config" type="application/json">{script_json(workbench)}</script>'
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{e(title)} — FreeRTOS Lab</title>
+<link rel="stylesheet" href="{prefix}workbench.css">
+<script defer src="{prefix}theme.js"></script>
+{extra_scripts}
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to main content</a>
+<header class="site-header"><div class="shell site-bar">
+  <a class="site-name" href="{prefix}">FreeRTOS Lab</a>
+  <span class="stage">{e(stage)}</span>
+  <nav aria-label="Primary navigation">
+    <a href="{prefix}">Course</a><a href="{prefix}playground/">Playground</a>
+  </nav>
+  <label class="theme-control" for="theme-select">Theme
+    <select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  </label>
+</div></header>
+<main id="main" class="shell">{body}
+<footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. The Pico 2 track is planned and optional.</p>
+<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a></p>
+</footer>
+</main>
+{config}
+</body>
+</html>
+"""
+
+
+def mode_panel(experiment: bool = False) -> str:
+    end = " This is a limited runtime qualification experiment, not a finished chapter." if experiment else ""
+    return f'''<aside class="mode" aria-label="Execution mode">
+<strong>FreeRTOS (browser) · RV32 emulated CPU</strong>
+<p>Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. A tick corresponds to 10,000 modeled timer increments in this fixed profile. Ticks are <strong>modeled time</strong>, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.{end}</p>
+</aside>'''
+
+
+def workbench_markup(items: list[dict], *, source_guidance: str = "", result_guidance: str = "") -> str:
+    options = "\n".join(
+        f'<option value="{e(item["scenario"])}"{(" selected" if index == 0 else "")}>{e(item["title"])}</option>'
+        for index, item in enumerate(items)
+    )
+    return TEMPLATE.substitute(
+        options=options,
+        scenario_hidden="hidden" if len(items) == 1 else "",
+        source_guidance=source_guidance,
+        result_guidance=result_guidance,
+    )
+
+
+def lesson_item(lesson: dict) -> dict:
+    return {
+        "scenario": lesson["scenario"],
+        "title": lesson["title"],
+        "events": lesson["events"],
+        "description": lesson["run"] + "\n" + lesson["inspect"] + "\n" + lesson["edit"],
+    }
+
+
+def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int) -> str:
+    prefix = "../../../"
+    previous = all_lessons[index - 1] if index else None
+    following = all_lessons[index + 1] if index + 1 < len(all_lessons) else None
+    known = {item["id"]: item for item in all_lessons}
+    prerequisite_links = ", ".join(
+        ('Basic C' if ident == "basic-c" else f'<a href="{prefix}{e(known[ident]["route"])}">{e(known[ident]["title"])}</a>')
+        for ident in lesson["prerequisites"]
+    ) or "Basic C; no earlier RTOS lesson"
+    objectives = "".join(f"<li>{e(x)}</li>" for x in lesson["objectives"])
+    definitions = "".join(f'<dt>{e(x["term"])}</dt><dd>{e(x["meaning"])}</dd>' for x in lesson["definitions"])
+    source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3>{paragraphs(lesson["edit"])}</section>'''
+    result_guidance = f'''<section class="lesson-step" aria-labelledby="inspect-heading"><h3 id="inspect-heading">What to inspect</h3>{paragraphs(lesson["inspect"])}</section>'''
+    config = {"key": "lesson:" + lesson["id"], "scenarios": [{**lesson_item(lesson), "description": lesson["title"]}]}
+    previous_link = f'<a href="{prefix}{e(previous["route"])}">← {e(previous["title"])}</a>' if previous else f'<a href="{prefix}">← Course</a>'
+    following_link = f'<a href="{prefix}{e(following["route"])}">{e(following["title"])} →</a>' if following else f'<a href="{prefix}playground/">Continue in playground →</a>'
+    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{prefix}">Course</a> / Chapter {lesson["chapter"]} / {e(lesson["title"])}</nav>
+<div class="lesson-heading"><p class="eyebrow">Chapter {lesson["chapter"]} · {e(chapter["title"])} · {lesson["minutes"]} min</p><h1>{e(lesson["title"])}</h1></div>
+<section class="reading" aria-labelledby="context-heading"><h2 id="context-heading">Why this matters</h2>{paragraphs(lesson["context"])}
+<p class="hint">Prerequisites: {prerequisite_links}</p>
+<h3>By the end, you can</h3><ul>{objectives}</ul>
+<h3>Terms for this experiment</h3><dl class="definitions">{definitions}</dl></section>
+{mode_panel()}
+<section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
+{workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance)}
+<section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
+<h2>Try it yourself</h2>{paragraphs(lesson["exercise"])}
+<details class="answer"><summary>Hint</summary>{paragraphs(lesson["hint"])}</details>
+<h2>Check your understanding</h2>{paragraphs(lesson["assessment"]["prompt"])}
+<details class="answer"><summary>Reveal explanation</summary>{paragraphs(lesson["assessment"]["answer"])}</details>
+<h2>Transfer to another problem</h2>{paragraphs(lesson["transfer"])}
+<details class="answer"><summary>Authorship and references</summary>{paragraphs(chapter["provenance"])}</details>
+</section>
+<nav class="lesson-navigation" aria-label="Lesson navigation">{previous_link}<a href="{prefix}">Course path</a>{following_link}</nav>'''
+    return page(lesson["title"], body, prefix, workbench=config)
+
+
+def landing(chapters: list[dict], total: int) -> str:
+    groups = []
+    for chapter in chapters:
+        lessons = chapter["lessons"]
+        minutes = sum(item["minutes"] for item in lessons)
+        links = "".join(
+            f'<li><a href="{e(item["route"])}">{e(item["title"])}</a><span>{item["minutes"]} min · Browser kernel</span></li>'
+            for item in lessons
+        )
+        groups.append(f'''<section class="chapter-card"><p class="eyebrow">Chapter {chapter["chapter"]} · {minutes} min</p><h2>{e(chapter["title"])}</h2>
+<ol class="lesson-list">{links}</ol></section>''')
+    body = f'''<section class="landing-hero">
+<p class="eyebrow">Browser-first course · Active development</p>
+<h1>FreeRTOS Lab</h1>
+<p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
+<div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a></div>
+</section>
+{mode_panel()}
+<section class="reading"><h2>Before you begin</h2>
+<p>Bring basic C: functions, loops, pointers, structs and compilation. No previous real-time operating system experience is required. All core browser lessons can be completed without hardware.</p>
+<details class="answer"><summary>Optional C diagnostic and preparation</summary>
+<pre><code>int total = 0;
+for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
+<p>What value does <code>total</code> contain after this loop? What does the expression <code>&amp;total</code> represent if passed to a function? What is a function argument?</p>
+<details class="answer"><summary>Reveal diagnostic answer</summary><p>The total is 3 (0 + 1 + 2). The expression passes the address of the variable, and an argument supplies a value to a function call. Revisit unfamiliar concepts in <a href="https://en.cppreference.com/w/c/language">this C language reference</a> before starting if helpful.</p></details></details></section>
+<section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed. The remaining planned chapters are not placeholders for completed learning.</p>
+{''.join(groups)}
+</section>
+<section class="reading"><h2>After Chapter 1</h2><p>Planned: tasks and scheduling, communication and synchronisation, timing and fault analysis, and an optional Pico 2 hardware track. The hardware track is not required for this course and is not yet published.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+    return page("Course", body, "")
+
+
+def playground(lessons: list[dict]) -> str:
+    config = {"key": "playground", "scenarios": [lesson_item(item) for item in lessons] + EXPERIMENTS}
+    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Playground</nav>
+<h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same browser kernel and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
+{mode_panel()}{workbench_markup(config["scenarios"])}'''
+    return page("Playground", body, "../", workbench=config)
+
+
+def experiment() -> str:
+    config = {"key": "experiment", "scenarios": EXPERIMENTS}
+    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Runtime qualification experiment</nav>
+<h1>Run real FreeRTOS in your browser</h1>
+<p class="intro">Edit a complete C program, compile it locally, and inspect events produced by the FreeRTOS kernel and your application.</p>
+{mode_panel(True)}{workbench_markup(EXPERIMENTS)}
+<details class="secondary"><summary>Download corresponding source and build recipes</summary>
+<ul>
+<li><a href="../sources/tcc-rv32-source.tar.gz">TinyCC source</a>, <a href="../sources/tcc-rv32-correctness.patch">patch</a>, <a href="../sources/build-rv32-compiler.sh">recipe</a>, <a href="../sources/COPYING-TCC">LGPL notice</a></li>
+<li><a href="../sources/binutils-2.46.0.tar.xz">GNU linker source</a>, <a href="../sources/build-binutils.sh">recipe</a>, <a href="../sources/riscv64-linux-gnu-ld.js">original glue</a>, <a href="../sources/COPYING3">GPL notice</a></li>
+<li><a href="../sources/FreeRTOS-Kernel-source.tar.gz">FreeRTOS Kernel source</a>, <a href="../sources/FreeRTOS-Kernel-LICENSE.md">MIT notice</a></li>
+<li><a href="../sources/mini-rv32ima-source.tar.gz">CPU interpreter source</a>, <a href="../sources/mini-rv32ima-LICENSE">MIT notice</a></li>
+<li><a href="../sources/lab-rv32-runtime-source.tar.gz">Lab integration source and build recipes</a></li>
+</ul></details>'''
+    return page("Runtime experiment", body, "../", stage="Feasibility experiment", workbench=config)
+
+
+def generate() -> dict[str, str]:
+    chapters = load_chapters()
+    lessons = [lesson for chapter in chapters for lesson in chapter["lessons"]]
+    pages = {
+        "index.html": landing(chapters, len(lessons)),
+        "playground/index.html": playground(lessons),
+        "experiment/index.html": experiment(),
+    }
+    for index, lesson in enumerate(lessons):
+        chapter = chapters[lesson["chapter"] - 1]
+        pages[lesson["route"] + "index.html"] = lesson_page(chapter, lesson, lessons, index)
+    inventory = {
+        "version": 1,
+        "chapterCount": len(chapters),
+        "lessonCount": len(lessons),
+        "chapters": [
+            {"chapter": chapter["chapter"], "title": chapter["title"], "lessons": [
+                {key: lesson[key] for key in (
+                    "id", "title", "minutes", "mode", "prerequisites", "scenario", "source", "route", "events"
+                )}
+                for lesson in chapter["lessons"]
+            ]}
+            for chapter in chapters
+        ]
+    }
+    pages["course-inventory.json"] = json.dumps(inventory, ensure_ascii=False, indent=2) + "\n"
+    return pages
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="validate manifests and verify all generated pages are current")
+    args = parser.parse_args()
+    try:
+        pages = generate()
+        if args.check:
+            for path, text in pages.items():
+                need((SITE / path).is_file() and (SITE / path).read_text(encoding="utf-8") == text,
+                     path, "generated file missing or stale; run generator")
+            expected = {path for path in pages if path.startswith("chapters/")}
+            actual = {str(path.relative_to(SITE)) for path in (SITE / "chapters").rglob("index.html")}
+            need(actual == expected, "site/chapters", "unexpected generated lesson route")
+        else:
+            # This directory contains only generated lesson pages; removing
+            # old routes prevents a deleted manifest from appearing published.
+            if (SITE / "chapters").exists():
+                shutil.rmtree(SITE / "chapters")
+            for path, text in pages.items():
+                target = SITE / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+        print(f"{'Validated' if args.check else 'Generated'} {len(pages) - 1} pages and course inventory.")
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"Course generation failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
