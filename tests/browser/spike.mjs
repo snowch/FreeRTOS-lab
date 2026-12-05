@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,relative} from 'node:path';
 import {chromium} from 'playwright';
+import {runCourseTests} from './course.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
 // BASE_URL allows exactly the same browser assertions on GitHub Pages.
@@ -16,8 +17,10 @@ if(!base){
         try{
             const path=new URL(req.url,'http://localhost').pathname;
             if(!path.startsWith(basePath)){res.writeHead(404).end();return;}
-            const file=resolve(root,decodeURIComponent(path.slice(basePath.length)||'index.html'));
-            if(relative(root,file).startsWith('..')||!(await stat(file)).isFile()){res.writeHead(404).end();return;}
+            let file=resolve(root,decodeURIComponent(path.slice(basePath.length)||'index.html'));
+            if(relative(root,file).startsWith('..')){res.writeHead(404).end();return;}
+            if((await stat(file)).isDirectory())file=resolve(file,'index.html');
+            if(!(await stat(file)).isFile()){res.writeHead(404).end();return;}
             res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
             res.end(await readFile(file));
         }catch{res.writeHead(404).end();}
@@ -41,7 +44,7 @@ try{
         else if(!requested.pathname.startsWith(url.pathname)&&requested.pathname!=='/favicon.ico')outsidePath.push(request.url());
     });
     page.on('pageerror',error=>pageErrors.push(String(error)));
-    await page.goto(url.href);
+    await page.goto(new URL('experiment/',url).href);
     await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
     assert.equal(await page.evaluate(()=>crossOriginIsolated),false,'Pages-compatible no COOP/COEP');
     const selector=page.locator('#scenario'),editor=page.locator('#code'),status=page.locator('#status');
@@ -223,6 +226,7 @@ try{
         assert(response.ok(),path+' '+response.status());
     }
     console.log('PASS same-origin project-path only, '+publicationFiles.length+' source and notice files accessible at',url.href);
+    await runCourseTests(browser,url);
 }finally{
     if(browser)await browser.close();
     if(server)await new Promise(resolve=>server.close(resolve));

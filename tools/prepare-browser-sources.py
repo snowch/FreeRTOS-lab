@@ -25,6 +25,41 @@ for p in sorted(runtime.glob('*')):
         sources['/'+p.name]=p.read_text()
 for p in sorted((runtime/'programs').glob('*.c')):
     sources['/'+p.name]=p.read_text()
+# Include each canonical actual-kernel lesson under its stable workbench
+# scenario key. A shared source file can intentionally seed two independent
+# lesson drafts; no learner starts from a hidden or separately copied program.
+# The course generator validates the wider manifest schema. Enforce the
+# subset that affects the executable bundle here too, so bad paths or
+# duplicate scenario identities fail the build rather than silently overwrite.
+chapters_dir = Path('content/chapters')
+for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
+    chapter_data = json.loads(chapter_manifest.read_text(encoding='utf-8'))
+    chapter_number = chapter_data['chapter']
+    if type(chapter_number) is not int or chapter_number < 1:
+        raise ValueError(f'Invalid chapter in {chapter_manifest}')
+    chapter_dir = chapter_manifest.parent.resolve()
+    for lesson in chapter_data['lessons']:
+        if lesson['mode'] != 'freertos-browser':
+            continue
+        lesson_id = lesson['id']
+        scenario = lesson['scenario']
+        if (not isinstance(lesson_id, str)
+                or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', lesson_id)
+                or scenario != f'ch{chapter_number}-{lesson_id}'):
+            raise ValueError(f'Invalid browser scenario in {chapter_manifest}: {scenario}')
+        relative_source = Path(lesson['source'])
+        if relative_source.is_absolute() or '..' in relative_source.parts or relative_source.suffix != '.c':
+            raise ValueError(f'Invalid lesson source path: {relative_source}')
+        source = (chapter_dir / relative_source).resolve(strict=True)
+        if not source.is_relative_to(chapter_dir) or not source.is_file():
+            raise ValueError(f'Lesson source is not a file within {chapter_dir}: {relative_source}')
+        program = source.read_text(encoding='utf-8')
+        if not program.strip() or len(program.encode('utf-8')) > 65536:
+            raise ValueError(f'Empty or oversized browser lesson source: {source}')
+        key = f'/{scenario}.c'
+        if key in sources:
+            raise ValueError(f'Duplicate browser scenario source key: {key}')
+        sources[key] = program
 # For the application only: TinyCC does not support the port's GCC inline
 # assembly CSR syntax. Keep the actual upstream headers unchanged in source
 # packages and compile the kernel against them unchanged. The application-
