@@ -17,5 +17,12 @@
   {"id":"relative-vs-periodic", "source":"05/relative-vs-periodic.c", "profile":"actual", "edits":[["USE_ABSOLUTE", "0", "1"]]},
   {"id":"late-periodic-job", "source":"05/late-periodic-job.c", "profile":"actual", "edits":[["SECOND_WORK", "2", "5"]]},
   {"id":"wrap-safe-elapsed", "source":"05/wrap-safe-elapsed.c", "profile":"model", "edits":[["WAIT_STEPS", "8", "4"]]},
-  {"id":"scheduling-time-milestone", "source":"05/scheduling-time-milestone.c", "profile":"actual", "edits":[["LOW_WORK_TICKS", "3", "1"]]}
+  {"id":"scheduling-time-milestone", "source":"05/scheduling-time-milestone.c", "profile":"actual", "edits":[["LOW_WORK_TICKS", "3", "1"]]},
+  {"id":"nested-calls-and-context", "source":"06/nested-calls.c", "profile":"actual", "edits":[["B_BASE", "100", "40"]]},
+  {"id":"ready-list-model", "source":"06/ready-list-model.c", "profile":"model", "edits":[["H_PRIORITY", "3", "1"]]},
+  {"id":"kernel-list-selection", "source":"06/kernel-list-selection.c", "profile":"actual", "edits":[["A_DELAY", "3", "4"]]},
+  {"id":"queue-copy-and-capacity", "source":"07/queue-copy-and-capacity.c", "profile":"actual", "edits":[["QUEUE_DEPTH", "2", "3"]]},
+  {"id":"queue-block-wake-and-timeout", "source":"07/queue-block-wake-and-timeout.c", "profile":"actual", "edits":[["SEND_WAIT_TICKS", "5", "2"]]},
+  {"id":"queue-backpressure-and-loss", "source":"07/queue-backpressure-and-loss.c", "profile":"actual", "edits":[["SEND_WAIT_TICKS", "0", "4"]]},
+  {"id":"pointer-queue-ownership", "source":"07/pointer-queue-ownership.c", "profile":"actual", "edits":[["POOL_SIZE", "2", "1"]]}
 ]

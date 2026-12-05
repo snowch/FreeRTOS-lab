@@ -360,3 +360,11 @@ footer p + p { margin-top: .5rem; }
 .browser-profile-field { margin: .7rem 0 .45rem; gap: .2rem; }
 .browser-profile-field select { width: min(100%, 33rem); min-height: 48px; }
 .browser-profile-field .hint { margin: 0; }
+/* Keep the observed context/queue tables readable on narrow phones. The
+   labelled focusable wrapper owns horizontal scrolling, never the page. */
+#context-table, #ready-model-table { min-width: 34rem; }
+#kernel-selection-table, #queue-task-state-table { min-width: 31rem; }
+#queue-operation-table { min-width: 50rem; }
+#queue-payload-table { min-width: 30rem; }
+#ownership-table { min-width: 42rem; }
+#queue-observation-table { min-width: 31rem; }

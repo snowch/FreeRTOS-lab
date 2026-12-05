@@ -252,11 +252,11 @@ function showProfile() {
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
     ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
-    : mode.description;
+    : item.events === 'ready-model' ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. Its logical decision indices follow the program’s explicit rules, not ticks, elapsed time, or physical hardware measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
-    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. Logical slots are still conceptual, not physical time. No desktop tools needed.'
+    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(item.events === 'ready-model' ? 'Decision indices' : 'Logical slots')+' are still conceptual, not physical time. No desktop tools needed.'
     : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, independent of the selected browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
@@ -368,19 +368,23 @@ function hex(value, digits = 8) {
   return '0x' + (value >>> 0).toString(16).padStart(digits, '0');
 }
 
+const READY_DECISION_DOMAIN = 'logical decision indices (not elapsed time, kernel ticks or physical measurements)';
+
 function sourceBundle() {
   if (!sources || !verifiedManifestBytes || !verifiedManifest) return;
   const token = starters[selected].mode;
   const profileId = selectedProfileId();
   const profile = activeProfile();
   const description = token === 'concept-model'
-    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. Logical slots are explicit C model rules and not measurements.'
+    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. '+(starters[selected].events === 'ready-model' ? 'Logical decision indices' : 'Logical slots')+' follow explicit C model rules and are not measurements.'
     : 'This archive contains the current editable main.c, fixed target setup and headers. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.';
+  const readyModel = starters[selected].events === 'ready-model';
+  const domainNote = readyModel ? 'Runtime profile time domain: ' + profile.timeDomain + '\nScenario observation domain: ' + READY_DECISION_DOMAIN : 'Time domain: ' + profile.timeDomain;
   const entries = [
     ['main.c', ui.code.value],
     ['runtime-manifest.json', verifiedManifestBytes],
     ['selected-profile.json', JSON.stringify({...profile, scenario:selected, modeToken:token, profileId}, null, 2) + '\n'],
-    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nBrowser configuration: ' + profileLabel(profileId) + ' (' + profileId + ')\nConfig SHA-256: ' + profile.configSha256 + '\nTime domain: ' + profile.timeDomain + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
+    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nBrowser configuration: ' + profileLabel(profileId) + ' (' + profileId + ')\nConfig SHA-256: ' + profile.configSha256 + '\n' + domainNote + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
   ];
   for (const [path, value] of Object.entries(sources)) {
     if (typeof value !== 'string') continue;
@@ -699,7 +703,7 @@ function consoleOutput(data) {
   ui['compiler-diagnostics'].querySelector('summary').textContent = 'Compiler diagnostics' + (diagnostics ? ' (' + data.diagnostics.length + ')' : '');
 }
 
-function detailList(data, localSourceHash) {
+function detailList(data, localSourceHash, item) {
   const list = element('dl', '', 'meta');
   function field(label, value, code = false) {
     if (value === undefined || value === null || value === '') return;
@@ -711,7 +715,8 @@ function detailList(data, localSourceHash) {
   field('Run ID', data.runId);
   field('Execution mode', data.mode);
   if (data.profileId) field('Browser configuration', profileLabel(data.profileId) + ' (' + data.profileId + ')');
-  field('Time domain', data.timeDomain);
+  field(item.events === 'ready-model' ? 'Runtime profile time domain' : 'Time domain', data.timeDomain);
+  if (item.events === 'ready-model') field('Scenario observation domain', READY_DECISION_DOMAIN);
   field('Kernel linked', data.kernelLinked === undefined ? undefined : data.kernelLinked ? 'Yes' : 'No');
   field('Submitted C SHA-256', data.sourceHash || localSourceHash, true);
   field('Compiled ELF SHA-256', data.elfHash, true);
@@ -785,12 +790,16 @@ function render(data, source, scenario, localSourceHash) {
   if (schema === 'scheduling') CourseObservations.renderScheduling(ui.result, rows, data, item, trace, skipped);
   if (schema === 'timing') CourseObservations.renderTiming(ui.result, rows, data, item, skipped);
   if (schema === 'wrap-model') CourseObservations.renderWrap(ui.result, rows, data, skipped);
+  if (schema === 'contexts') CourseObservations.renderContexts(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'ready-model') CourseObservations.renderReadyModel(ui.result, rows, data, item, skipped);
+  if (schema === 'kernel-selection') CourseObservations.renderKernelSelection(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'queue') CourseObservations.renderQueue(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
     if (model) {
       ui.result.append(element('p',
-        'These are original C model records in capture order. Logical slots follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
+        'These are original C model records in capture order. '+(schema === 'ready-model' ? 'Decision indices' : 'Logical slots')+' follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
         'hint'));
     } else {
       ui.result.append(element('p',
@@ -806,7 +815,7 @@ function render(data, source, scenario, localSourceHash) {
     wrap.setAttribute('aria-label', 'Scrollable event trace');
     const table = element('table', '');
     table.id = 'trace-table';
-    table.append(element('caption', 'Recorded events in capture order; ' + (model ? 'logical slots' : 'emulated ticks') + ' when available.'));
+    table.append(element('caption', 'Recorded events in capture order; ' + (schema === 'ready-model' ? 'logical decision indices' : model ? 'logical slots' : 'emulated ticks') + ' when available.'));
     const header = element('thead', '');
     const headerRow = element('tr', '');
     for (const title of ['#', 'Event', 'Time', 'Recorded fields']) {
@@ -828,7 +837,7 @@ function render(data, source, scenario, localSourceHash) {
     ui.result.append(element('p', 'Scroll the table horizontally to see every column.', 'hint'), wrap);
   }
   const details = element('details', '');
-  details.append(element('summary', 'Run identity and elapsed browser timings'), detailList(data, localSourceHash));
+  details.append(element('summary', 'Run identity and elapsed browser timings'), detailList(data, localSourceHash, item));
   ui.result.append(details);
   const raw = element('details', '');
   raw.append(element('summary', 'Raw worker result'), element('pre', JSON.stringify(data, null, 2)));
@@ -844,6 +853,7 @@ function render(data, source, scenario, localSourceHash) {
       profileId: data.profileId,
       profileConfigSHA256: data.configHash,
       timeDomain: data.timeDomain,
+      ...(schema === 'ready-model' ? {observationDomain:READY_DECISION_DOMAIN} : {}),
       scenario,
       submittedSource: source,
       submittedSourceSha256: data.sourceHash || localSourceHash,

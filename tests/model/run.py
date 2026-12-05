@@ -91,3 +91,41 @@ with tempfile.TemporaryDirectory(prefix="freertos-wrap-model-") as directory:
                      f"naive={naive_first} safe={wait}\n")
         assert result.stdout == expected, repr(result.stdout)
         print(result.stdout, end="")
+
+# Standalone ready-list C model: independent ranking by priority and circular
+# distance from the last selection in that bucket, not a kernel or tick claim.
+with tempfile.TemporaryDirectory(prefix="freertos-ready-model-") as directory:
+    temp = Path(directory)
+    ready_source = (ROOT / "content/chapters/06/ready-list-model.c").read_text(encoding="utf-8")
+    for priorities in [(2, 2, 3), (2, 2, 1), (2, 3, 3), (3, 1, 2), (1, 1, 1), (1, 3, 2)]:
+        source = ready_source
+        for label, priority in zip("ABH", priorities):
+            source = define(source, label + "_PRIORITY", priority)
+        (temp / "model.c").write_text(source, encoding="utf-8")
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-Dmain=model_main",
+             "-I", HEADER, "-c", temp / "model.c", "-o", temp / "model.o"])
+        run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+             ORACLE.with_name("ready-reference.c"), temp / "model.o", "-o", temp / "check"])
+        result = subprocess.run([str(temp / "check"), *map(str, priorities)], text=True,
+                                check=True, timeout=15, capture_output=True)
+        names = ("Idle", "A", "B", "H")
+        expected = ("Concept model (logical decisions, not kernel ticks)\n"
+                    f"Priorities: A {priorities[0]}, B {priorities[1]}, H {priorities[2]}\n")
+        last = {p: 3 for p in range(1, 4)}
+        for d, mask in enumerate((3, 3, 7, 2, 3, 0)):
+            eligible = [tag for tag in (1, 2, 3) if mask & (1 << (tag-1))]
+            expected += f"Decision {d} ready buckets:"
+            for p in (3, 2, 1):
+                bucket = [names[tag] for tag in eligible if priorities[tag-1] == p]
+                expected += f" p{p}: " + (" ".join(bucket) if bucket else "empty")
+            expected += "\n"
+            if eligible:
+                winner = min(eligible, key=lambda t: (-priorities[t-1], (t-last[priorities[t-1]]-1) % 3))
+                p = priorities[winner-1]
+                last[p] = winner
+                expected += f"Decision {d} selected: {names[winner]} p{p}; next scan starts {names[winner % 3+1]}\n"
+            else:
+                expected += f"Decision {d} selected: Idle p0; no worker ready\n"
+        expected += f"PASS: native independent ready-list model A={priorities[0]} B={priorities[1]} H={priorities[2]}\n"
+        assert result.stdout == expected, repr(result.stdout)
+        print(result.stdout, end="")

@@ -1,0 +1,192 @@
+{
+  "chapter": 6,
+  "title": "Execution contexts and kernel internals",
+  "provenance": "Original FreeRTOS Lab execution-context examples, C ready-list teaching model, explanations and assessments. The source walkthroughs describe the actual pinned FreeRTOS Kernel V11.2.0 browser RV32 port, not live stack/register inspection or physical board measurements. Pinned source references: https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L370-L376 (TCB); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V/portContext.h#L69-L188 (save and restore); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V/portASM.S#L329-L380 (trap handling); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L194-L209 (generic ready selection); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L280-L290 (ready insertion); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L8579-L8640 (delayed insertion); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L4806-L4822 (tick wakeup); https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L5162-L5173 (selection hook).",
+  "lessons": [
+    {
+      "id": "nested-calls-and-context",
+      "title": "Pause inside a nested function call",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "task-entry-and-parameters",
+        "scheduling-time-milestone"
+      ],
+      "objectives": [
+        "Predict the values a nested helper will use before and after a task blocks; verify both tasks resume their own suspended call chains.",
+        "Distinguish source-level function return and actual kernel task selection using actual application checkpoints and switch-in hooks.",
+        "Identify the saved execution context, task control block and source-level save/restore path of the browser RV32 port without claiming live register or stack measurements."
+      ],
+      "context": "Two computations use the same nested helper, but each has its own arguments and delay. The helper pauses before returning its result. Does FreeRTOS restart that task or continue the interrupted computation? Unlike a superloop that must explicitly preserve unfinished state, a task can suspend execution during an ordinary C function call. We will run actual FreeRTOS, record values and resume ticks, and relate them to the pinned RV32 context-switch source. The record arrays are only logs; they are not the saved execution context.",
+      "definitions": [
+        {
+          "term": "Automatic variable",
+          "meaning": "A local C variable whose lifetime belongs to its function invocation (not a persistent static or global object). Two simultaneous calls can have distinct values."
+        },
+        {
+          "term": "Call chain and stack frame",
+          "meaning": "A call chain is the sequence of active function calls. A stack frame is storage a compiler may allocate for a call, such as saved return information and local data. Not every local needs its own stack slot; the compiler can use registers or optimise it."
+        },
+        {
+          "term": "Execution context",
+          "meaning": "The machine state needed for execution to resume, including the instruction location, register state and task stack."
+        },
+        {
+          "term": "Register, PC, SP and return address",
+          "meaning": "Registers are small CPU storage locations; the program counter (PC) specifies an instruction location, stack pointer (SP) tracks the stack position, and a function return address tells control where to continue after that call."
+        },
+        {
+          "term": "Task control block (TCB)",
+          "meaning": "An internal kernel record for a task, including a pointer to its saved stack context. Here application code uses task handles through the API, not private TCB fields."
+        },
+        {
+          "term": "Context switch",
+          "meaning": "The kernel selects a task and the port preserves/restores the execution state needed to run it. This is distinct from a normal C call and return."
+        }
+      ],
+      "source": "nested-calls.c",
+      "scenario": "ch6-nested-calls-and-context",
+      "events": "contexts",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "Reporter"
+      },
+      "prediction": "Keep the default browser setup. In calculate, outer is base + 5. The helper pause_and_adjust doubles outer to obtain its scratch value, delays, then returns scratch + 1. calculate adds outer to that result. With A_BASE 10 and B_BASE 100, predict each nested scratch value and final result. Compare A_DELAY_TICKS 3 with B_DELAY_TICKS 1. Which return do you expect first, even though A has higher priority?",
+      "run": "Follow the calls worker → calculate → pause_and_adjust → vTaskDelay. Each worker records its own automatic values and the actual tick before delay and after resumption. The reporter waits six ticks, verifies both computations finished, seals the timed capture and prints their records. Build & run, wait for Completed, then read Console. The reporter prints A and then B for readability, not in chronological execution order.",
+      "inspect": "Read each outer local, nested before delay, nested after delay, and returned result line. Compare the before/after scratch values within each task and compare returned-result ticks between tasks. Open Trace, timeline and metrics for the ordered checkpoints and actual kernel selection records; look for A entering the helper, B running when A blocks, B resuming, then A resuming. Check that the record values come from executing C, not a drawing of imagined register contents.",
+      "edit": "Change only #define B_BASE 100 to #define B_BASE 40. Predict B’s new outer, scratch and return values and whether the delay order changes. Build & run and compare Console. A should retain its original arithmetic; B should show its own newly computed values.",
+      "interpret": "In the starter A and B both enter the helper at observed tick 0. A has outer 15 and scratch 30; B has outer 105 and scratch 210. B returns 316 at tick 1, before A returns 46 at tick 3. The edited B has outer 45 and scratch 90, so returns 136; the requested delays are unchanged. This verifies C-level continuation, not exact stack frame size, live register values or CPU use. Source walkthrough for the selected browser RV32 port (not live instrumentation; open pinned references below). A trap transfers control to a privileged CPU handler: a synchronous exception arises from the instruction being executed, whereas an asynchronous interrupt comes from an event such as a timer. The names x1 and x5–x31 are RV32 machine registers; mstatus is machine status, mepc holds the return program counter, and mret returns from a machine-mode trap, not an ordinary C function. At the pinned tasks.c lines 370–376 the TCB starts with pxTopOfStack. In portable/GCC/RISC-V/portContext.h lines 69–115, portcontextSAVE_CONTEXT_INTERNAL reserves stack space; saves x1 and x5–x31 for full RV32, the critical nesting state and mstatus (machine status); and stores SP in the first TCB member. In portASM.S lines 331–348 the trap handler reads mepc (machine exception program counter), saves the appropriate resume address and switches to an interrupt-service stack; this path advances the synchronous exception return address by four bytes and keeps the asynchronous interrupt return address unchanged. After kernel selection, portcontextRESTORE_CONTEXT (portContext.h lines 137–188) loads the selected task’s saved SP, restores mepc, status and registers, and executes mret to resume. The kernel selection hooks do not expose those register contents. The optional board firmware uses its own fixed target configuration and port; no board frame layout or physical task-switch timing is measured.",
+      "exercise": "Keep B_BASE 40 and change #define A_DELAY_TICKS 3 to #define A_DELAY_TICKS 2. Predict the tick and value at A’s return; predict whether B changes. Build & run. Explain why changing a delay changes when a call finishes without changing its arithmetic.",
+      "hint": "The `scratch` declaration is inside the helper, not in the global record array. The record copies scratch before and after the wait; the helper reads the automatic scratch on resumption. Calculate the result from each task’s own outer and scratch values.",
+      "assessment": {
+        "prompt": "If a task blocks in pause_and_adjust, why does the later return of calculate not imply that worker restarted? Which observed evidence supports continuation, and which pinned source components explain how the RV32 port can resume? Does this experiment reveal where every local is stored?",
+        "answer": "The task continues after vTaskDelay with the same nested automatic scratch value and then returns through the active C call chain, producing the result from its own outer value. The chronological checkpoints and kernel selection hooks support this without showing live registers. The kernel TCB provides the saved SP; the RV32 save/restore macros preserve and restore machine state while the kernel chooses the eligible task. A compiler may use registers, stack slots or optimisation, so these C observations do not reveal exact frame layout."
+      },
+      "transfer": "Reset to starter and change only #define B_DELAY_TICKS 1 to #define B_DELAY_TICKS 4. Predict which call chain returns first and whether B’s arithmetic changes. Build & run; compare actual return ticks. Describe how a real computation can wait inside a helper without manually storing every intermediate value in a superloop. Keep delays positive and below CAPTURE_TICKS; do not infer hardware latency."
+    },
+    {
+      "id": "ready-list-model",
+      "title": "Construct a tiny ready-list selector",
+      "minutes": 10,
+      "mode": "concept-model",
+      "profiles": [
+        "concept-model"
+      ],
+      "prerequisites": [
+        "nested-calls-and-context",
+        "equal-priority-time-slicing"
+      ],
+      "objectives": [
+        "Predict the highest nonempty priority bucket and the selected tag on each scripted model decision.",
+        "Use the per-priority cyclic cursor to explain tie selection and how changed readiness or priority changes the result.",
+        "Separate this bounded C model’s decisions from actual FreeRTOS list implementation, task execution, context switching and time."
+      ],
+      "context": "An eligible-task priority tells us which priority group is preferred but not which equally ranked member will be selected next. Here we construct a tiny C selector to see why an ordered sequence and a cursor help. A, B and H are three model tags, not real running tasks. A script changes membership before six decisions; choose scans from highest to lowest priority and uses a separate cyclic scan cursor for each group. There are no FreeRTOS APIs or task context switches in this program. A decision is a logical index, not a tick.",
+      "definitions": [
+        {
+          "term": "Priority bucket",
+          "meaning": "A group of model tags with the same priority; only currently ready tags are considered when selecting."
+        },
+        {
+          "term": "Ready mask",
+          "meaning": "An integer whose bits represent the model’s current eligibility: bit 0 for A, bit 1 for B and bit 2 for H."
+        },
+        {
+          "term": "Cursor",
+          "meaning": "The next starting position for the cyclic A,B,H scan at a given priority. The search skips tags that are ineligible or have another priority. The cursor is not a guarantee of the next selected tag."
+        },
+        {
+          "term": "Decision index",
+          "meaning": "One scripted model selection numbered 0–5. It does not represent a tick, elapsed time or CPU instruction."
+        },
+        {
+          "term": "Fallback Idle",
+          "meaning": "A model tag chosen when no worker is eligible. Unlike an actual FreeRTOS idle task, this model does not execute an idle function."
+        }
+      ],
+      "source": "ready-list-model.c",
+      "scenario": "ch6-ready-list-model",
+      "events": "ready-model",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "H"
+      },
+      "prediction": "Start with A_PRIORITY 2, B_PRIORITY 2 and H_PRIORITY 3. Read the six-decision readiness script in main: A and B are ready initially; H joins at decision 2; A and H leave at 3; A returns at 4; A and B leave at 5. Initial cursors start at A. For each decision write the eligible bucket with highest priority, then predict the tag selected by choose. Remember that only the selected priority’s cursor advances to the next scan start.",
+      "run": "Locate choose. It scans priorities 3, 2 and 1; within each priority it visits at most three model tags in cyclic order, starting at that priority’s cursor. When a ready matching tag is found the cursor moves one position past it. Build & run and read Console; it prints the computed ready buckets and actual selection from this C algorithm at each logical decision.",
+      "inspect": "Read each Decision ready buckets and Decision selected line. Verify the predicted order A, B, H, B, A, Idle. In Trace, timeline and metrics inspect the recorded model membership, choice and next scan start for each decision in order. For example at decision 1 a cursor starting at B chooses B, then points to H; it may skip H on the next scan. These are model records, not kernel hooks or live ready-list contents.",
+      "edit": "Change only #define H_PRIORITY 3 to #define H_PRIORITY 1. Predict the choice at decision 2 when H joins A and B. Build & run. Compare the ready buckets and selected tag at that decision with the starter. Lower-priority readiness alone does not force the group with higher priority to give up selection.",
+      "interpret": "In the starter H is the sole worker at priority 3 on decision 2, so it is selected instead of A or B. If H_PRIORITY is 1, the highest nonempty bucket is priority 2. The priority-2 cursor after B’s decision 1 selection starts at H, which is skipped because H has priority 1, and A is selected. Decision 3 selects B after A and H leave. Decision 4 selects A from the newly eligible priority-2 pair according to the cursor; decision 5 falls back to Idle. This simple model uses a fixed scanned array and script; actual FreeRTOS stores linked lists of kernel task items with their own list traversal and eligibility changes. The model does not execute tasks, advance a clock or save a context.",
+      "exercise": "Reset to starter. Set #define A_PRIORITY 2 to #define A_PRIORITY 1. Predict decisions 0, 1 and 4 based on actual buckets. Build & run and compare. Explain why cursor order cannot override an eligible higher-priority bucket.",
+      "hint": "Choose begins scanning again from priority 3 at every decision. If the bucket is empty it considers the next lower priority. Only the bucket actually chosen has its cursor advanced. A scan starting at H can wrap to A or B.",
+      "assessment": {
+        "prompt": "Why is the highest-priority rule insufficient by itself in the starter’s first two choices? What does an independent cursor achieve? Does this model establish exact FreeRTOS tick-by-tick rotation or list contents?",
+        "answer": "A and B share highest priority 2 at the first two decisions. The cursor specifies where to search and moves past the selected tag, giving the next search a deterministic start. The script controls membership and decision opportunities; it is not a running FreeRTOS kernel and cannot establish actual switch timing or internal list contents."
+      },
+      "transfer": "Reset to starter, change only #define B_PRIORITY 2 to #define B_PRIORITY 3, and predict the six selections. Build & run. At decision 2 both B and H are ready at priority 3; the cursor history determines which one wins the tie. Explain why the resulting order B, B, H, B, B, Idle follows the shown model but is not a universal FreeRTOS trace. The optional Pico 2 firmware executes this same model’s C rules, still without a FreeRTOS kernel."
+    },
+    {
+      "id": "kernel-list-selection",
+      "title": "Connect ready samples to actual kernel selection",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "ready-list-model"
+      ],
+      "objectives": [
+        "Distinguish one observed Ready/Blocked state sample from a real scheduler selection hook and an observed application resumption.",
+        "Predict when actual delayed tasks become eligible, change a delay and use the record sequence to establish observed selection order.",
+        "Explain the pinned kernel path from ready-list insertion and delayed-list removal through priority selection, and distinguish it from the preceding C model."
+      ],
+      "context": "The previous lesson selected a model tag from scripted readiness. Now the actual kernel maintains eligibility while real workers wait. A (priority 3) delays three ticks and B (priority 2) delays five ticks. A higher-priority reporter (priority 4) records actual kernel state samples at selected ticks, then briefly blocks so workers can run. The reporter affects this schedule: a worker can be Ready when sampled but not yet executing. Neither the reporter nor the presentation reads private ready or delayed lists. We connect actual records to the selected kernel’s source path.",
+      "definitions": [
+        {
+          "term": "Ready task versus Running task",
+          "meaning": "A Ready task is eligible but not executing; Running is the API’s state for the currently executing task. Internally the running task also remains on its eligible ready list."
+        },
+        {
+          "term": "Delayed list",
+          "meaning": "A kernel-maintained ordered structure used for blocked tasks waiting for a finite tick delay; tasks rejoin the appropriate ready list on expiry."
+        },
+        {
+          "term": "State sample",
+          "meaning": "A result from a particular eTaskGetState call. It describes one observation and cannot establish every state transition between samples."
+        },
+        {
+          "term": "Selection hook",
+          "meaning": "An actual kernel trace hook that records which task is selected. A selection can choose the same task again; this hook alone is not a register-save observation."
+        }
+      ],
+      "source": "kernel-list-selection.c",
+      "scenario": "ch6-kernel-list-selection",
+      "events": "kernel-selection",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "Reporter"
+      },
+      "prediction": "With A_DELAY 3 and B_DELAY 5, predict A and B’s sampled states at the reporter’s planned offsets 0, 1, 3, 4 and 5. Predict the tick at each worker’s actual resumption. At the first sample, Reporter is the highest-priority application task and the two workers have not yet called their delays. At offsets 3 and 5 Reporter intentionally observes before it allows each newly ready worker to execute.",
+      "run": "Locate worker: record the tick just before calling vTaskDelay, record again once it returns, then park using a long delay. The reporter samples each worker with eTaskGetState, waits to the next planned tick, and seals after both workers have finished. Build & run. Read Console’s actual sampled states and ticks and each worker’s call/resumed line. The grouped report is printed after the capture; it does not imply the printed order is execution order.",
+      "inspect": "Find A’s Ready sample at tick 3 and its later return from delay at tick 3; at sample tick 4 A has parked and is Blocked. Find B’s Ready sample and later resumption at tick 5. Open Trace, timeline and metrics. Follow records in capture order: state samples from Reporter, real selection hooks, then worker’s before-delay or resumption checkpoints. Do not treat samples as continuous snapshots of the internal lists, or assume a same-tick sample happened after a same-tick resumption.",
+      "edit": "Change only #define A_DELAY 3 to #define A_DELAY 4. Predict A’s sampled states at tick 3 and 4 and its resumption tick. Build & run and compare the actual records. B’s requested delay is unchanged.",
+      "interpret": "The starter samples both workers Ready at tick 0 and Blocked at tick 1. At tick 3 A is Ready while B is Blocked; Reporter blocks, A is selected and returns from delay at tick 3, then parks. Both are sampled Blocked at tick 4. At tick 5 B is Ready before Reporter blocks and B resumes. With A_DELAY 4, A is instead Blocked at sample 3 and Ready at sample 4, then resumes at tick 4. Source walkthrough for this pinned browser setup: tasks.c lines 280–290 show prvAddTaskToReadyList inserting the task’s state item at the end of the ready list indexed by priority. prvAddCurrentTaskToDelayedList (lines 8579–8640) removes the current task from its ready list and inserts it by wake tick into a delayed list (or overflow list as appropriate). On tick expiry, lines 4806–4822 remove the blocked item and add the task back to readiness. With configUSE_PORT_OPTIMISED_TASK_SELECTION = 0 and one core, taskSELECT_HIGHEST_PRIORITY_TASK (lines 194–209) scans down from uxTopReadyPriority to a nonempty list, then listGET_OWNER_OF_NEXT_ENTRY selects the next owner in that list. vTaskSwitchContext (lines 5162–5173) then calls traceTASK_SWITCHED_IN. Those hooks establish actual selections, not raw list contents or exact register changes. The model in the previous lesson used a fixed scanned array and explicit decisions instead of the real lists and timing mechanism. The board builds use their own fixed profile and extra SDK context; no physical tick schedule is guaranteed.",
+      "exercise": "Reset to starter, then set #define A_DELAY 3 to #define A_DELAY 2. Predict the actual resumption tick and whether Reporter will necessarily sample A in Ready state before A resumes. Build & run. Use the real selection and checkpoint order to identify what happened between sampled ticks 1 and 3.",
+      "hint": "A task may become Ready and execute between two samples. eTaskGetState is not an event history. Compare the state observations, actual kernel selection hook sequence, and worker resumption checkpoints separately.",
+      "assessment": {
+        "prompt": "Why can Reporter observe A as Ready and still be executing itself? Trace the kernel path that makes an expired delayed task eligible and selects the highest ready priority. Does a selection hook guarantee a different task or a particular register value?",
+        "answer": "Reporter has higher application priority and samples before blocking. The tick path removes expired blocked items and puts them into the appropriate ready list; the configured generic selection inspects the highest nonempty ready list and chooses its next owner. Actual execution can start after Reporter yields via delay; the hook reports a selection, possibly a re-selection, not a live register snapshot."
+      },
+      "transfer": "Reset to starter and set only #define B_DELAY 5 to #define B_DELAY 3. Predict the sampled states at tick 3 and which worker will be selected first once Reporter blocks. Build & run. Check actual selection and worker resumption order using the raw trace sequence even if the resumption tick is the same. Explain how both can be eligible together while only one task executes on the single-core browser target."
+    }
+  ]
+}
