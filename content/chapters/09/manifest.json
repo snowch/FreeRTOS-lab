@@ -1,0 +1,122 @@
+{
+  "chapter": 9,
+  "title": "Semaphores and mutexes",
+  "provenance": "Original FreeRTOS Lab explanations, experiments, C programs and assessments. API and kernel behavior references FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/semphr.h and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c . Task state and scheduling behavior references tasks.c at the same pin. The experiments use real public semaphore and mutex API results and sampled counts and task states; the immutable kernel hooks record task selection. They are not continuous records of the kernel's internal state or ownership, nor physical timing measurements. The browser uses the fixed preemptive, time-slicing profile on a single emulated CPU. Optional Pico 2 firmware uses its independently fixed board configuration; physical execution and timing remain unverified.",
+  "lessons": [
+    {
+      "id": "binary-semaphore-signal",
+      "title": "Signal an event with a binary semaphore",
+      "goal": "Use a one-token signal between tasks. Move `LAST_GIVE_TICK` from 4 to 7.",
+      "firstRun": "Build & run. Find the rejected third Give and failed third Take in the Console. Move the final signal later to make both succeed.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["single-owner-shared-total", "queue-block-wake-and-timeout"],
+      "objectives": [
+        "Recognize the initial empty semaphore, a successful waiting take, a stored token and a rejected give.",
+        "Use a finite take wait to distinguish success on a signal from failure on timeout.",
+        "Explain why a binary semaphore is a one-token event signal, not a reliable count of all occurrences."
+      ],
+      "context": "Suppose a reader task needs to know that work is available, but the signalling task has no data to send with the alert. A one-token signal can let the reader sleep until notified. In this experiment the higher-priority Receiver waits for the first signal, then deliberately delays until tick 6. The lower-priority Signaller offers three signals. A third, higher-priority Observer asks the kernel for Receiver's state and the semaphore's count at ticks 1, 5 and 7. The tasks are parked after their bounded work and the observer reports the results at tick 10. All tick offsets are planned around the start of this experiment.",
+      "definitions": [
+        {"term": "Binary semaphore", "meaning": "A kernel synchronization object with a maximum count of one. xSemaphoreCreateBinary starts with count zero. This use carries no application data or ownership."},
+        {"term": "Give and take", "meaning": "xSemaphoreGive makes a token available if there is space. xSemaphoreTake consumes one token if available. The giver of a binary signal need not be the taker. Check each return value: pdPASS means the operation succeeded."},
+        {"term": "Wait budget", "meaning": "The maximum number of kernel ticks the taker asks to wait if the semaphore is empty. Wait zero does not block; a positive wait can block and eventually return failure. A task made Ready may not execute immediately."},
+        {"term": "Sampled count", "meaning": "uxSemaphoreGetCount reads the number of available tokens at the time of that query, not the count at the instant the giving or taking operation happened."}
+      ],
+      "source": "binary-semaphore-signal.c",
+      "scenario": "ch9-binary-semaphore-signal",
+      "events": "synchronization",
+      "taskLabels": {"1": "Receiver", "2": "Signaller", "3": "Observer", "0": "Idle"},
+      "prediction": "Start with LAST_GIVE_TICK = 4 and LAST_TAKE_WAIT = 2. Receiver first waits up to four ticks starting at 0. Signaller gives at 2, 3 and 4. Receiver deliberately waits until 6 after its first take. At which give is there already a stored token? Will the third take get a signal or time out?",
+      "run": "Build & run with the starter. The helper semaphore_call invokes the actual xSemaphoreGive or xSemaphoreTake, saves the return status, then reads the count. Receiver attempts all three takes; Signaller attempts all three gives. The Observer seals the capture before printing their saved results. Read the Console first.",
+      "inspect": "Compare the initial and final counts; the call, return and elapsed ticks for Take 1 and Take 3; and the statuses of Give 2 and Give 3. At tick 1 the Observer sees Receiver blocked in the first take. At tick 5 Receiver is blocked in its ordinary task delay, not waiting on a semaphore. At tick 7 it is waiting in the third take in the starter. In the optional Trace, timeline and metrics, compare actual return checkpoints with discrete state and count samples. These state queries alone cannot tell why a task is Blocked.",
+      "edit": "Change only #define LAST_GIVE_TICK 4 to #define LAST_GIVE_TICK 7. Build & run again. Compare Give 3's status, Take 3's return tick, and totals of accepted and successfully taken signals.",
+      "interpret": "In the starter Give 1 at tick 2 allows Take 1 to finish then. Because Receiver can run before the giver returns, the giver's later count can already be zero. Give 2 at tick 3 stores one token. Give 3 at tick 4 fails because that token remains pending. Take 2 consumes it at tick 6, then Take 3 waits for another token but fails at tick 8. In the edited run the third give occurs at 7, after Take 2 made room and Take 3 began waiting. The third take then succeeds at 7. Both runs finish with zero available tokens: two accepted gives and two successful takes in the starter, three of each after the edit. Distinguish the count sample from the instant of signalling. These are results of the actual kernel on the fixed browser profile; physical Pico 2 timing is not verified.",
+      "exercise": "Reset to starter. Change LAST_GIVE_TICK to 5. Predict the status of Give 3 and return tick of Take 3, then run. Explain why waiting one extra tick before the give is insufficient.",
+      "hint": "Look at Receiver's ordinary delay. Until tick 6 it cannot consume the token stored by Give 2. An accepted signal need not be acted on immediately.",
+      "assessment": {
+        "prompt": "A binary semaphore has one available token and another event occurs before the token is consumed. Can a successful take later establish that two events occurred? Must the signalling task take the semaphore first?",
+        "answer": "No. A second give fails if the token is already present; one take cannot recover the number of events. This signal has no mutex-like owner, so a different signalling task can give it without first taking it."
+      },
+      "transfer": "Reset to starter and set LAST_TAKE_WAIT to 1 instead of 2. Run; the third take has a shorter failure wait. Imagine a display whose alert means simply 'something changed', and a counter that must record every arrival. Which could tolerate a single pending binary signal? For the counter, choose a bounded count or a queue and handle its full condition; neither has infinite capacity."
+    },
+    {
+      "id": "counting-semaphore-permits",
+      "title": "Share a limited number of permits",
+      "goal": "Use a counting semaphore to limit concurrent resource use. Increase `TAKE_WAIT_TICKS` from 3 to 5.",
+      "firstRun": "Build & run. See which workers obtained a permit and whether every used permit was returned.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["binary-semaphore-signal"],
+      "objectives": [
+        "Interpret a counting semaphore initialized to the full permit capacity and observe actual take and give results.",
+        "Show how changing the wait budget alters whether a worker obtains a permit, without returning a permit after failed acquisition.",
+        "Distinguish the number of available permits from the identity of any physical resource or a guarantee of task fairness."
+      ],
+      "context": "A service can handle at most two outstanding jobs. A third requester must wait or leave with a timeout. Here a permit represents authorization to start simulated service, not a handle to an actual device. Three independent tasks A, B and C request permits at the start; priority makes A run first, then B and C. A simulates service for four ticks, B for six, and C for two if it acquires a permit. An Observer samples C's task state and the available count at ticks 1 and 5, then reports at 12 when all three workers have finished their attempts and parked.",
+      "definitions": [
+        {"term": "Counting semaphore", "meaning": "A synchronization object with a maximum count and chosen initial count. Here xSemaphoreCreateCounting creates a count of POOL_CAPACITY, with maximum POOL_CAPACITY."},
+        {"term": "Permit", "meaning": "A token representing permission to occupy one of a limited number of resources. A successful take reduces the available count; the corresponding give returns a permit. A failed take grants no permission."},
+        {"term": "Capacity", "meaning": "The maximum available permits, not a list of resource identifiers. The semaphore will reject a give when the count is already at maximum."},
+        {"term": "Resource identity", "meaning": "Which particular buffer, connection or other object is in use. A semaphore provides no such identifier; a queue of handles or another safe allocation protocol can track actual objects."}
+      ],
+      "source": "counting-semaphore-permits.c",
+      "scenario": "ch9-counting-semaphore-permits",
+      "events": "synchronization",
+      "taskLabels": {"1": "A", "2": "B", "3": "C", "4": "Observer", "0": "Idle"},
+      "prediction": "Start with POOL_CAPACITY = 2, TAKE_WAIT_TICKS = 3, SERVICE_A = 4, SERVICE_B = 6 and SERVICE_C = 2. Which two workers get permits immediately? When does a permit first become available again? Can C wait that long?",
+      "run": "Build & run. In worker, find the if statement around semaphore_call. Its take invokes the real xSemaphoreTake and tests pdPASS; only the successful branch delays for simulated service and gives the permit back. The application stores actual operation return status and sampled available count, then the Observer prints them once the experiment is finished.",
+      "inspect": "Check Permit capacity and Final available permits. Find A Take, B Take, C Take and the Give lines. At tick 1 C is Blocked and available permits are zero. At tick 5 it is Blocked in a different part of the program: parked after timeout in the starter, delaying for service after the named edit. Compare C's elapsed wait and whether a C Give line exists; task state alone does not reveal which operation it is waiting on. In the optional Trace, timeline and metrics, inspect the take/give returns and available count samples. A count of zero means no permits were available at that sample; it does not identify which resources are in use.",
+      "edit": "Change only #define TAKE_WAIT_TICKS 3 to #define TAKE_WAIT_TICKS 5. Build & run again. Compare C Take's result and return tick, the new C Give line, Workers served and Final available permits.",
+      "interpret": "A and B acquire the two permits at tick 0. C's wait budget of three ticks expires at tick 3, before A gives at 4. C therefore does no service and does not give. A and B return their permits at 4 and 6, restoring count 2. With a five-tick budget C takes the released permit at 4 and finishes its two-tick service at 6. All three are served without increasing capacity, and both runs finish with two available permits. Availability samples occur after API returns or at Observer checkpoints, not continuously. A counting semaphore does not guarantee that every requester succeeds or is treated in arrival order; scheduling and bounded waits still matter. This is actual execution with the fixed browser profile, not a measurement of Pico 2 service duration.",
+      "exercise": "Reset to starter. Shorten SERVICE_A from 4 to 2. Without changing the wait budget, predict C Take's return tick and C Give's call tick. Run to check and explain how earlier permit return enables C to complete.",
+      "hint": "C's waiting budget starts at its own take call. C can start service only after a successful take, then its own two-tick service determines when it gives.",
+      "assessment": {
+        "prompt": "What initial count would you choose for a pool of three idle resources? What if you use the same maximum to track new arrivals and none have occurred? What should a worker do after its take times out?",
+        "answer": "Start at three for three available permits and zero for an empty arrival count. A worker that did not acquire a permit must not use a resource or return a permit as if it had acquired one. It can report failure, retry under an appropriate policy, or do other work."
+      },
+      "transfer": "Reset to starter and change POOL_CAPACITY from 2 to 3. Predict the wait elapsed for C Take and final available count. Run and compare with the longer-wait edit. If these were distinct buffers rather than simulated service slots, what additional structure would let each worker know which buffer it acquired? Revisit the Chapter 7 queue of handles."
+    },
+    {
+      "id": "mutex-ownership-and-timeout",
+      "title": "Protect shared data with an owned mutex",
+      "goal": "Use a mutex (an owned lock) around a shared update. Increase `B_WAIT_TICKS` from 2 to 5.",
+      "firstRun": "Build & run. Find the final count and checksum, then allow the second task enough time to acquire the lock.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["counting-semaphore-permits", "protect-shared-update"],
+      "objectives": [
+        "Trace a successful mutex acquisition, a contending task's timeout or wake-up, and release by the acquiring task.",
+        "Show that protected updates preserve a two-field invariant, with no protected access or release after a failed take.",
+        "Distinguish a mutex's ownership contract from a signal semaphore or permit count and identify the cost of long owning intervals."
+      ],
+      "context": "Two tasks update a shared record with a count and a checksum. Each completed update must leave checksum equal to twice count. Task A has higher priority than B, starts first and deliberately holds an ordinary mutex through a short diagnostic delay while its update is incomplete. B starts its attempt at tick 1. An Observer checks B's state and the mutex's availability at tick 2 without reading the protected data. At tick 10 it reports the final record after both workers have finished and parked. This intentionally stretched owning interval is for demonstrating contention only; it is not recommended for arbitrary slow I/O. No priority inversion is demonstrated: A has higher priority than B and there is no medium-priority competitor.",
+      "definitions": [
+        {"term": "Mutex", "meaning": "A mutual exclusion lock (only one task may own it at a time), initially available when created with xSemaphoreCreateMutex. A successful taker becomes its owner and that same task must give it back. This is an ordinary nonrecursive mutex: do not take it again while already owning it."},
+        {"term": "Protected data", "meaning": "Shared data accessed only according to a protection protocol. Here the worker must own the mutex before reading or updating either field, and the reporter reads only after both workers are finished."},
+        {"term": "Invariant", "meaning": "A condition that must hold at the completed update boundary. Here checksum must equal two times count when the next owner can access the record. It can temporarily be false inside an exclusively owned update."},
+        {"term": "Contention", "meaning": "A task attempting to take a mutex that another task owns. A positive wait can block the contender while the owner does its work. A timeout does not grant ownership."},
+        {"term": "Availability sample", "meaning": "uxSemaphoreGetCount reads the current 0-or-1 mutex availability. It is not a query identifying the owning task."}
+      ],
+      "source": "mutex-ownership-and-timeout.c",
+      "scenario": "ch9-mutex-ownership-and-timeout",
+      "events": "synchronization",
+      "taskLabels": {"1": "A", "2": "B", "3": "Observer", "0": "Idle"},
+      "prediction": "Start with A_HOLD_TICKS = 4 and B_WAIT_TICKS = 2. A takes the mutex at tick 0 and deliberately delays before finishing its record update. B attempts a take at tick 1. Will B finish waiting before A gives? If only A completes its update of +2 to the initial count of zero, what are count and checksum?",
+      "run": "Build & run. In owner and contender, find the successful mutex takes and the call to owned_update. That function checks the record, adds to count, completes the checksum and gives the same mutex before returning. B's call is conditional; on timeout it neither accesses protected data nor releases the mutex. Observer prints the actual outcomes after both tasks finish.",
+      "inspect": "Read B Take's call, return and elapsed ticks and status. Look for the absence of B Give in the failed run and compare A's owned before and owned before release checkpoints. Check Successful acquisitions, Final record and Final mutex availability. In the optional Trace, timeline and metrics, look at actual API call/return and record snapshots taken during ownership. A sampled availability of zero does not by itself identify the owner; these checkpoints are not a continuous ownership trace.",
+      "edit": "Change only #define B_WAIT_TICKS 2 to #define B_WAIT_TICKS 5. Build & run. Check B Take's return and the newly recorded B owned before and B Give lines. Compare the final count and checksum with the starter.",
+      "interpret": "A holds the mutex from its successful take at 0 through its update and delay, then gives at 4. In the starter B's two-tick wait expires at 3. B never reaches owned_update, so the final count is 2 and checksum 4. With a five-tick wait B acquires at 4 after A releases. It sees count 2/checksum 4, adds 3 and completes its own checksum, then releases; the final count is 5 and checksum 10. Both runs finish with availability 1. Each completed acquisition has a release by the same task. Unlike signal and permit semaphores, FreeRTOS ordinary mutexes support priority inheritance (temporarily raising the owner's effective scheduling priority when needed); Chapter 10 investigates the mechanism and the distinction between effective and base priority. This experiment is about ownership and waiting, not that mechanism. Its actual browser results use emulated ticks, not physical Pico 2 timing.",
+      "exercise": "Reset to starter. Change A_HOLD_TICKS from 4 to 2. Predict whether B now obtains the mutex with its original two-tick wait. Build & run and check B's before snapshot and final record. Explain why shortening A's owning interval can help another task.",
+      "hint": "B's waiting budget begins at tick 1, not tick 0. A must finish both fields before giving back the mutex; B should not inspect either field before a successful take.",
+      "assessment": {
+        "prompt": "Why should a task not give an ordinary mutex just to signal another task, and why isn't masking interrupts a replacement for the waitable mutex in this experiment?",
+        "answer": "A mutex has an owner; the successful taker must release it to preserve mutual exclusion. A different task can give a binary signal because its contract is different. A bounded mutex wait allows task scheduling while contending. A critical section that masks scheduling-related interrupts cannot be used to wait through this delayed service, and should be kept short and nonblocking."
+      },
+      "transfer": "Reset to starter. Set A_HOLD_TICKS to 2 and change B_INCREMENT from 3 to 4. Run and check the new count 6/checksum 12. If a real update involved slow input, sketch a design that computes the input locally before taking the mutex only to commit the shared update. Alternatively send update requests to the single-owner task from Chapter 8. Explain which work can move outside the owning interval and why."
+    }
+  ]
+}
