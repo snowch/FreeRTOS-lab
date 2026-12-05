@@ -5,7 +5,7 @@
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
-  'status', 'result', 'retry', 'download-source', 'download-bundle',
+  'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
   'scenario-description', 'config-files'
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
@@ -85,14 +85,20 @@ function controls(running = false) {
   ui['restore-draft'].disabled = !ready;
 }
 
-function cancel(message, placeholder = 'No current result. Build and run the program to observe its events.') {
+function setStatus(message) {
+  ui.status.textContent = message;
+  ui['results-status'].textContent = message;
+}
+
+function cancel(message, placeholder = 'No current result. Build and run the program to observe its events.', showDetails = false) {
   runId++;
   if (worker) worker.terminate();
   worker = undefined;
   clearTimeout(deadline);
   deadline = undefined;
   window.output = null;
-  ui.status.textContent = message;
+  setStatus(message);
+  ui['inspect-results'].hidden = !showDetails;
   ui.result.replaceChildren(element('p', placeholder, 'empty'));
   controls();
 }
@@ -181,6 +187,7 @@ async function load() {
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
     ui.result.append(element('p', String(error), 'result-note error'));
+    ui['inspect-results'].hidden = false;
     ui.retry.hidden = false;
   }
 }
@@ -292,6 +299,9 @@ function render(data, source, scenario, localSourceHash) {
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
     ui.result.append(element('p',
+      'TCB means task control block, the kernel record for a task; the hexadecimal value is its address. Effective priority is the priority currently used by the scheduler. Other switch-ins have no sensor/status mapping; they may include the kernel’s idle task, which can run when no application task is ready.',
+      'hint'));
+    ui.result.append(element('p',
       'These rows follow the order recorded by the emulator. A switch-in row comes from a kernel hook; other known tags are application checkpoints under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded.',
       'hint'));
     const wrap = element('div', '', 'table-scroll');
@@ -375,24 +385,24 @@ function run() {
     worker = new Worker(new URL('worker.js?v=' + requestedManifestHash, assetBase), {type: 'module'});
     worker.onerror = event => {
       if (thisRun !== runId) return;
-      cancel('Worker failed', 'The compiler or emulator worker failed: ' + event.message);
+      cancel('Worker failed', 'The compiler or emulator worker failed: ' + event.message, true);
     };
     worker.onmessageerror = () => {
-      if (thisRun === runId) cancel('Worker failed', 'The worker returned an unreadable message.');
+      if (thisRun === runId) cancel('Worker failed', 'The worker returned an unreadable message.', true);
     };
     deadline = setTimeout(() => {
-      if (thisRun === runId) cancel('Time limit exceeded', 'The worker was terminated. No current result remains.');
+      if (thisRun === runId) cancel('Time limit exceeded', 'The worker was terminated. No current result remains.', true);
     }, 30000);
     worker.onmessage = async ({data}) => {
       if (thisRun !== runId || data?.runId !== thisRun) return;
       if (data.protocol !== 1 || !Number.isSafeInteger(data.sequence) || data.sequence < 0) {
-        cancel('Worker protocol mismatch', 'The worker returned an unexpected protocol or invalid sequence. No current result remains.');
+        cancel('Worker protocol mismatch', 'The worker returned an unexpected protocol or invalid sequence. No current result remains.', true);
         return;
       }
       if (data.sequence <= lastSequence) return;
       lastSequence = data.sequence;
       if (data.progress) {
-        ui.status.textContent = 'Compiled ' + data.progress;
+        setStatus('Compiled ' + data.progress);
         return;
       }
       if (!data.done) return;
@@ -403,25 +413,26 @@ function run() {
       if (thisRun !== runId) return;
       if (typeof data.error !== 'string' &&
           (data.sourceHash !== localSourceHash || data.identity?.manifestHash !== requestedManifestHash)) {
-        cancel('Worker identity mismatch', 'The result did not match the submitted source and verified runtime manifest.');
+        cancel('Worker identity mismatch', 'The result did not match the submitted source and verified runtime manifest.', true);
         ui.retry.hidden = false;
         return;
       }
       controls();
       window.output = data;
-      ui.status.textContent = typeof data.error === 'string' ? 'Build/run failed'
+      setStatus(typeof data.error === 'string' ? 'Build/run failed'
         : data.status === 1 ? 'Completed'
         : data.status === 0 ? 'Emulator step bound reached'
-        : 'Emulator failed';
+        : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
       const summary = byId('periodic-summary') || byId('deadline-summary');
       if (data.status === 1 && summary && summary.dataset.successfulCapture !== 'true')
-        ui.status.textContent = 'Capture incomplete';
+        setStatus('Capture incomplete');
+      ui['inspect-results'].hidden = false;
       if (data.errorCode === 'MANIFEST_MISMATCH') ui.retry.hidden = false;
     };
     worker.postMessage({protocol: 1, runId: thisRun, source, scenario, expectedManifestHash: requestedManifestHash});
   } catch (error) {
-    cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error));
+    cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error), true);
   }
 }
 

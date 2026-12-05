@@ -252,3 +252,9 @@ footer p + p { margin-top: .5rem; }
 .timeline-selection label { font-size: .86rem; }
 .timeline-selection select { font-size: .86rem; }
 .selected-records { overflow-wrap: anywhere; }
+/* The live status is beside the Run controls; the result panel mirror is
+   non-live so screen readers hear each status change only once. */
+.run-feedback { min-height: 2rem; margin: -.25rem 0 .5rem; justify-content: flex-start; flex-wrap: wrap; }
+.run-feedback #inspect-results { min-height: 44px; display: inline-flex; align-items: center; font-weight: 650; padding-inline: .25rem; }
+.results-status { font-weight: 700; margin: .65rem 0; }
+#results-heading { scroll-margin-top: 1rem; }

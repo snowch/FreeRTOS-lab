@@ -164,7 +164,7 @@
       table.id = 'deadline-table';
       table.append(el('caption', 'Observed job records, in first-record order.'));
       const thead = el('thead'), header = el('tr');
-      for (const title of ['Job', 'Release tick', 'Due tick', 'Start tick', 'Completion tick', 'Response', 'Outcome']) {
+      for (const title of ['Job', 'Release tick', 'Due tick', 'Start tick', 'Completion tick', 'Response (ticks)', 'Outcome']) {
         const th = el('th', title);
         th.scope = 'col';
         header.append(th);

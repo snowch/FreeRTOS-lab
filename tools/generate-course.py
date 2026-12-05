@@ -235,7 +235,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
     ) or "Basic C; no earlier RTOS lesson"
     objectives = "".join(f"<li>{e(x)}</li>" for x in lesson["objectives"])
     definitions = "".join(f'<dt>{e(x["term"])}</dt><dd>{e(x["meaning"])}</dd>' for x in lesson["definitions"])
-    source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3>{paragraphs(lesson["edit"])}</section>'''
+    source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3><p class="hint">After inspecting the starter results in the results panel, make this change.</p>{paragraphs(lesson["edit"])}</section>'''
     result_guidance = f'''<section class="lesson-step" aria-labelledby="inspect-heading"><h3 id="inspect-heading">What to inspect</h3>{paragraphs(lesson["inspect"])}</section>'''
     config = {"key": "lesson:" + lesson["id"], "scenarios": [{**lesson_item(lesson), "description": lesson["title"]}]}
     previous_link = f'<a href="{prefix}{e(previous["route"])}">← {e(previous["title"])}</a>' if previous else f'<a href="{prefix}">← Course</a>'
