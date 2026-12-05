@@ -83,19 +83,21 @@ async function loaded(page,base,route=''){
     await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller),{},{timeout:20000});
     return page;
 }
-async function directStatus(page){
-    const result=await page.evaluate(async()=>{
+async function directMessage(page,request){
+    const result=await page.evaluate(async request=>{
         const registration=await navigator.serviceWorker.ready;
         const worker=registration.active;
         if(!worker)throw Error('Missing active offline service worker');
         return new Promise((resolve,reject)=>{
             const channel=new MessageChannel();const timer=setTimeout(()=>reject(Error('Offline status timeout')),120000);
             channel.port1.onmessage=({data})=>{if(data.type==='result'){clearTimeout(timer);channel.port1.close();resolve(data);}};
-            worker.postMessage({schema:1,action:'status'},[channel.port2]);
+            worker.postMessage({schema:1,...request},[channel.port2]);
         });
-    });
-    assert.equal(result.schema,1);assert.equal(result.action,'status');assert.equal(result.ok,true,JSON.stringify(result));
-    return result.status;
+    },request);
+    assert.equal(result.schema,1);assert.equal(result.action,request.action);return result;
+}
+async function directStatus(page){
+    const result=await directMessage(page,{action:'status'});assert.equal(result.ok,true,JSON.stringify(result));return result.status;
 }
 async function verifyStored(page,base,manifest){
     // Independently verify each cached file, including the byte count. The UI
@@ -381,6 +383,12 @@ async function primary(browser,base,manifest,server){
         assert.match(await page.locator('#offline-size').textContent(),/[0-9]+(?:\.[0-9]+)?\s*MB/i);
         await page.locator('#offline-details > summary').click();
         const fresh=await directStatus(page);assert.equal(fresh.active,null);assert.equal(fresh.activeReady,false);
+        const expectedManifestSha256=sha(JSON.stringify({...manifest,retainedReleases:[]},null,2)+'\n');
+        for(const invalid of [{expectedBytes:manifest.bytes+1,expectedManifestSha256},{expectedBytes:manifest.bytes,expectedManifestSha256:'0'.repeat(64)}]){
+            const rejected=await directMessage(page,{action:'save',id:manifest.id,...invalid});
+            assert.equal(rejected.ok,false,'Consent bound to actual release size and exact manifest bytes');
+            const unchanged=await directStatus(page);assert.equal(unchanged.active,null);assert.equal(unchanged.activeReady,false);
+        }
         assert(!requests.some(path=>/\.wasm$|\.o$|\/releases\/[a-f0-9]{64}\/chapters\//.test(path)),'First online reading never downloads compiler or full course automatically');
         // Actual keyboard modal behavior, including focus restoration. The
         // close event is queued: wait after the native Escape interaction.
