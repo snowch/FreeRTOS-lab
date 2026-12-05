@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,setTheme,assertPicoKit} from './console.mjs';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,setTheme,assertPicoKit,openDisclosure} from './console.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {inflateRawSync} from 'node:zlib';
@@ -143,9 +143,16 @@ export async function runCourseTests(browser, base) {
         assert(hrefs.includes(local('experiment/')), 'Landing retains experiment link');
         const lessonHrefs = [...new Set(hrefs.filter(href => /^\d+\/[^/]+\/$/.test(href.slice(local('chapters/').length)) && href.startsWith(local('chapters/'))))].sort();
         assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/'))].sort(), 'Exactly eleven implemented lesson routes');
-        // Use actual href (not text) to follow the canonical lesson route.
-        const anchorIndex = hrefs.indexOf(lessonURL('first-run'));
-        await page.locator('a[href]').nth(anchorIndex).click();
+        // Navigate through the actual inline course contents and its first
+        // chapter, not a hidden anchor. Confirm the canonical href before click.
+        await openDisclosure(page,'course-contents');
+        const firstEntry=page.locator('#course-contents [data-course-lesson="first-run"]');
+        const chapter=firstEntry.locator('xpath=ancestor::details[@data-course-chapter]');
+        if(!await chapter.evaluate(e=>e.open)) await chapter.locator(':scope > summary').click();
+        const firstLink=firstEntry.locator('a');
+        assert(await firstLink.isVisible());
+        assert.equal(await firstLink.evaluate(a=>a.href),lessonURL('first-run'));
+        await firstLink.click();
         await ready();
         assert.equal(page.url(), lessonURL('first-run'));
 
