@@ -66,6 +66,7 @@ export async function runConsoleTests(browser, base) {
         assert.equal(await page.locator('#trace-details').evaluate(e=>e.open),false,'Trace is secondary by default');
         assert(await page.locator('#console').isVisible());
         assert(await page.locator('#runner-control').isVisible());
+        assert.equal(await page.locator('#runner-label').innerText(),'Not initialized');
     };
     const set=async source=>{
         await page.locator('#code').fill(source);
@@ -78,6 +79,7 @@ export async function runConsoleTests(browser, base) {
         await page.waitForFunction(()=>window.output!==null,{}, {timeout:35000});
         const result=await page.evaluate(()=>window.output);
         await assertConsole(page,result);
+        assert.equal(await page.locator('#runner-label').innerText(),'Not initialized');
         if(result.identity) assert.equal(result.sourceHash,createHash('sha256').update(source).digest('hex'));
         return result;
     };
@@ -179,11 +181,13 @@ export async function runConsoleTests(browser, base) {
         let timer;
         try {await Promise.race([intercepted,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Compiler request not observed')),10000);})]);}
         finally{clearTimeout(timer);}
+        assert.equal(await page.locator('#runner-label').innerText(),'Building / running');
         await page.locator('#stop').click();
         await page.waitForTimeout(850);
         assert.equal(await page.evaluate(()=>window.output),null);
         await assertConsoleCleared(page);
         assert.match(await page.locator('#status').innerText(),/stopped/i);
+        assert.equal(await page.locator('#runner-label').innerText(),'Not initialized');
         await page.unroute('**/assets/tcc-rv32.wasm');
         output(await run(source),'report after 3 ticks; evidence horizon 1\n');
 
@@ -237,7 +241,13 @@ export async function assertPicoKit(page,base,readZip,draft,profile) {
     const route='assets/pico2-kit.json';
     const response=await page.request.get(new URL(route,base).href);
     assert(response.ok());
-    const kit=await response.json();
+    const kitBytes=await response.body();
+    const manifestResponse=await page.request.get(new URL('assets/manifest.json',base).href);
+    assert(manifestResponse.ok());
+    const manifest=await manifestResponse.json();
+    assert.equal(manifest.assets['pico2-kit.json'].bytes,kitBytes.length);
+    assert.equal(manifest.assets['pico2-kit.json'].sha256,createHash('sha256').update(kitBytes).digest('hex'));
+    const kit=JSON.parse(kitBytes.toString('utf8'));
     assert.equal(kit.schema,1);
     for(const name of ['README.md','build.sh','firmware/pico2/lesson/CMakeLists.txt',
         'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h',
@@ -269,5 +279,18 @@ export async function assertPicoKit(page,base,readZip,draft,profile) {
     page.off('download',onDownload);
     await page.unroute('**/'+route);
     assert.equal(unexpected,0,'Failed kit fetch must not download a stale project');
+    // One same-length byte change in a real valid JSON kit: length alone
+    // cannot detect it. The manifest digest must be checked before export.
+    const badBytes=kitBytes.toString('utf8').replace('README.md','README.MD');
+    assert.equal(Buffer.byteLength(badBytes),kitBytes.length);
+    assert.notEqual(badBytes,kitBytes.toString('utf8'));
+    JSON.parse(badBytes);
+    await page.route('**/'+route,route=>route.fulfill({status:200,contentType:'application/json',body:badBytes}));
+    page.on('download',onDownload);
+    await button.click();
+    await page.waitForFunction(()=>document.querySelector('#hardware-status')?.textContent.includes('integrity check failed'));
+    page.off('download',onDownload);
+    await page.unroute('**/'+route);
+    assert.equal(unexpected,0,'Tampered kit must not download an unverified project');
     await editor.fill(draft);
 }
