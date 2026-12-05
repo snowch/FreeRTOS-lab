@@ -26,7 +26,7 @@
       "definitions": [
         {
           "term": "Shared state",
-          "meaning": "A value that more than one actor can read or modify. Local snapshots are each actor's separate stored values."
+          "meaning": "A value that more than one actor can read or modify. The model's local[] entries are separate logical snapshots for A and B, not the locals of concurrently running tasks."
         },
         {
           "term": "Read/modify/write (RMW)",
@@ -63,7 +63,7 @@
       "edit": "Change only UPDATE_MODE from 0 to 1. Predict the final value. Build & run; compare the two indivisible model actions and Final count. They take place as whole logical actions in the explicit model sequence.",
       "interpret": "The split schedule yields final 1, because B stores from its old snapshot of 0 and overwrites A's completed update. Mode 1 gives final 2, because each modeled increment uses the current value before the next logical action. This is not a real atomic primitive or evidence about specific hardware instructions. Mode 2 instead keeps two private subtotals, each 1, and explicitly aggregates them with START_COUNT: that is a different design, not two competing writes to one shared counter. A volatile qualifier may preserve required source accesses, but does not make an RMW atomic or supply a lock.",
       "exercise": "Reset to starter. Change START_COUNT from 0 to 7. Predict final count in mode 0, then run. Next set UPDATE_MODE to 1 and compare how much larger the count becomes. Try mode 2 and inspect the separate aggregation step.",
-      "hint": "The store adds one to that actor's retained local value, not the current shared value. In private mode the shared count does not change until the aggregator acts.",
+      "hint": "The store adds one to that actor's retained model snapshot in local[], not the current shared value. In private mode the shared count does not change until the aggregator acts.",
       "assessment": {
         "prompt": "Both actors intend one increment. Why does split interleaving give a smaller increase? Does volatile make the entire RMW indivisible? What are two different designs that could preserve the two intended contributions?",
         "answer": "Both split reads can use the same old value, and both stores therefore write the same new value. Volatile does not supply exclusion or an atomic RMW. A qualified exclusion protocol (or a truly supported atomic RMW) can protect the shared update; each actor can also keep its own subtotal and use a separate aggregation protocol."
@@ -73,7 +73,7 @@
     {
       "id": "protect-shared-update",
       "title": "Protect a shared read/modify/write",
-      "goal": "Observe a deliberately stretched shared update under the actual kernel. Change `PROTECT_UPDATE` from 0 to 1.",
+      "goal": "See two tasks lose one counter increment. Change `PROTECT_UPDATE` from 0 to 1 to protect the full read, add and store.",
       "firstRun": "Build & run. Compare Low and High's read/write values and Final count before and after protection.",
       "minutes": 10,
       "mode": "freertos-browser",
@@ -122,10 +122,10 @@
         "3": "Reporter"
       },
       "prediction": "Keep START_COUNT = 0, PROTECT_UPDATE = 0, WORK_ITERATIONS = 3000 and RELEASE_TICKS = 1. Low begins at tick 0 and takes its shared snapshot before its stretched local loop. If High runs before Low stores, which old snapshot will each retain? Predict both writes and the final value.",
-      "run": "Build & run the complete actual FreeRTOS program. Read Low and High's before/after tick samples and read/write values, then Final count. The reporter waits for completion and seals the capture before printf. Follow update: the only work inside the protected region is finite local computation, state/log accesses and the bounded lab_event marker; no task API call (apart from enter/exit), timer wait, allocation or I/O is performed there.",
+      "run": "Build & run the complete actual FreeRTOS program. Read Low and High's before/after tick samples and read/write values, then Final count. The reporter waits for completion and seals the capture before printf. Follow update: the only work inside the protected region is finite local computation, state/log accesses and the bounded lab_event marker; no ordinary task API call, timer wait, allocation, console or peripheral I/O is performed there. The bounded diagnostic lab_event helper emits a memory-mapped record to the emulator; it is deliberately permitted here, unlike ordinary device I/O.",
       "inspect": "Open optional Trace, timeline and metrics. Follow actual kernel switch-in hooks and the ordered read/store marker records. In the starter, High is selected at tick 1 before Low's store record, and both read 0 and write 1. The console confirms the lost update. Compare the order with the protected run after your edit; a tick sample outside a critical region is not a physical interrupt timestamp.",
       "edit": "Change only PROTECT_UPDATE from 0 to 1. Predict whether High can read the counter before Low's protected store. Build & run and compare actual read/write values, the order of records, and Final count.",
-      "interpret": "The qualified unprotected browser starter records Low reading 0, High reading 0 and writing 1 at tick 1, then Low writing 1 from its stale snapshot. It observes only one increment. With protection enabled Low's store establishes count 1 before High's read, so High observes 1 and writes 2. Low's outside after sample can include time spent while High runs after release; do not infer handler latency or an exact interrupt arrival from those samples. The intentionally long local region lets this browser experiment show the ordering contrast and is not production advice. Real critical regions should be as short as practical, with no blocking or slow I/O. Pico 2 uses its separately fixed board port/configuration and physical timing is unverified.",
+      "interpret": "The qualified unprotected browser starter records Low reading 0, High reading 0 and writing 1 at tick 1, then Low writing 1 from its stale snapshot. It observes only one increment. With protection enabled Low's store establishes count 1 before High's read, so High observes 1 and writes 2. Low's outside after sample can include time spent while High runs after release; do not infer handler latency or an exact interrupt arrival from those samples. The intentionally long local region lets this browser experiment show the ordering contrast and is not production advice. Real critical regions should be as short as practical, with no blocking calls, console output or ordinary peripheral I/O. Pico 2 uses its separately fixed board port/configuration and physical timing is unverified.",
       "exercise": "Keep PROTECT_UPDATE = 1 and change START_COUNT from 0 to 7. Predict Low's and High's read/write values and final count. Run and check that both increments are preserved. For comparison reset protection to 0 while keeping START_COUNT = 7 and rerun.",
       "hint": "A task computes the new value from its own retained local. The protection covers the whole read/modify/write, not just the store.",
       "assessment": {
@@ -137,8 +137,8 @@
     {
       "id": "scheduler-lock-vs-interrupts",
       "title": "Suspend scheduling or mask interrupts?",
-      "goal": "Observe what the timer tick hook records while Low holds a region. Change `PROTECTION_MODE` from 0 to 1.",
-      "firstRun": "Build & run. Compare the inside tick hook delta and High checkpoint; inspect the actual record order.",
+      "goal": "Compare the tick hook (a callback during kernel timer activity) in two regions. Change `PROTECTION_MODE` from 0 to 1.",
+      "firstRun": "Build & run. The hook delta is the difference between the two inside samples. Compare it and when High runs.",
       "minutes": 10,
       "mode": "freertos-browser",
       "profiles": [
@@ -188,7 +188,7 @@
       "run": "Build & run mode 0. Read Low's outside before and outside after ticks; then the two tick-hook samples and the delta. The High checkpoint has its own actual tick. The inside raw markers carry hook counts rather than tick values; the code does not call timing APIs within either kind of region. The reporter checks both completions, seals the capture, and prints these genuine observations.",
       "inspect": "Open optional Trace, timeline and metrics to compare High's actual checkpoint with Low's two inside sample markers and its outside-before/after markers. In mode 0 the hook delta is positive but High's checkpoint follows the inside markers; High may execute before xTaskResumeAll returns to Low. Compare the same order and hook delta after your edit. A sample precedes its record, so these observations are not a continuous trace of interrupt-mask values.",
       "edit": "Change only PROTECTION_MODE from 0 to 1. Build & run. Predict and check the difference in inside hook delta, and whether High runs during the protected region. Compare the outside tick samples without treating them as physical time spent with interrupts masked.",
-      "interpret": "In the qualified browser starter the mode-0 hook delta is positive (4 in the default captured run), but High is not selected between Low's inside markers. The pinned tasks.c suspended branch records pending ticks and calls the configured hook; scheduling is deferred until resume. In the critical mode the inside delta is 0 on this actual RV32 port; High runs only after release, and pending timer activity can be serviced then. A zero delta alone does not prove that a timer boundary occurred: a short unmasked interval can have zero hook calls too. The bounds and actual records matter. xTaskResumeAll's return is not a count of deferred switches. Neither lock is a substitute for short bounded work and correct context-specific APIs; no blocking, I/O, allocation or waiting for ticks in either region. This browser timer behavior does not qualify physical board interrupt timing.",
+      "interpret": "In the qualified browser starter the mode-0 hook delta is positive (4 in the default captured run), but High is not selected between Low's inside markers. The pinned tasks.c suspended branch records pending ticks and calls the configured hook; scheduling is deferred until resume. In the critical mode the inside delta is 0 on this actual RV32 port; High runs only after release, and pending timer activity can be serviced then. A zero delta alone does not prove that a timer boundary occurred: a short unmasked interval can have zero hook calls too. The bounds and actual records matter. xTaskResumeAll's return is not a count of deferred switches. Neither lock is a substitute for short bounded work and correct context-specific APIs; no blocking calls, console output, ordinary peripheral I/O, allocation or waiting for ticks in either region. The bounded lab_event helper is a diagnostic memory-mapped record, not ordinary peripheral I/O. This browser timer behavior does not qualify physical board interrupt timing.",
       "exercise": "Reset to starter (mode 0); change WORK_ITERATIONS from 3000 to 6000. Predict the direction of change in the inside hook delta, but do not predict a physical duration. Build & run and compare the actual counts. Then set PROTECTION_MODE to 1 with the same loop and compare.",
       "hint": "Look at Low's inside sample delta separately from High's actual checkpoint. The scheduler can defer selection even when timer-hook activity is recorded.",
       "assessment": {
