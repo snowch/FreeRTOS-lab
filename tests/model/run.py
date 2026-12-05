@@ -15,7 +15,7 @@ CASES = [
     ("polling", 5, 1, 1), ("polling", 7, 1, 1), ("polling", 3, 1, 1),
     ("polling", 6, 2, 1), ("polling", 3, 8, 1),
     ("state-machine", 5, 1, 1), ("state-machine", 7, 1, 1), ("state-machine", 5, 2, 1),
-    ("state-machine", 6, 3, 1),
+    ("state-machine", 7, 2, 1), ("state-machine", 6, 3, 1),
     ("cooperative", 5, 1, 1), ("cooperative", 5, 1, 4), ("cooperative", 5, 1, 2),
     ("cooperative", 6, 3, 2), ("cooperative", 5, 5, 3),
 ]
