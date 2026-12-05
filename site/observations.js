@@ -1113,9 +1113,15 @@
         // state from marker order. With two bounded increments, a read
         // observes the initial value or the other task's first increment;
         // after both finish, one of their recorded stores is the final value.
-        if (accesses.some(e=>e.row[2]===1&&![setup.row[2],setup.row[2]+1].includes(e.row[3]))||
+        const reads=accesses.filter(e=>e.row[2]===1).map(e=>e.row[3]);
+        const initial=setup.row[2];
+        // At least one task reads the original counter before either store.
+        // If both read it, both stores are initial+1. Otherwise the task
+        // observing initial+1 necessarily writes last, irrespective of
+        // when its post-store event is recorded.
+        if (!reads.includes(initial)||reads.some(value=>![initial,initial+1].includes(value))||
             !accesses.some(e=>e.row[2]===2&&e.row[3]===final)||
-            ![setup.row[2]+1,setup.row[2]+2].includes(final)) valid=false;
+            final!==initial+(reads.every(value=>value===initial)?1:2)) valid=false;
       }
     }
     const section=summarySection(container,'shared-update-summary','Observed shared-counter actions','Read and store checkpoints follow capture order; no tick is sampled inside the region. In unprotected code preemption can occur between a memory access and its diagnostic marker, so marker order is not an exact memory-access timeline. Outside-region ticks and actual switch-in hooks are separate evidence. A completed unprotected run without loss is not a guarantee of exclusion.',horizon,valid,{finalCount:valid?final:null});
@@ -1174,11 +1180,13 @@
               (!i||group[i-1].returned.index<op.call.index&&group[i-1].received.index<op.received.index))||
             actual.row[3]!==group.reduce((sum,op)=>(sum+op.received.row[3])>>>0,0)) valid=false;
       }
-      if (!samples.every(e=>e.row[1]===0&&e.row[2]<=horizon&&e.row[3]===0)||
+      if (!samples.every(e=>e.row[1]===0&&e.row[2]<=horizon&&e.row[3]===0)||samples[1].row[2]!==horizon||
           samples[0].index>=Math.min(...items.map(op=>op.call.index))||samples[1].index<=Math.max(...items.map(op=>Math.max(op.returned.index,op.total.index)),...subtotals.map(e=>e.index))) valid=false;
+      let previousTotal=-1;
       for (const op of items.slice().sort((a,b)=>a.received.index-b.received.index)) {
         final=(final+op.received.row[3])>>>0;
-        if (op.total.row[3]!==final) valid=false;
+        if (op.total.row[3]!==final||previousTotal>=op.received.index) valid=false;
+        previousTotal=op.total.index;
       }
       if (final!==marker[2]) valid=false;
     }
@@ -1214,7 +1222,7 @@
           [0,1].includes(returned.row[3])&&sample.row[3]<=maximum&&first.index<call.index&&last.index>sample.index;
       })&&stateSamples.every(({row,index})=>trace.contexts[index]?.known&&!trace.contexts[index]?.invalid&&row[2]<=horizon&&STATE_NAMES[row[3]]);
     const successful=ops.filter(op=>op.returned?.row[3]===1),gives=successful.filter(op=>op.operation===1),takes=successful.filter(op=>op.operation===2);
-    if (valid&&(successful.length!==marker[2]||first.row[3]!== (binary?0:maximum)||last.row[3]!==first.row[3]+gives.length-takes.length)) valid=false;
+    if (valid&&(successful.length!==marker[2]||first.row[3]!== (binary?0:maximum)||last.row[2]!==horizon||last.row[3]!==first.row[3]+gives.length-takes.length)) valid=false;
     if (valid) {
       // Actual observer snapshots of the waiting worker, paired with
       // independently sampled counts at the same recorded tick.
@@ -1225,6 +1233,12 @@
             state.row[2]===sample.row[2]&&trace.contexts[state.index]?.tag===tag))) valid=false;
     }
     const tags=[...new Set(ops.map(op=>op.tag))];
+    if (valid) {
+      const participants=mutex||binary?[1,2]:[1,2,3];
+      if(tags.length!==participants.length||!participants.every(tag=>tags.includes(tag)))valid=false;
+      if(binary&&(ops.length!==6||ops.filter(op=>op.tag===1&&op.operation===2).length!==3||
+          ops.filter(op=>op.tag===2&&op.operation===1).length!==3))valid=false;
+    }
     if (valid) for(const tag of tags) {
       const group=ops.filter(op=>op.tag===tag);
       if(!group.every((op,i)=>op.ordinal===i+1&&(!i||group[i-1].sample.index<op.call.index)))valid=false;
