@@ -101,6 +101,7 @@ self.onmessage=async({data})=>{
             checkedModule('pico2/uf2.js',board.converterSha256,131072)
         ]);
         validateProfile(profile,token);
+        if(board.consoleStartPolicy!==profile.consoleStartPolicy)throw Error('Pico 2 console start policy mismatch');
         const portPatch=board.pins?.portPatch;
         if(portPatch?.file!=='preserve-tick-switch.patch'||!['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(portPatch[key]))||
             (token==='actual'&&profile.portAssemblySha256!==portPatch.patchedSha256))
@@ -121,7 +122,7 @@ self.onmessage=async({data})=>{
             bytes:{headers,runtime,script,compiler,linker},createTcc,createLd,convert:pico2Uf2,log,
             progress:progress=>send({progress})});
         const [elfSha256,uf2Sha256]=await Promise.all([digest(elf),digest(uf2)]);
-        send({done:true,target:TARGET,profile:token,kernelLinked:token==='actual',sourceHash,configHash,manifestHash,
+        send({done:true,target:TARGET,profile:token,kernelLinked:token==='actual',consoleStartPolicy:profile.consoleStartPolicy,sourceHash,configHash,manifestHash,
             identity,buildHash,elfSha256,uf2Sha256,elf,uf2,entry,loadedBytes,diagnostics,physicalExecutionVerified:false},
             [elf.buffer,uf2.buffer]);
     }catch(error){send({done:true,error:String(error),diagnostics});}

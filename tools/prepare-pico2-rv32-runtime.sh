@@ -66,7 +66,7 @@ from pathlib import Path
 root,profile,target=Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3])
 pins=json.loads((root/'firmware/pico2/pins.json').read_text())
 rv=json.loads((root/'firmware/pico2/browser-rv32/pins.json').read_text())
-manifest={'profile':profile,'target':'rp2350-riscv','sourceSha256':hashlib.sha256((target/'lesson.c').read_bytes()).hexdigest(),
+manifest={'profile':profile,'target':'rp2350-riscv','consoleStartPolicy':'wait-for-usb-cdc-dtr','sourceSha256':hashlib.sha256((target/'lesson.c').read_bytes()).hexdigest(),
           'physical_execution_verified':False,'kernelRevision':pins['kernel']['commit'] if profile=='actual' else None,
           'communityPortRevision':pins['community']['commit'] if profile=='actual' else None,
           'portAssemblySha256':rv['portPatch']['patchedSha256'] if profile=='actual' else None,

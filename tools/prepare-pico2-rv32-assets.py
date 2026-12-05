@@ -184,7 +184,8 @@ prefix = 'pico2-rv32/' + profile + '/'
 meta = {'headers': prefix + 'headers.json', 'runtime': prefix + 'runtime.o',
         'script': prefix + 'runtime.ld', 'includePaths': includes, 'wrapSymbols': wrap_symbols,
         'configPath': config, 'configSha256': hashlib.sha256(headers[config].encode()).hexdigest(),
-        'kernelLinked': profile == 'actual', 'portAssemblySha256': port_assembly_sha}
+        'kernelLinked': profile == 'actual', 'portAssemblySha256': port_assembly_sha,
+        'consoleStartPolicy': 'wait-for-usb-cdc-dtr'}
 (out / 'profile.json').write_text(json.dumps(meta, indent=2) + '\n')
 print(f'PASS: {profile} board-only relocatable: {len(objects)} objects, ' +
       f'{(out / "runtime.o").stat().st_size} bytes; excludes learner object')

@@ -151,6 +151,7 @@ async function buildBoard(page,source,scenario='ch5-tick-quantization'){
     const identity={protocol:1,target:'rp2350-riscv',scenario,mode:'freertos-browser',profile:'actual',sourceHash:sha(source),manifestHash:fields['Runtime manifest SHA-256'],configHash:fields['Board configuration SHA-256']};
     assert.equal(fields['Build identity SHA-256'],sha(JSON.stringify(identity)));
     assert.equal(fields['Physical execution'],'Not verified');
+    assert.equal(fields['Console startup'],'Connect USB serial (DTR) to begin');
     const uf2=await download(page,'download-uf2'),elf=await download(page,'download-elf');
     assert.equal(sha(uf2.bytes),fields['UF2 SHA-256']);assert.equal(sha(elf.bytes),fields['ELF SHA-256']);
     assert.match(uf2.name,new RegExp(sha(source).slice(0,12)+'\\.uf2$'));

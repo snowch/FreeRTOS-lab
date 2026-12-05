@@ -75,10 +75,13 @@ alteredManifest.profiles[timer1].configSha256=createHash('sha256').update(altere
 await assert.rejects(run({changes:new Map([['assets/manifest.json',Buffer.from(JSON.stringify(alteredManifest))],['assets/sources.json',Buffer.from(JSON.stringify(alteredSources))]])}),/timer profile configuration mismatch/);
 await bad('assets/manifest.json',m=>{m.profiles['freertos-preemptive-200hz'].setupPaths=m.profiles['freertos-preemptive-200hz'].setupPaths.filter(n=>n!=='/support.c');},/incomplete fixed profile/);
 await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles.actual.runtime];},/missing runtime dependency/);
+await bad('assets/manifest.json',m=>{delete m.pico2.consoleStartPolicy;},/board console start policy mismatch/);
+await bad('assets/manifest.json',m=>{m.pico2.profiles.model.consoleStartPolicy='start-immediately';},/board console start policy mismatch/);
 await bad('assets/sources.json',m=>{delete m['/'+first.scenario+'.c'];},/missing source\/config/);
 await bad('assets/sources.json',m=>{m['/FreeRTOSConfig.h']+='\n';},/profile config mismatch/);
 await bad('assets/pico2-rv32/model/headers.json',m=>{m['/model/lab_model.h']+='\n';},/board config mismatch/);
 await bad('assets/pico2-kit.json',kit=>{delete kit.files['build.sh'];},/missing native source export member/);
+await bad('assets/pico2-kit.json',kit=>{delete kit.consoleStartPolicy;},/invalid native source export kit/);
 const landing=(await get('index.html')).toString();
 await assert.rejects(run({changes:new Map([['index.html',Buffer.from(landing.replace(/<link rel="icon"[^>]*>/,''))]])}),/missing page resource icons\/terminal.svg/);
 const playground=(await get('playground/index.html')).toString();

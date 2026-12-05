@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from verify_console_gate import verify_console_gate
 import shutil
 import sys
 from verify_artifacts import (ROOT, archived_sources, command, digest, require, source_git_identity,
@@ -45,6 +46,7 @@ def verify(build, out, prefix, picotool, profile, source):
         require(not any(fragment in linker_map for fragment in kernel_objects), "model linked kernel objects")
     require(not ({"pxCurrentTCBs", "multicore_launch_core1", "multicore_launch_core1_raw"} & symbols),
             "unexpected SMP/core-launch symbols")
+    console_gate = verify_console_gate(elf, prefix, command, "arm")
     loaded_bytes = verify_uf2_matches_elf(uf2.read_bytes(), elf.read_bytes())
     board_info = command(picotool, "info", "-a", str(uf2))
     # Picotool wraps long metadata lines at a display width depending on
@@ -113,7 +115,8 @@ def verify(build, out, prefix, picotool, profile, source):
     commit, dirty = source_git_identity()
     manifest = {
         "schema": 1, "board": "pico2", "platform": "rp2350-arm-s",
-        "profile": profile, "physical_execution_verified": False, "physical_measurements": [],
+        "profile": profile, "console_start_policy": console_gate["policy"], "console_start_verification": console_gate,
+        "physical_execution_verified": False, "physical_measurements": [],
         "mode": "actual FreeRTOS kernel" if profile == "actual" else "standalone C conceptual model",
         "nominal_tick_hz": 100 if profile == "actual" else None,
         "source_sha256": digest(source), "source_commit": commit, "source_tree_dirty": dirty,

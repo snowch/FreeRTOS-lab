@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 from verify_rv32_port_repair import check_actual_port_repair
+from verify_console_gate import verify_console_gate
 import re
 import struct
 import subprocess
@@ -210,6 +211,7 @@ def verify(elf, uf2, profile, prefix, picotool, source=None, expected_source_has
     elif profile == "model":
         require(not {"lab_capture_initial_irq", "lab_initial_irq_state", "prvRuntimeInitializer"} & symbols,
                 "standalone model unexpectedly linked actual-only startup repair")
+    console_gate = verify_console_gate(elf, prefix, command, "riscv") if profile != "reference" else None
     source_hash = digest(source.read_bytes()) if source is not None else None
     if expected_source_hash is not None:
         require(source_hash == expected_source_hash, "submitted source hash differs from build request")
@@ -217,7 +219,8 @@ def verify(elf, uf2, profile, prefix, picotool, source=None, expected_source_has
             "uf2_sha256": digest(uf2_bytes), "elf_entry": hex(entry), "boot_entry": hex(boot_entry),
             "boot_sp": hex(stack), "load_segments": load_info, "matched_elf_bytes": matched,
             "uf2_pages": pages, "picotool_version": tool_version, "exact_picotool_uf2": True,
-            "negative_probes": True, "portRepair": port_repair, "physical_execution_verified": False,
+            "negative_probes": True, "portRepair": port_repair, "consoleGate": console_gate,
+            "physical_execution_verified": False,
             "physical_measurements": []}, metadata, abi
 
 

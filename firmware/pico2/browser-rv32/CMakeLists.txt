@@ -47,6 +47,11 @@ else()
   message(FATAL_ERROR "LAB_PROFILE must be actual or model")
 endif()
 target_link_libraries(pico2_lesson PRIVATE pico_stdlib hardware_clocks)
+# Every current lesson is a finite console experiment. Require the
+# host's CDC DTR and do not let SDK init add a separate timeout/wait.
+target_compile_definitions(pico2_lesson PRIVATE
+  PICO_STDIO_USB_CONNECTION_WITHOUT_DTR=0
+  PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0)
 pico_enable_stdio_uart(pico2_lesson 0)
 pico_enable_stdio_usb(pico2_lesson 1)
 pico_add_extra_outputs(pico2_lesson)

@@ -14,6 +14,7 @@ export function validateProfile(profile, token) {
         profile.script !== prefix+'runtime.ld' || profile.kernelLinked !== (token==='actual') ||
         profile.configPath !== (token==='actual'?'/FreeRTOSConfig.h':'/model/lab_model.h') ||
         !/^[a-f0-9]{64}$/.test(profile.configSha256) ||
+        profile.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' ||
         (token==='actual'?!/^[a-f0-9]{64}$/.test(profile.portAssemblySha256):profile.portAssemblySha256!==null) ||
         !Array.isArray(profile.includePaths) || !profile.includePaths.length || profile.includePaths.length>20 ||
         profile.includePaths.some(path=>typeof path!=='string'||!/^\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*$/.test(path)||path.split('/').includes('..')) ||
