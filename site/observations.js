@@ -1558,6 +1558,14 @@
   function uniqueTaskTag(item,trace,tag){return knownTag(item,trace,tag)&&trace.lifetimes.filter(life=>life.tag===tag&&life.known&&!life.invalid).length===1;}
   function selectedTagBefore(switches,trace,index){return trace.contexts[switches.filter(e=>e.index<index).at(-1)?.index]?.tag;}
   function recordedStatus(value,yes,no){return value===1?yes:value===0?no:value===undefined?'Not recorded':'Unknown ('+value+')';}
+  // A time sample can be recorded after an intervening preemption. Use
+  // compatibility with any relevant earlier selection and its next hook,
+  // including equal-tick ambiguity, not the latest hook as an exact lower
+  // bound on when the sample was taken. No continuous state is displayed.
+  function selectionCompatible(switches,trace,tag,index,time,after=-1){
+    return switches.some((e,i)=>e.index>after&&e.index<index&&trace.contexts[e.index]?.tag===tag&&e.row[2]<=time&&
+      (!(switches[i+1]?.index<index)||switches[i+1].row[2]>=time));
+  }
 
   // Chapter 12 and 13 bounded diagnostic conventions. Actual app and kernel
   // rows are the only evidence; timing gaps and hidden queues are not drawn.
@@ -1597,9 +1605,15 @@
       // The preceding actual switch-in identifies the selected task at the
       // fixture checkpoint; this is not a measured IRQ entry timestamp.
       const switches=observedRows(rows,[1]),lastSwitch=switches.filter(e=>e.index<hook[0].index).at(-1);
-      if(attemptRows.some(e=>selectedTagBefore(switches,trace,e.index)!==1)||
-        [...background,guard].some(e=>selectedTagBefore(switches,trace,e.index)!==2)||
-        [...states,...(final?[final]:[])].some(e=>selectedTagBefore(switches,trace,e.index)!==3))valid=false;
+      if(attemptRows.some(e=>selectedTagBefore(switches,trace,e.index)!==1||
+          e.row[0]!==138&&!selectionCompatible(switches,trace,1,e.index,e.row[2],e.row[0]===137||e.row[0]===139?hook[1].index:-1))||
+        [...background,guard].some(e=>selectedTagBefore(switches,trace,e.index)!==2||e.row[0]===140&&!selectionCompatible(switches,trace,2,e.index,e.row[2]))||
+        [...states,...(final?[final]:[])].some(e=>selectedTagBefore(switches,trace,e.index)!==3||!selectionCompatible(switches,trace,3,e.index,e.row[2])))valid=false;
+      // If a post-input state sample precedes any subsequent worker
+      // selection, the still-unexpired waiting worker has been made Ready
+      // by the accepted ISR signal. Later states are not inferred.
+      if(states.some(st=>st.index>hook[1].index&&st.index<attempts[0].ret.index&&st.row[2]>=eventTick&&
+        !switches.some(e=>e.index>hook[1].index&&e.index<st.index&&trace.contexts[e.index]?.tag===1)&&st.row[3]!==1))valid=false;
       if(!lastSwitch||trace.contexts[lastSwitch.index]?.tag!==2||lastSwitch.row[3]!==2||woken!==Number(workerPriority>lastSwitch.row[3]))valid=false;
       const resumed=attempts[0].ret,selected=observedRows(rows,[1]).some(e=>e.index>hook[1].index&&e.index<resumed.index&&trace.contexts[e.index]?.tag===1&&e.row[3]===workerPriority);
       if(!selected||(workerPriority===3?resumed.index>=background[1].index:resumed.index<=background[1].index))valid=false;
@@ -1652,15 +1666,16 @@
       marker[1]===accepted.length&&marker[2]===callbacks.length;
     if(valid){
       const switches=observedRows(rows,[1]),commandTag=commands?3:1;
-      if(ops.some(o=>selectedTagBefore(switches,trace,o.call.index)!==commandTag||selectedTagBefore(switches,trace,o.ret.index)!==commandTag)||
-        planned.some(e=>selectedTagBefore(switches,trace,e.index)!==commandTag)||samples.some(e=>selectedTagBefore(switches,trace,e.index)!==1))valid=false;
+      if(ops.some(o=>[o.call,o.ret].some(e=>selectedTagBefore(switches,trace,e.index)!==commandTag||!selectionCompatible(switches,trace,commandTag,e.index,e.row[2])))||
+        planned.some(e=>selectedTagBefore(switches,trace,e.index)!==commandTag||!selectionCompatible(switches,trace,commandTag,e.index,e.row[2]))||
+        samples.some(e=>selectedTagBefore(switches,trace,e.index)!==1||!selectionCompatible(switches,trace,1,e.index,e.row[2])))valid=false;
       const initial=samples.slice(0,numTimers),final=samples.slice(numTimers),origin=initial[0].row[2];
       if(horizon-origin<(commands?9:load?12:8)||initial.some((e,i)=>e.row[1]!==i+1||e.index>=starts[0].call.index||e.index<=settings[i].index)||
         final.some((e,i)=>e.row[1]!==i+1||e.row[2]<origin+(commands?9:load?12:8)||e.row[2]<Math.max(...ops.map(o=>o.ret.row[2]),...callbacks.map(cb=>cb.row[2]))||e.index<=Math.max(...ops.map(o=>o.ret.index),...callbacks.map(cb=>cb.index))))valid=false;
       if(callbacks.some(cb=>{
         const start=accepted.find(o=>o.timerId===cb.row[1]),setting=settings[cb.row[1]-1],previous=switches.filter(e=>e.index<cb.index).at(-1);
         return !start||!setting||cb.row[3]!==1||cb.index<=start.call.index||cb.row[2]<start.call.row[2]+setting.row[2]||cb.row[2]>horizon||
-          !previous||trace.contexts[previous.index]?.tag!==2||previous.row[3]!==profilePriority;
+          !previous||trace.contexts[previous.index]?.tag!==2||previous.row[3]!==profilePriority||!selectionCompatible(switches,trace,2,cb.index,cb.row[2],start.call.index);
       }))valid=false;
       for(const setting of settings){
         const id=setting.row[1],records=byTimer(callbacks,id),start=starts.find(o=>o.timerId===id),isAccepted=start?.ret.row[3]===1;
@@ -1694,7 +1709,8 @@
           worker[0].index>=cb.index||workerReturn.index<=notify[0].index||workerReturn.index<=worker[0].index||workerReturn.row[2]<notify[0].row[2]||workerReturn.row[2]<worker[0].row[2]||workerReturn.row[3]!==1||
           worker[1].index<=workerReturn.index||worker[1].row[2]<workerReturn.row[2]||worker[1].row[2]>horizon||
           final.some(e=>e.index<=Math.max(guard.index,worker[1].index,notifyReturn.index)||e.row[2]<Math.max(background[1].row[2],worker[1].row[2],notifyReturn.row[2])))valid=false;
-        if(valid&&(phases.some(e=>selectedTagBefore(switches,trace,e.index)!==e.row[1])||returns.some(e=>selectedTagBefore(switches,trace,e.index)!==e.row[1])||
+        if(valid&&([...phases,...returns].some(e=>selectedTagBefore(switches,trace,e.index)!==e.row[1]||
+          !selectionCompatible(switches,trace,e.row[1],e.index,e.row[2],e.row[1]===4&&(e.row[0]===158||e.row[3]===2)?notify[0].index:-1))||
           selectedTagBefore(switches,trace,guard.index)!==3||background[0].row[2]<origin+1||background[1].row[2]<origin+2))valid=false;
 
       }
