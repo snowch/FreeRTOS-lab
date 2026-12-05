@@ -13,6 +13,8 @@ const ui = Object.fromEntries([
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
+const courseBaseMeta = document.querySelector('meta[name="lab-base"]');
+const courseBase = courseBaseMeta ? new URL(courseBaseMeta.content, location.href) : assetBase;
 const starters = Object.fromEntries(workbenchConfig.scenarios.map(item =>
   [item.scenario, {...item, profiles: item.profiles ?? [item.mode], file: '/' + item.scenario + '.c'}]
 ));
@@ -140,6 +142,7 @@ function controls(running = Boolean(worker)) {
   ui.run.disabled = !ready || running || firmwareBusy;
   ui.reset.disabled = !ready;
   ui.stop.disabled = !running;
+  ui.stop.hidden = !running;
   ui['download-source'].disabled = !ready;
   ui['download-bundle'].disabled = !ready;
   const kitAvailable = Boolean(picoKitDescriptor());
@@ -384,7 +387,7 @@ function sourceBundle() {
     ['main.c', ui.code.value],
     ['runtime-manifest.json', verifiedManifestBytes],
     ['selected-profile.json', JSON.stringify({...profile, scenario:selected, modeToken:token, profileId}, null, 2) + '\n'],
-    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nBrowser configuration: ' + profileLabel(profileId) + ' (' + profileId + ')\nConfig SHA-256: ' + profile.configSha256 + '\n' + domainNote + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
+    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nBrowser configuration: ' + profileLabel(profileId) + ' (' + profileId + ')\nConfig SHA-256: ' + profile.configSha256 + '\n' + domainNote + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', courseBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
   ];
   for (const [path, value] of Object.entries(sources)) {
     if (typeof value !== 'string') continue;
