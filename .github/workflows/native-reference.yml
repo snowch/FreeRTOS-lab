@@ -47,7 +47,8 @@ jobs:
         run: |
           python3 tests/firmware/verify_rv32_matrix.py test-results/pico2-browser-firmware \
             --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
-            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool"
+            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool" \
+            --native "$RUNNER_TEMP/pico2-rv32-native-matrix"
       - name: Upload board firmware build-only evidence (not physical execution)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
