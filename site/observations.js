@@ -1794,7 +1794,7 @@
         selectedTagBefore(switches,trace,op.args.index)===op.tag&&selectedSample(switches,trace,op.call,op.tag,op.call.row[2])&&selectedSample(switches,trace,op.ret,op.tag,op.ret.row[2]))&&
       initial.every(e=>e.index<ops[0].call.index)&&final.every(e=>e.row[2]>=origin+12&&e.index>Math.max(...ops.map(o=>o.ret.index),...jobs.map(e=>e.index)))&&
       jobs.length===2&&jobs.every(e=>[1,2].includes(e.row[1])&&[0,1].includes(e.row[3])&&e.row[2]<=horizon&&selectedSample(switches,trace,e,e.row[1],e.row[2]))&&
-      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===i+1&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&Boolean(STATE_NAMES[e.row[3]])&&e.row[2]>=origin+3&&e.row[2]<=horizon&&e.row[2]===states[0].row[2]&&selectedSample(switches,trace,e,3,e.row[2]))&&
+      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===i+1&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&[1,2,3].includes(e.row[3])&&e.row[2]>=origin+3&&e.row[2]<=horizon&&e.row[2]===states[0].row[2]&&selectedSample(switches,trace,e,3,e.row[2]))&&
       marker[1]===completed&&marker[2]===releases.length;
     const holds=[];
     if(valid){
@@ -1848,7 +1848,7 @@
       (!completedWindow||exitTick>=origin+window)&&[calls,count,status,exit].every(e=>selectedTagBefore(switches,trace,e.index)===1)&&
       [calls.row[2],calls.row[3],count.row[2],exitTick].every(t=>selectionCompatible(switches,trace,1,exit.index,t))&&
       low.length===2&&low.every((e,i)=>e.row[1]===2&&e.row[3]===i+1&&e.row[2]<=horizon&&selectedSample(switches,trace,e,2,e.row[2]))&&low[1].row[2]>=Math.max(origin+2,low[0].row[2])&&give.index>low[1].index&&give.row[2]>=low[1].row[2]&&give.row[2]<=horizon&&give.row[3]===1&&selectedSample(switches,trace,give,2,give.row[2])&&
-      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===2&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&Boolean(STATE_NAMES[e.row[3]])&&e.row[2]>=origin+(i?3:1)&&e.row[2]<=horizon&&selectedSample(switches,trace,e,3,e.row[2]))&&
+      states.length===2&&states.every((e,i)=>trace.contexts[e.index]?.tag===2&&trace.contexts[e.index]?.known&&!trace.contexts[e.index]?.invalid&&[1,2,3].includes(e.row[3])&&e.row[2]>=origin+(i?3:1)&&e.row[2]<=horizon&&selectedSample(switches,trace,e,3,e.row[2]))&&
       marker[1]===attempts&&marker[2]===success;
     if(valid){
       if(mode===0&&(success||low[0].index<=exit.index||low[0].row[2]<exitTick||states.some(e=>e.row[3]!==1)||switches.some(e=>e.index<exit.index&&trace.contexts[e.index]?.tag===2)))valid=false;
