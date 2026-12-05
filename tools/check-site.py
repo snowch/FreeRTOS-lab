@@ -7,6 +7,8 @@ import sys
 import json
 import hashlib
 import runpy
+sys.dont_write_bytecode = True
+from board_profiles import verify_rv32_profile, verify_prior_assets
 
 SITE = Path(__file__).resolve().parents[1] / "site"
 
@@ -60,7 +62,15 @@ def main():
                            ("converterSha256", "pico2/uf2.js")):
             if hashlib.sha256((SITE / path).read_bytes()).hexdigest() != board[name]:
                 raise ValueError(f"Stale Pico 2 script {path}")
-        for token in ("actual", "model"):
+        if set(board["profiles"]) != {"actual", "model", "actual-memory"}:
+            raise ValueError("Incorrect fixed board profiles")
+        if set(board["scenarioProfiles"]) != set(board["scenarios"]):
+            raise ValueError("Incomplete board scenario profile mapping")
+        for token in ("actual", "model", "actual-memory"):
+            profile = board["profiles"][token]
+            headers = json.loads((SITE / "assets" / profile["headers"]).read_text())
+            verify_rv32_profile(profile, token, headers[profile["configPath"]], board["pins"]["portPatch"]["patchedSha256"])
+            verify_prior_assets(SITE / "assets/pico2-rv32" / token, token)
             for field in ("headers", "runtime", "script"):
                 name = board["profiles"][token][field]
                 target = (SITE / "assets" / name).resolve()

@@ -25,7 +25,15 @@ const timerScenarios={
   'ch13-timer-callback-under-load':Object.keys(timerProfiles),
   'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
 };
-const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz',...Object.keys(timerProfiles)];
+const memoryProfile='freertos-memory-100hz';
+const memoryScenarios={
+    memory_probe:[memoryProfile],
+    'ch15-static-or-dynamic-queue':[memoryProfile],
+    'ch15-bounded-heap-allocation-failure':[memoryProfile],
+    'ch15-stack-headroom-and-watermark':[memoryProfile],
+};
+const memoryFields=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
+const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz',...Object.keys(timerProfiles),memoryProfile];
 function configInteger(text,name) {
   const vals=[...text.matchAll(new RegExp('^#define '+name+' ([0-9]+)$','gm'))];
   return vals.length===1?Number(vals[0][1]):null;
@@ -34,11 +42,30 @@ const coreSourcePaths = ['/image.ld','/console.c','/headers/stddef.h','/headers/
   '/headers/stdlib.h','/headers/string.h','/kernel112/include/FreeRTOS.h','/kernel112/include/task.h',
   '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h','/kernel112/include/event_groups.h','/kernel112/include/timers.h',
   '/kernel112/portable/GCC/RISC-V/portmacro.h'];
+const boardMemoryScenarios=new Set(['ch15-static-or-dynamic-queue','ch15-bounded-heap-allocation-failure','ch15-stack-headroom-and-watermark']);
+const boardTokens=['actual','model','actual-memory'];
+const boardConfigHashes={actual:'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164',model:'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc','actual-memory':'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089'};
+const boardMemoryFields=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
+const armCommon='firmware/pico2/FreeRTOSConfig.h';
+const armCommonHash='ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40';
+const armConfigHashes={
+  actual:{'firmware/pico2/lesson/FreeRTOSConfig.h':'59c6e8e9055025fd48f336ca4dd01d0ffb31865251a58d7a2fbb0fdb036bfa7b',[armCommon]:armCommonHash},
+  model:{'runtime/rv32/model/lab_model.h':boardConfigHashes.model},
+  'actual-memory':{'firmware/pico2/lesson/memory/FreeRTOSConfig.h':'b67db8a84a6251b0acf149915df83c9ff645da02531f5dcc5e6be74d28ac86d8',[armCommon]:armCommonHash}
+};
+const boardWrapSymbols=['__ctzdi2','malloc','calloc','realloc','free','sprintf','snprintf','vsnprintf','printf','vprintf','puts','putchar','getchar'];
+function boardProfileFor(scenario,mode,profiles) {
+  if(!list(profiles)) return null;
+  if(boardMemoryScenarios.has(scenario))
+    return mode==='freertos-browser'&&profiles.length===1&&profiles[0]==='freertos-memory-100hz'?'actual-memory':null;
+  if(profiles.includes('freertos-memory-100hz')) return null;
+  return mode==='freertos-browser'?'actual':mode==='concept-model'&&profiles.length===1&&profiles[0]==='concept-model'?'model':null;
+}
 const sourceKitFiles = ['README.md','build.sh','firmware/pico2/lesson/README.md','firmware/pico2/lesson/CMakeLists.txt',
-  'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/pins.json',
+  'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/lesson/memory/FreeRTOSConfig.h','firmware/pico2/pins.json',
   'firmware/pico2/FreeRTOSConfig.h','firmware/pico2/THIRD_PARTY.md','runtime/rv32/model/lab_model.h',
-  'tools/build-pico2-lesson.sh','tools/pico2-lesson-build-env.sh','tools/prepare-pico2-build.sh','tools/package-pico2-lesson.py',
-  'tests/firmware/verify_lesson.py','tests/firmware/verify_artifacts.py','tests/firmware/verify_console_gate.py'];
+  'tools/build-pico2-lesson.sh','tools/pico2-lesson-build-env.sh','tools/prepare-pico2-build.sh','tools/package-pico2-lesson.py','tools/board_profiles.py',
+  'tests/firmware/verify_lesson.py','tests/firmware/verify_artifacts.py','tests/firmware/verify_console_gate.py','tests/firmware/verify_memory_profile.py'];
 
 // Generated markup uses quoted attributes. Scan fetch-capable attributes in
 // all tags, not just script/link/img; source sets and forms are unnecessary in
@@ -135,6 +162,10 @@ export async function verifyLearnerGraph({names,read}) {
     if(profile.configPath!==config || JSON.stringify(profile.objects)!==JSON.stringify(objects) ||
         JSON.stringify(profile.setupPaths)!==JSON.stringify(setup)) fail('incomplete fixed profile '+id);
     if(sha(sources[profile.configPath])!==profile.configSha256) fail('profile config mismatch '+id);
+    if(memoryFields.some(field=>id===memoryProfile?profile[field]!==true:own(profile,field)))
+      fail('memory profile metadata mismatch '+id);
+    if(id===memoryProfile&&profile.configSha256!=='eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5')
+      fail('memory profile configuration mismatch '+id);
     const enabled=model?null:timer!==null;
     if(profile.timersEnabled!==enabled||profile.timerDaemonPriority!==timer||
       profile.timerQueueLength!==(timer===null?null:3)||profile.timerStackDepthWords!==(timer===null?null:256))
@@ -146,8 +177,8 @@ export async function verifyLearnerGraph({names,read}) {
   const verifyScenario=(scenario,mode,profiles)=>{
     if(!token(scenario)||!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode||
         !list(profiles)||profiles.some(id=>!own(runtime.profiles,id)||runtime.profiles[id].modeToken!==mode)||
-        (own(timerScenarios,scenario)?mode!=='freertos-browser'||JSON.stringify(profiles)!==JSON.stringify(timerScenarios[scenario]):
-            profiles[0]!==mode||profiles.some(id=>own(timerProfiles,id)))||
+        (own(timerScenarios,scenario)||own(memoryScenarios,scenario)?mode!=='freertos-browser'||JSON.stringify(profiles)!==JSON.stringify(timerScenarios[scenario]??memoryScenarios[scenario]):
+            profiles[0]!==mode||profiles.some(id=>own(timerProfiles,id)||id===memoryProfile))||
         JSON.stringify(profiles)!==JSON.stringify(runtime.scenarioProfiles[scenario])) fail('scenario/profile mismatch '+scenario);
     needSource('/'+scenario+'.c');
   };
@@ -155,33 +186,50 @@ export async function verifyLearnerGraph({names,read}) {
   if(Object.keys(runtime.scenarioProfiles).length!==Object.keys(runtime.scenarios).length) fail('unmatched scenario profile declarations');
 
   const board=runtime.pico2;
-  if(!object(board)||board.target!=='rp2350-riscv'||!object(board.profiles)||!object(board.scenarios)) fail('invalid board manifest');
+  if(!object(board)||board.target!=='rp2350-riscv'||!object(board.profiles)||!object(board.scenarios)||!object(board.scenarioProfiles)) fail('invalid board manifest');
   if(board.consoleStartPolicy!=='wait-for-usb-cdc-dtr') fail('board console start policy mismatch');
   const patch=board.pins?.portPatch;
   // This closure validator applies only to the current release; retained
   // immutable releases can legitimately predate this repair.
   if(!object(patch)||patch.file!=='preserve-tick-switch.patch'||
      !['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(patch[key]))||
-     board.profiles.actual?.portAssemblySha256!==patch.patchedSha256||board.profiles.model?.portAssemblySha256!==null)
+     board.profiles.actual?.portAssemblySha256!==patch.patchedSha256||board.profiles['actual-memory']?.portAssemblySha256!==patch.patchedSha256||board.profiles.model?.portAssemblySha256!==null)
     fail('board pinned port source identity mismatch');
-  for(const id of ['actual','model']) {
+  if(Object.keys(board.profiles).length!==boardTokens.length||boardTokens.some(id=>!own(board.profiles,id))) fail('unexpected fixed board profile set');
+  for(const id of boardTokens) {
     const profile=board.profiles[id];
-    if(!object(profile) || profile.kernelLinked!==(id==='actual')) fail('invalid board profile '+id);
+    if(!object(profile) || profile.kernelLinked!==(id!=='model')) fail('invalid board profile '+id);
     if(profile.consoleStartPolicy!==board.consoleStartPolicy) fail('board console start policy mismatch '+id);
+    if(boardMemoryFields.some(field=>id==='actual-memory'?profile[field]!==true:own(profile,field))) fail('board memory capability mismatch '+id);
+    if(profile.configPath!==(id==='model'?'/model/lab_model.h':'/FreeRTOSConfig.h')||
+        JSON.stringify(profile.includePaths)!==JSON.stringify(id==='model'?['/headers','/model']:['/headers','/FreeRTOS/include','/port','/'])||
+        JSON.stringify(profile.wrapSymbols)!==JSON.stringify(boardWrapSymbols)) fail('board profile config/include mismatch '+id);
     for(const [field,filename] of [['headers','headers.json'],['runtime','runtime.o'],['script','runtime.ld']]) {
       if(profile[field]!=='pico2-rv32/'+id+'/'+filename) fail('board profile path mismatch '+id+' '+field);
       needAsset(profile[field]);
     }
     const headers=await jsonFile('assets/'+profile.headers);
     if(!textMember(headers,profile.configPath)||sha(headers[profile.configPath])!==profile.configSha256) fail('board config mismatch '+id);
-    if(id==='actual'&&[['configUSE_TIMERS',1],['configTIMER_TASK_PRIORITY',4],['configTIMER_QUEUE_LENGTH',8],['configTIMER_TASK_STACK_DEPTH',256]]
+    if(profile.configSha256!==boardConfigHashes[id]) fail('board fixed config mismatch '+id);
+    if(id!=='model'&&[['configUSE_TIMERS',1],['configTIMER_TASK_PRIORITY',4],['configTIMER_QUEUE_LENGTH',8],['configTIMER_TASK_STACK_DEPTH',256]]
       .some(([key,value])=>configInteger(headers[profile.configPath],key)!==value)) fail('fixed board timer configuration mismatch');
   }
-  for(const [scenario, mode] of Object.entries(board.scenarios))
+  if(Object.keys(board.scenarioProfiles).length!==Object.keys(board.scenarios).length) fail('board scenario/profile coverage mismatch');
+  for(const [scenario, mode] of Object.entries(board.scenarios)) {
     if(!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode) fail('board scenario mismatch '+scenario);
+    const expected=boardProfileFor(scenario,mode,runtime.scenarioProfiles[scenario]);
+    if(!expected||board.scenarioProfiles[scenario]!==expected) fail('board scenario/profile mismatch '+scenario);
+  }
   const kit=await jsonFile('assets/pico2-kit.json');
-  if(kit.schema!==1||kit.consoleStartPolicy!==board.consoleStartPolicy||!object(kit.files)||!object(kit.profiles)||!own(kit.profiles,'actual')||!own(kit.profiles,'model')) fail('invalid native source export kit');
+  if(kit.schema!==1||kit.consoleStartPolicy!==board.consoleStartPolicy||!object(kit.files)||!object(kit.profiles)||!object(kit.profileConfigs)||Object.keys(kit.profiles).length!==boardTokens.length||boardTokens.some(id=>!own(kit.profiles,id))) fail('invalid native source export kit');
   for(const name of sourceKitFiles) if(!textMember(kit.files,name)) fail('missing native source export member '+name);
+  if(Object.keys(kit.profileConfigs).length!==boardTokens.length) fail('native source export profile coverage mismatch');
+  for(const id of boardTokens) {
+    const configs=kit.profileConfigs[id],expected=armConfigHashes[id];
+    if(!object(configs)||Object.keys(configs).length!==Object.keys(expected).length||
+       Object.entries(expected).some(([name,hash])=>configs[name]!==hash||!textMember(kit.files,name)||sha(kit.files[name])!==hash))
+      fail('native source export configuration mismatch '+id);
+  }
 
   const inventory=await jsonFile('course-inventory.json');
   if(!list(inventory.chapters)||inventory.chapterCount!==inventory.chapters.length) fail('invalid chapter inventory');
@@ -202,7 +250,7 @@ export async function verifyLearnerGraph({names,read}) {
   if(Object.keys(board.scenarios).length!==scenarios.size) fail('board scenario coverage differs from course inventory');
   // The internal probes are not selectable lesson activities but still
   // exist in the runtime as test and qualification inputs.
-  const runtimeScenarios=[...scenarios,...experiments,'lifecycle_probe','model_probe','timer_probe'];
+  const runtimeScenarios=[...scenarios,...experiments,'lifecycle_probe','model_probe','timer_probe','memory_probe'];
   if(Object.keys(runtime.scenarios).length!==runtimeScenarios.length||runtimeScenarios.some(id=>!own(runtime.scenarios,id)))
     fail('runtime scenario coverage differs from inventory and explicit probes');
   for(const name of files) {

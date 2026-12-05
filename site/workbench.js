@@ -51,6 +51,7 @@ const PROFILE_SETTINGS = Object.freeze({
   'freertos-preemptive-200hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 200 Hz', preemption:true, timeSlicing:true, tickRateHz:200, timerIncrementsPerTick:5000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null},
   'freertos-timers-daemon-1-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 1 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:1, timerQueueLength:3, timerStackDepthWords:256},
   'freertos-timers-daemon-3-100hz': {modeToken:'freertos-browser', label:'100 Hz · timer service priority 3 · command queue 3', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:true, timerDaemonPriority:3, timerQueueLength:3, timerStackDepthWords:256},
+  'freertos-memory-100hz': {modeToken:'freertos-browser', label:'Memory · static and dynamic allocation · 64 KiB heap_4 · 100 Hz', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000, timersEnabled:false, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null,staticAllocation:true,kernelProvidedStaticMemory:true,mallocFailedHook:true,stackWatermark:true},
   'concept-model': {modeToken:'concept-model', label:'Standalone C concept model', preemption:null, timeSlicing:null, tickRateHz:null, timerIncrementsPerTick:null, timersEnabled:null, timerDaemonPriority:null, timerQueueLength:null, timerStackDepthWords:null}
 });
 const TIMER_SCENARIO_PROFILES = Object.freeze({
@@ -58,6 +59,13 @@ const TIMER_SCENARIO_PROFILES = Object.freeze({
   'ch13-timer-callback-under-load':['freertos-timers-daemon-1-100hz','freertos-timers-daemon-3-100hz'],
   'ch13-timer-command-queue':['freertos-timers-daemon-1-100hz']
 });
+const MEMORY_PROFILE = 'freertos-memory-100hz';
+const MEMORY_SCENARIO_PROFILES = Object.freeze({
+  'ch15-static-or-dynamic-queue':[MEMORY_PROFILE],
+  'ch15-bounded-heap-allocation-failure':[MEMORY_PROFILE],
+  'ch15-stack-headroom-and-watermark':[MEMORY_PROFILE],
+});
+const MEMORY_FIELDS = ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
 const profileChoices = new Map();
 function selectedProfileId() {
   const allowed = starters[selected].profiles;
@@ -261,13 +269,15 @@ function showProfile() {
   ui['execution-mode'].dataset.profile = profileId;
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
-    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + (settings.timersEnabled ? ' · preemptive · time slicing on' : ' · software timers off') + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
+    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + (settings.timersEnabled ? ' · preemptive · time slicing on' : settings.staticAllocation ? ' · preemptive · time slicing on · software timers off' : ' · software timers off') + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
     : modelIndexDomain(item) ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. '+modelIndexLabel(item)+' follow the program’s explicit rules; they are not elapsed time, kernel ticks or physical measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
     ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(modelIndexLabel(item))+' are still conceptual, not physical time. No desktop tools needed.'
-    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, timer service priority 4 and command queue 8, independent of the selected browser configuration. No desktop tools needed.';
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. ' +
+      (BOARD_MEMORY_SCENARIOS.has(item.scenario) ? 'The separate memory board profile enables static and dynamic allocation, a 64 KiB heap_4, the required malloc-failed hook and stack watermark. ' : '') +
+      'Board builds use fixed 100 Hz, preemption and time slicing enabled, timer service priority 4 and command queue 8, independent of the browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
     : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling. Browser configuration-only contrasts do not transfer to the fixed board builds.';
@@ -318,12 +328,13 @@ async function load() {
       if (manifest.scenarios?.[item.scenario] !== item.mode || !MODES[item.mode])
         throw new Error('Starter execution mode disagrees with the runtime manifest: ' + item.scenario);
       const allowed = manifest.scenarioProfiles?.[item.scenario];
-      const timerChoices = Object.hasOwn(TIMER_SCENARIO_PROFILES,item.scenario) ? TIMER_SCENARIO_PROFILES[item.scenario] : null;
+      const fixedChoices = Object.hasOwn(TIMER_SCENARIO_PROFILES,item.scenario) ? TIMER_SCENARIO_PROFILES[item.scenario] :
+        Object.hasOwn(MEMORY_SCENARIO_PROFILES,item.scenario) ? MEMORY_SCENARIO_PROFILES[item.scenario] : null;
       if (!Array.isArray(allowed) || JSON.stringify(allowed) !== JSON.stringify(item.profiles) ||
           !allowed.length || new Set(allowed).size !== allowed.length ||
           allowed.some(id => PROFILE_SETTINGS[id]?.modeToken !== item.mode) ||
-          (timerChoices ? item.mode !== 'freertos-browser' || JSON.stringify(allowed) !== JSON.stringify(timerChoices) :
-            allowed[0] !== item.mode || allowed.some(id => PROFILE_SETTINGS[id]?.timersEnabled)))
+          (fixedChoices ? item.mode !== 'freertos-browser' || JSON.stringify(allowed) !== JSON.stringify(fixedChoices) :
+            allowed[0] !== item.mode || allowed.some(id => PROFILE_SETTINGS[id]?.timersEnabled || id===MEMORY_PROFILE)))
         throw new Error('Starter configuration choices disagree with the runtime manifest: ' + item.scenario);
       allowed.forEach(id => profileIds.add(id));
     }
@@ -333,13 +344,15 @@ async function load() {
       const {mode, path, paths} = fixedProfileSetup(id);
       if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
           profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick','timersEnabled','timerDaemonPriority','timerQueueLength','timerStackDepthWords'].every(field => profile[field] === settings[field]) ||
+          MEMORY_FIELDS.some(field => id===MEMORY_PROFILE ? profile[field]!==true : Object.hasOwn(profile,field)) ||
           !Array.isArray(profile.objects) || profile.objects.length === 0 ||
           JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
         throw new Error('Unsupported or missing runtime profile: ' + id);
       const configHash = await digestBytes(encoder.encode(data[profile.configPath]));
       if (configHash !== profile.configSha256 ||
-          (id === 'freertos-browser' && configHash !== manifest.configSha256))
+          (id === 'freertos-browser' && configHash !== manifest.configSha256) ||
+          (id === MEMORY_PROFILE && configHash !== 'eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5'))
         throw new Error('Fixed configuration integrity check failed: ' + id);
     }
     expectedManifestHash = await digestBytes(manifestBytes);
@@ -382,12 +395,13 @@ function hex(value, digits = 8) {
 }
 
 const READY_DECISION_DOMAIN = 'logical decision indices (not elapsed time, kernel ticks or physical measurements)';
+const FRAGMENTATION_DOMAIN = 'logical memory-slot indices and layout phases (not elapsed time, kernel ticks or physical measurements)';
 const INTERLEAVING_DOMAIN = 'logical operation indices (not elapsed time, kernel ticks or physical measurements)';
 function modelIndexDomain(item) {
-  return item.events === 'ready-model' ? READY_DECISION_DOMAIN : item.events === 'interleaving-model' ? INTERLEAVING_DOMAIN : null;
+  return item.events === 'ready-model' ? READY_DECISION_DOMAIN : item.events === 'interleaving-model' ? INTERLEAVING_DOMAIN : item.events === 'fragmentation-model' ? FRAGMENTATION_DOMAIN : null;
 }
 function modelIndexLabel(item) {
-  return item.events === 'ready-model' ? 'Decision indices' : item.events === 'interleaving-model' ? 'Operation indices' : 'Logical slots';
+  return item.events === 'ready-model' ? 'Decision indices' : item.events === 'interleaving-model' ? 'Operation indices' : item.events === 'fragmentation-model' ? 'Logical memory slots and layout phases' : 'Logical slots';
 }
 
 function sourceBundle() {
@@ -422,6 +436,18 @@ function sourceBundle() {
 }
 
 const FIRMWARE_TARGET = 'rp2350-riscv';
+const BOARD_CONFIG_SHA=Object.freeze({actual:'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164',model:'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc','actual-memory':'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089'});
+const BOARD_MEMORY_FIELDS=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
+const BOARD_MEMORY_SCENARIOS=new Set(['ch15-static-or-dynamic-queue','ch15-bounded-heap-allocation-failure','ch15-stack-headroom-and-watermark']);
+function expectedBoardProfile(scenario,mode,profiles) {
+  if (!Array.isArray(profiles) || !profiles.length) return null;
+  if (BOARD_MEMORY_SCENARIOS.has(scenario))
+    return mode==='freertos-browser' && profiles.length===1 && profiles[0]==='freertos-memory-100hz' ? 'actual-memory' : null;
+  if (profiles.includes('freertos-memory-100hz')) return null;
+  return mode==='freertos-browser' ? 'actual' :
+    mode==='concept-model' && profiles.length===1 && profiles[0]==='concept-model' ? 'model' : null;
+}
+
 const MAX_FIRMWARE_ELF_BYTES = 2 * 1024 * 1024;
 const MAX_FIRMWARE_UF2_BYTES = 8 * 1024 * 1024 + 512;
 const FIRMWARE_TIME_LIMIT_MS = 30000;
@@ -438,15 +464,19 @@ function validAssetDescriptor(name, maxBytes = Number.MAX_SAFE_INTEGER) {
 function firmwareProfileDescriptor() {
   if (!sources || !expectedManifestHash || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
   const mode = starters[selected].mode;
-  const profile = mode === 'concept-model' ? 'model' : 'actual';
   const board = verifiedManifest?.pico2;
+  const profile = board?.scenarioProfiles?.[selected];
+  const expected = expectedBoardProfile(selected, mode, starters[selected].profiles);
+  if (!expected || profile !== expected || JSON.stringify(verifiedManifest.scenarioProfiles?.[selected]) !== JSON.stringify(starters[selected].profiles)) return undefined;
   const config = board?.profiles?.[profile];
   const prefix = 'pico2-rv32/' + profile + '/';
   if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
       board.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || config?.consoleStartPolicy !== board.consoleStartPolicy ||
       !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
-      !config || !validSha256(config.configSha256) || config.kernelLinked !== (profile === 'actual') ||
-      config.configPath !== (profile === 'actual' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
+      !config || config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
+      BOARD_MEMORY_FIELDS.some(field=>profile==='actual-memory'?config[field]!==true:Object.hasOwn(config,field)) ||
+      config.configPath !== (profile !== 'model' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
+      (profile !== 'model' ? !validSha256(config.portAssemblySha256)||config.portAssemblySha256!==board.pins?.portPatch?.patchedSha256 : config.portAssemblySha256!==null) ||
       config.headers !== prefix + 'headers.json' || config.runtime !== prefix + 'runtime.o' || config.script !== prefix + 'runtime.ld' ||
       !validAssetDescriptor(config.headers,4194304) || !validAssetDescriptor(config.runtime,4194304) ||
       !validAssetDescriptor(config.script,1048576) || !validAssetDescriptor('tcc-rv32.mjs',262144) ||
@@ -534,7 +564,8 @@ function showFirmwareDetails(receipt) {
   const {identity} = receipt;
   for (const [label, value] of [
     ['Target', 'Pico 2 / RP2350 RISC-V'],
-    ['Kernel linked', identity.profile === 'actual' ? 'Yes' : 'No — standalone concept model'],
+    ['Board profile', identity.profile],
+    ['Kernel linked', identity.profile !== 'model' ? 'Yes' : 'No — standalone concept model'],
     ['Console startup', 'Connect USB serial (DTR) to begin'],
     ['Submitted C SHA-256', identity.sourceHash],
     ['Runtime manifest SHA-256', identity.manifestHash],
@@ -626,7 +657,7 @@ async function buildFirmware() {
           Object.entries(identity).every(([key, value]) => receiptIdentity[key] === value);
         if (!sameIdentity || data.buildHash !== buildHash || data.target !== FIRMWARE_TARGET || data.profile !== profile ||
             data.sourceHash !== sourceHash || data.configHash !== config.configSha256 || data.manifestHash !== manifestHash ||
-            data.kernelLinked !== (profile === 'actual') || data.consoleStartPolicy !== config.consoleStartPolicy || data.physicalExecutionVerified !== false ||
+            data.kernelLinked !== (profile !== 'model') || data.consoleStartPolicy !== config.consoleStartPolicy || data.physicalExecutionVerified !== false ||
             !Number.isSafeInteger(data.entry) || data.entry % 2 !== 0 || data.entry < 0x10000000 || data.entry >= 0x10400000 ||
             !Number.isSafeInteger(data.loadedBytes) || data.loadedBytes <= 0 || data.loadedBytes > 4 * 1024 * 1024 ||
             !(elf instanceof Uint8Array) || elf.length === 0 || elf.length > MAX_FIRMWARE_ELF_BYTES ||
@@ -650,7 +681,7 @@ async function buildFirmware() {
       }
     };
     ui['firmware-status'].textContent = 'Loading the verified compiler and board runtime…';
-    firmwareWorker.postMessage({protocol:1,runId:id,scenario,mode,source,expectedManifestHash:manifestHash,baseUrl:assetBase.href});
+    firmwareWorker.postMessage({protocol:1,runId:id,scenario,mode,profile,source,expectedManifestHash:manifestHash,baseUrl:assetBase.href});
   } catch (error) {
     if (id === firmwareRunId) firmwareFailure('Could not build firmware: ' + error.message);
   }
@@ -679,8 +710,12 @@ async function picoBundle() {
   const draft = ui.code.value;
   const projectScenario = selected;
   const projectManifestHash = expectedManifestHash;
-  const token = starters[selected].mode;
-  const profile = token === 'concept-model' ? 'model' : 'actual';
+  const selection = firmwareProfileDescriptor();
+  if (!selection) {
+    ui['hardware-status'].textContent = 'No verified board profile for this lesson. Reload the matching course release.';
+    return;
+  }
+  const {profile} = selection;
   ui['hardware-status'].textContent = 'Loading Pico 2 project kit…';
   try {
     const bytes = await fetchBytes('assets/pico2-kit.json');
@@ -689,6 +724,16 @@ async function picoBundle() {
     }
     const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     if (kit.schema !== 1 || kit.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || !kit.files || typeof kit.files !== 'object' || Array.isArray(kit.files) || !kit.profiles || !Object.hasOwn(kit.profiles, profile)) throw new Error('Unsupported Pico 2 kit');
+    const configPaths = profile==='model'?['runtime/rv32/model/lab_model.h']:
+      [profile==='actual-memory'?'firmware/pico2/lesson/memory/FreeRTOSConfig.h':'firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/FreeRTOSConfig.h'];
+    const configs = kit.profileConfigs?.[profile];
+    const expectedHashes = profile==='model'?[BOARD_CONFIG_SHA.model]:
+      [profile==='actual-memory'?'b67db8a84a6251b0acf149915df83c9ff645da02531f5dcc5e6be74d28ac86d8':'59c6e8e9055025fd48f336ca4dd01d0ffb31865251a58d7a2fbb0fdb036bfa7b','ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'];
+    if (!configs || Object.keys(configs).length!==configPaths.length ||
+        configPaths.some((path,i)=>configs[path]!==expectedHashes[i]||typeof kit.files[path]!=='string'))
+      throw new Error('Native Arm project profile mismatch');
+    for (const path of configPaths) if (await digestBytes(new TextEncoder().encode(kit.files[path]))!==configs[path])
+      throw new Error('Native Arm project configuration integrity mismatch');
     const entries = Object.entries(kit.files);
     if (entries.some(([name,value]) => typeof value !== 'string' || name.startsWith('/') || name.includes('\\') ||
         name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))
@@ -828,6 +873,10 @@ function render(data, source, scenario, localSourceHash) {
   if (schema==='liveness-locks') CourseObservations.renderLockCycle(ui.result, rows, data, item, trace, skipped);
   if (schema==='liveness-retry') CourseObservations.renderRetry(ui.result, rows, data, item, trace, skipped);
   if (schema==='snapshot-overload') CourseObservations.renderSnapshotOverload(ui.result, rows, data, item, trace, skipped);
+  if (schema==='memory-queue') CourseObservations.renderMemoryQueue(ui.result, rows, data, item, trace, skipped);
+  if (schema==='memory-heap') CourseObservations.renderMemoryHeap(ui.result, rows, data, item, trace, skipped);
+  if (schema==='fragmentation-model') CourseObservations.renderFragmentation(ui.result, rows, data, item, skipped);
+  if (schema==='memory-stack') CourseObservations.renderMemoryStack(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));

@@ -3,6 +3,7 @@
  * complement (not replace) the broader online chapter-specific test variants.
  * New lesson routes MUST add an explicit oracle here and in firmware matrix. */
 import assert from 'node:assert/strict';
+import {MEMORY,memoryQueueOracle,memoryHeapOracle,fragmentOracle,memoryStackOracle} from './ch15.mjs';
 import {lockOracle,retryOracle,snapshotOracle} from './ch14.mjs';
 import {wakeIsrOracle,isrQueueOracle,timerRepeatOracle,timerLoadOracle,timerQueueOracle} from './ch1213.mjs';
 import {inversionOracle,holdOracle,countNotifyOracle,bitNotifyOracle,eventAnyOracle,sharedFlagsOracle} from './ch1011.mjs';
@@ -100,4 +101,8 @@ export const OFFLINE_ORACLES={
  'bounded-lock-cycle':(r,e)=>lockOracle(e?1:0,3,5)(r),
  'retry-with-backoff':(r,e)=>retryOracle(e?1:0,1)(r),
  'recover-from-queue-overload':(r,e)=>snapshotOracle(e?1:0,1,100)(r),
+ 'static-or-dynamic-queue':(r,e,p)=>{assert.equal(p,MEMORY);memoryQueueOracle(e?1:0,4)(r);},
+ 'bounded-heap-allocation-failure':(r,e,p)=>{assert.equal(p,MEMORY);memoryHeapOracle(e?16384:8192)(r);},
+ 'fragmentation-and-heap-strategies':(r,e)=>fragmentOracle(e?1:0,3)(r),
+ 'stack-headroom-and-watermark':(r,e,p)=>{assert.equal(p,MEMORY);memoryStackOracle(512,e?64:16)(r);},
 };

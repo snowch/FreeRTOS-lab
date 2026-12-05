@@ -2,6 +2,16 @@
  * this build must never instantiate an emulator or package its ELF. */
 const PROTOCOL=1;
 const TARGET='rp2350-riscv';
+const BOARD_MEMORY_SCENARIOS=new Set(['ch15-static-or-dynamic-queue','ch15-bounded-heap-allocation-failure','ch15-stack-headroom-and-watermark']);
+function expectedBoardProfile(scenario,mode,profiles) {
+  if (!Array.isArray(profiles) || !profiles.length) return null;
+  if (BOARD_MEMORY_SCENARIOS.has(scenario))
+    return mode==='freertos-browser' && profiles.length===1 && profiles[0]==='freertos-memory-100hz' ? 'actual-memory' : null;
+  if (profiles.includes('freertos-memory-100hz')) return null;
+  return mode==='freertos-browser' ? 'actual' :
+    mode==='concept-model' && profiles.length===1 && profiles[0]==='concept-model' ? 'model' : null;
+}
+
 const diagnostics=[];
 const encoder=new TextEncoder();
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -92,7 +102,14 @@ self.onmessage=async({data})=>{
         if(typeof scenario!=='string'||!/^ch[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(scenario)||
             !Object.hasOwn(board.scenarios||{},scenario)||board.scenarios[scenario]!==mode||manifest.scenarios?.[scenario]!==mode||
             !['freertos-browser','concept-model'].includes(mode))throw Error('Unqualified Pico 2 lesson or mode mismatch');
-        const token=mode==='freertos-browser'?'actual':'model';
+        const token=board.scenarioProfiles?.[scenario];
+        const expected=expectedBoardProfile(scenario,mode,manifest.scenarioProfiles?.[scenario]);
+        if(!expected||token!==expected||(data.profile!==undefined&&data.profile!==token)||
+            Object.keys(board.scenarioProfiles||{}).length!==Object.keys(board.scenarios).length||
+            Object.entries(board.scenarios).some(([s,m])=>manifest.scenarios?.[s]!==m||
+                !expectedBoardProfile(s,m,manifest.scenarioProfiles?.[s])||
+                board.scenarioProfiles?.[s]!==expectedBoardProfile(s,m,manifest.scenarioProfiles?.[s])))
+            throw Error('Unqualified Pico 2 scenario/profile mapping');
         const profile=board.profiles?.[token];
         if(await digest(await fetchBytes('pico2-worker.js?v='+manifestHash,131072))!==board.workerSha256)
             throw Error('Pico 2 worker version does not match the generated manifest');
@@ -104,7 +121,7 @@ self.onmessage=async({data})=>{
         if(board.consoleStartPolicy!==profile.consoleStartPolicy)throw Error('Pico 2 console start policy mismatch');
         const portPatch=board.pins?.portPatch;
         if(portPatch?.file!=='preserve-tick-switch.patch'||!['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(portPatch[key]))||
-            (token==='actual'&&profile.portAssemblySha256!==portPatch.patchedSha256))
+            (token!=='model'&&profile.portAssemblySha256!==portPatch.patchedSha256))
             throw Error('Pico 2 pinned port source identity mismatch');
         const [headers,runtime,script,compiler,linker,createTcc,createLd]=await Promise.all([
             checkedAsset(manifest,profile.headers,4194304),checkedAsset(manifest,profile.runtime,4194304),
@@ -122,7 +139,7 @@ self.onmessage=async({data})=>{
             bytes:{headers,runtime,script,compiler,linker},createTcc,createLd,convert:pico2Uf2,log,
             progress:progress=>send({progress})});
         const [elfSha256,uf2Sha256]=await Promise.all([digest(elf),digest(uf2)]);
-        send({done:true,target:TARGET,profile:token,kernelLinked:token==='actual',consoleStartPolicy:profile.consoleStartPolicy,sourceHash,configHash,manifestHash,
+        send({done:true,target:TARGET,profile:token,kernelLinked:token!=='model',consoleStartPolicy:profile.consoleStartPolicy,sourceHash,configHash,manifestHash,
             identity,buildHash,elfSha256,uf2Sha256,elf,uf2,entry,loadedBytes,diagnostics,physicalExecutionVerified:false},
             [elf.buffer,uf2.buffer]);
     }catch(error){send({done:true,error:String(error),diagnostics});}

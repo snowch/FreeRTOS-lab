@@ -10,10 +10,14 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 
 from verify_rv32 import command, digest, inspect_elf, inspect_uf2, require, verify
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools"))
+from board_profiles import TOKENS, board_profile, verify_rv32_profile
 
 
 def canonical_matrix():
@@ -23,7 +27,7 @@ def canonical_matrix():
     for path in sorted(content.glob("*/manifest.json")):
         for lesson in json.loads(path.read_text())["lessons"]:
             expected[lesson["id"]] = (path.parent.name + "/" + lesson["source"],
-                {"freertos-browser": "actual", "concept-model": "model"}[lesson["mode"]])
+                board_profile(lesson["scenario"], lesson["mode"], lesson.get("profiles",[lesson["mode"]])))
     listed = {lesson["id"]: (lesson["source"], lesson["profile"]) for lesson in matrix}
     require(len(listed) == len(matrix) and listed == expected, "canonical firmware matrix incomplete")
     for lesson in matrix:
@@ -47,22 +51,26 @@ def verify_matrix(args):
     require(board["target"] == "rp2350-riscv", "unexpected board firmware target")
     require(board["consoleStartPolicy"] == "wait-for-usb-cdc-dtr" and all(
             board["profiles"][profile]["consoleStartPolicy"] == board["consoleStartPolicy"]
-            for profile in ("actual", "model")), "board console start policy mismatch")
+            for profile in TOKENS), "board console start policy mismatch")
     common = json.loads((ROOT / "firmware/pico2/pins.json").read_text())
     rv32 = json.loads((ROOT / "firmware/pico2/browser-rv32/pins.json").read_text())
     pins = {"sdkRevision": common["sdk"]["commit"], "tinyusbRevision": common["tinyusb"]["commit"],
             "kernelRevision": common["kernel"]["commit"], "communityPortRevision": common["community"]["commit"],
             "port": rv32["port"], "compiler": rv32["compiler"], "portPatch": rv32["portPatch"]}
     require(board["pins"] == pins, "board manifest pins do not match pinned source/compiler inputs")
-    require(board["profiles"]["actual"]["kernelLinked"] is True and
-            board["profiles"]["model"]["kernelLinked"] is False, "board profile kernel identity mismatch")
-    require(board["profiles"]["actual"]["portAssemblySha256"] == pins["portPatch"]["patchedSha256"] and
-            board["profiles"]["model"]["portAssemblySha256"] is None,
-            "actual/model port assembly pin mismatch")
+    require(set(board["profiles"]) == set(TOKENS), "board profile inventory mismatch")
+    for token in TOKENS:
+        config = (ROOT / ("runtime/rv32/model/lab_model.h" if token == "model" else
+                          "firmware/pico2/browser-rv32/memory/FreeRTOSConfig.h" if token == "actual-memory" else
+                          "firmware/pico2/browser-rv32/FreeRTOSConfig.h"))
+        verify_rv32_profile(board["profiles"][token], token, config.read_text(), pins["portPatch"]["patchedSha256"])
     matrix = list(canonical_matrix())
     expected = {"ch" + str(int(lesson["source"].split("/")[0])) + "-" + lesson["id"]:
-                {"actual": "freertos-browser", "model": "concept-model"}[lesson["profile"]]
+                "concept-model" if lesson["profile"] == "model" else "freertos-browser"
                 for lesson, _ in matrix}
+    expected_profiles = {"ch" + str(int(lesson["source"].split("/")[0])) + "-" + lesson["id"]:
+                         lesson["profile"] for lesson, _ in matrix}
+    require(board["scenarioProfiles"] == expected_profiles, "board scenario/profile binding mismatch")
     require(board["scenarios"] == expected, "manifest board scenario set differs from canonical matrix")
     require({path.name for path in evidence.iterdir() if path.is_dir()} ==
             {lesson["id"] for lesson, _ in matrix}, "extra or missing browser evidence lesson")
@@ -93,7 +101,7 @@ def verify_matrix(args):
             require(receipt["buildHash"] == expected_build_hash and
                     receipt["sourceHash"] == source_hash and receipt["configHash"] == config_hash and
                     receipt["manifestHash"] == manifest_hash, "board build hash or provenance mismatch")
-            require(receipt["kernelLinked"] is (profile == "actual") and
+            require(receipt["kernelLinked"] is (profile != "model") and
                     receipt["physicalExecutionVerified"] is False, "invalid build-only profile metadata")
             require(receipt["consoleStartPolicy"] == board["consoleStartPolicy"] and
                     receipt["observedIdentityFields"]["Console startup"] == "Connect USB serial (DTR) to begin",
@@ -128,14 +136,15 @@ def verify_matrix(args):
                     profile, args.prefix, args.picotool, native_app, source_hash)
                 native_receipt = json.loads((native / "manifest.json").read_text())
                 require(native_receipt["sourceSha256"] == source_hash and
-                        native_receipt["profile"] == profile and native_receipt["target"] == "rp2350-riscv",
+                        native_receipt["profile"] == profile and native_receipt["target"] == "rp2350-riscv" and
+                        native_receipt["configSha256"] == config_hash,
                         "native profile/source metadata mismatch")
                 require(native_receipt["physical_execution_verified"] is False and
                         native_receipt["sdkRevision"] == pins["sdkRevision"] and
                         native_receipt["tinyusbRevision"] == pins["tinyusbRevision"] and
                         native_receipt["compiler"] == pins["compiler"] and
-                        native_receipt["kernelRevision"] == (pins["kernelRevision"] if profile == "actual" else None) and
-                        native_receipt["communityPortRevision"] == (pins["communityPortRevision"] if profile == "actual" else None),
+                        native_receipt["kernelRevision"] == (pins["kernelRevision"] if profile != "model" else None) and
+                        native_receipt["communityPortRevision"] == (pins["communityPortRevision"] if profile != "model" else None),
                         "native candidate pin/mode metadata mismatch")
                 require(native_receipt["consoleStartPolicy"] == board["consoleStartPolicy"],
                         "native receipt console start policy mismatch")

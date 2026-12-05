@@ -10,7 +10,8 @@ kernel, assets = map(Path, sys.argv[1:3])
 revision, emulator, config_root = sys.argv[3:]
 config_root = Path(config_root)
 sys.dont_write_bytecode = True
-from browser_profiles import ACTUAL, DEFAULT, MODEL, TIMER_PROFILES, TIMER_SCENARIOS, allowed_profiles, config_text
+from browser_profiles import ACTUAL, DEFAULT, MODEL, TIMER_PROFILES, TIMER_SCENARIOS, MEMORY, MEMORY_SCENARIOS, MEMORY_CAPABILITIES, allowed_profiles, config_text
+from board_profiles import TOKENS as BOARD_TOKENS, board_profile, verify_rv32_profile
 runtime = Path('runtime/rv32')
 port = kernel / 'portable/GCC/RISC-V'
 browser_port = 'kernel112/portable/GCC/RISC-V'
@@ -19,6 +20,7 @@ scenario_modes = {}
 scenario_profiles = {}
 canonical_modes = {}
 canonical_firmware_rows = {}
+canonical_board_profiles = {}
 allowed_modes = {"freertos-browser", "concept-model"}
 
 def insert_tree(directory, prefix):
@@ -42,6 +44,10 @@ for p in sorted((runtime/'model').glob('*')):
 sources['/model_probe.c'] = sources['/model/probe.c']
 scenario_modes['model_probe'] = 'concept-model'
 scenario_profiles['model_probe'] = [MODEL]
+# Internal independent memory probe only; not a selectable lesson/playground.
+sources['/memory_probe.c'] = Path('tests/runtime-probes/ch15/static-queue.c').read_text(encoding='utf-8')
+scenario_modes['memory_probe'] = DEFAULT
+scenario_profiles['memory_probe'] = MEMORY_SCENARIOS['memory_probe']
 # Include each canonical runnable lesson under its stable workbench
 # scenario key. A shared source file can intentionally seed two independent
 # lesson drafts; no learner starts from a hidden or separately copied program.
@@ -88,7 +94,9 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         scenario_modes[scenario] = mode
         scenario_profiles[scenario] = allowed_profile_ids
         canonical_modes[scenario] = mode
-        canonical_firmware_rows[lesson_id] = (source.relative_to(chapters_dir.resolve()).as_posix(), "actual" if mode == "freertos-browser" else "model")
+        token = board_profile(scenario, mode, allowed_profile_ids)
+        canonical_board_profiles[scenario] = token
+        canonical_firmware_rows[lesson_id] = (source.relative_to(chapters_dir.resolve()).as_posix(), token)
 # For the application only: TinyCC does not support the port's GCC inline
 # assembly CSR syntax. Keep the actual upstream headers unchanged in source
 # packages and compile the kernel against them unchanged. The application-
@@ -136,6 +144,7 @@ for token,(preemption,slicing,hz) in ACTUAL.items():
         'timersEnabled':timer is not None,'timerDaemonPriority':timer,
         'timerQueueLength':3 if timer is not None else None,
         'timerStackDepthWords':256 if timer is not None else None,
+        **(MEMORY_CAPABILITIES if token == MEMORY else {}),
     }
 profiles[MODEL] = {
     'mode':'Concept model',
@@ -160,7 +169,7 @@ if len(rows) != len(matrix) or rows != canonical_firmware_rows:
     raise ValueError('Pico 2 matrix must cover every canonical lesson exactly once')
 board_rv32_pins = json.loads(Path('firmware/pico2/browser-rv32/pins.json').read_text())
 pico2_profiles = {}
-for token in ('actual','model'):
+for token in BOARD_TOKENS:
     base = f'pico2-rv32/{token}/'
     profile = json.loads((assets/base/'profile.json').read_text())
     for field, name in (('headers','headers.json'),('runtime','runtime.o'),('script','runtime.ld')):
@@ -170,10 +179,7 @@ for token in ('actual','model'):
         names.append(path)
     headers = json.loads((assets/profile['headers']).read_text())
     config = headers[profile['configPath']]
-    if hashlib.sha256(config.encode()).hexdigest() != profile['configSha256'] or profile['kernelLinked'] is not (token=='actual'):
-        raise ValueError('Pico 2 profile/config binding mismatch')
-    if profile.get('portAssemblySha256') != (board_rv32_pins['portPatch']['patchedSha256'] if token == 'actual' else None):
-        raise ValueError('Pico 2 profile/port source binding mismatch')
+    verify_rv32_profile(profile, token, config, board_rv32_pins['portPatch']['patchedSha256'])
     if profile.get('consoleStartPolicy') != 'wait-for-usb-cdc-dtr':
         raise ValueError('Pico 2 console start policy mismatch')
     pico2_profiles[token] = profile
@@ -191,6 +197,7 @@ pico2 = {
         'compiler':board_rv32_pins['compiler'],
     },
     'scenarios':canonical_modes,
+    'scenarioProfiles':canonical_board_profiles,
     'profiles':pico2_profiles,
     'workerSha256':digest(Path('site/pico2-worker.js')),
     'builderSha256':digest(Path('site/pico2/build.js')),

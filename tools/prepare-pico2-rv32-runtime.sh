@@ -25,7 +25,7 @@ SOURCE_DATE_EPOCH="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1
 export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
 prefix="$tools/riscv/bin/riscv32-pico-elf-"
 picotool="$tools/picotool/picotool/picotool"
-mkdir -p "$work/input/actual" "$work/input/model"
+mkdir -p "$work/input/actual" "$work/input/model" "$work/input/actual-memory"
 configure() {
   local profile="$1" source="$2"
   cmake -S "$root/firmware/pico2/browser-rv32" -B "$work/build-$profile" -G Ninja \
@@ -37,7 +37,8 @@ configure() {
 # asset extractor removes the entire learner object before partial linking.
 cp "$root/content/chapters/01/periodic.c" "$work/input/actual/lesson.c"
 cp "$root/content/chapters/02/polling.c" "$work/input/model/lesson.c"
-for profile in actual model; do
+cp "$root/content/chapters/15/static-or-dynamic-queue.c" "$work/input/actual-memory/lesson.c"
+for profile in actual model actual-memory; do
   source="$work/input/$profile/lesson.c"
   configure "$profile" "$source"
   cmake --build "$work/build-$profile" --parallel 4
@@ -66,10 +67,11 @@ from pathlib import Path
 root,profile,target=Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3])
 pins=json.loads((root/'firmware/pico2/pins.json').read_text())
 rv=json.loads((root/'firmware/pico2/browser-rv32/pins.json').read_text())
-manifest={'profile':profile,'target':'rp2350-riscv','consoleStartPolicy':'wait-for-usb-cdc-dtr','sourceSha256':hashlib.sha256((target/'lesson.c').read_bytes()).hexdigest(),
-          'physical_execution_verified':False,'kernelRevision':pins['kernel']['commit'] if profile=='actual' else None,
-          'communityPortRevision':pins['community']['commit'] if profile=='actual' else None,
-          'portAssemblySha256':rv['portPatch']['patchedSha256'] if profile=='actual' else None,
+fixed=json.loads((target/'profile.json').read_text())
+manifest={'profile':profile,'configSha256':fixed['configSha256'],'target':'rp2350-riscv','consoleStartPolicy':'wait-for-usb-cdc-dtr','sourceSha256':hashlib.sha256((target/'lesson.c').read_bytes()).hexdigest(),
+          'physical_execution_verified':False,'kernelRevision':pins['kernel']['commit'] if profile!='model' else None,
+          'communityPortRevision':pins['community']['commit'] if profile!='model' else None,
+          'portAssemblySha256':rv['portPatch']['patchedSha256'] if profile!='model' else None,
           'sdkRevision':pins['sdk']['commit'],'tinyusbRevision':pins['tinyusb']['commit'],'compiler':rv['compiler']}
 (target/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 PY
@@ -85,4 +87,4 @@ fi
 # Source and license archives are not browser runtime dependencies. Only the
 # small relocatables, linker script, app headers and manifest are fetched to build.
 bash "$root/tools/prepare-pico2-rv32-sources.sh" "$cache" "$sources"
-echo "PASS: separately prepared Pico 2 RISC-V actual/model runtime assets (build-only)."
+echo "PASS: separately prepared Pico 2 RISC-V actual/model/actual-memory runtime assets (build-only)."

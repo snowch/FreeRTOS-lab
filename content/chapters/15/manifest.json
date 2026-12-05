@@ -1,0 +1,250 @@
+{
+  "chapter": 15,
+  "title": "Memory and stack discipline",
+  "provenance": "Original FreeRTOS Lab programs, model, explanations and assessments. Actual memory lessons use the selected fixed single-core 100 Hz browser memory profile with the real FreeRTOS Kernel V11.2.0 heap_4 allocator, dynamic and static allocation, kernel-provided static idle storage, a returning malloc-failed hook and stack-watermark API. API behavior refers to the pinned source revision 0adc196d4bd52a2d91102b525b0aafc1e14a2386: https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c (queue creation, copy and deletion), https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/MemMang/heap_4.c (allocation, failure, coalescing and free-space measurements), https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c (task creation and stack fill-pattern scan). The fragmentation program is an original standalone C logical-slot model without a FreeRTOS kernel. Actual free-space and stack samples are discrete API results, not internal memory maps, live registers, physical RAM or proof of worst-case requirements. Fixed Pico 2 memory firmware is a separate physical build configuration; its actual available bytes, stack headroom and timing are unverified. No intentional stack overflow or invalid free is attempted.",
+  "lessons": [
+    {
+      "id": "static-or-dynamic-queue",
+      "title": "Choose storage for a copied queue",
+      "goal": "Create the same queue using two allocation methods. Change `USE_STATIC` from 0 to 1.",
+      "firstRun": "Build & run. Find the free heap decrease at creation and the three received readings.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-memory-100hz"
+      ],
+      "prerequisites": [
+        "queue-copy-and-capacity",
+        "pointer-queue-ownership"
+      ],
+      "objectives": [
+        "Compare an actual dynamically allocated and caller-supplied static queue with identical copied-item behavior.",
+        "Measure the actual available RTOS heap before creation, after creation and after deletion, distinguishing current free bytes from lifetime minimum free.",
+        "Choose a storage lifetime and fixed capacity appropriate to a queue without assuming static storage is free memory."
+      ],
+      "context": "A monitor needs a queue for complete readings. Its capacity is known: four items of two unsigned fields. An application can ask FreeRTOS to allocate the queue's storage or supply storage itself. In this experiment one task owns the queue, sends three complete items, receives them in order, checks emptiness and deletes the queue after its last use. There is no other application allocation during these measurements. The fixed memory profile has a 65,536-byte RTOS heap pool, but the Owner task and initialized kernel objects already exist at the first sample. Not all configured pool bytes are available.",
+      "definitions": [
+        {
+          "term": "Allocation",
+          "meaning": "Providing memory for an object that will be used by the program. Dynamic queue creation obtains storage from the RTOS heap in this configuration; static creation uses buffers supplied by the application."
+        },
+        {
+          "term": "RTOS heap",
+          "meaning": "A memory pool used by the configured FreeRTOS allocator for objects and application allocations. It is not the total device RAM, C library heap or task stack."
+        },
+        {
+          "term": "Queue control block",
+          "meaning": "Storage for the kernel's queue bookkeeping, separate from the memory holding copied items. StaticQueue_t supplies the proper control storage type for this API."
+        },
+        {
+          "term": "Storage lifetime",
+          "meaning": "How long allocated or declared storage remains valid. Here the static control and payload arrays have program lifetime."
+        },
+        {
+          "term": "Minimum-ever free (low-water)",
+          "meaning": "The smallest free-heap value recorded by this allocator so far. Freeing a block increases current free space but does not reset this minimum."
+        }
+      ],
+      "source": "static-or-dynamic-queue.c",
+      "scenario": "ch15-static-or-dynamic-queue",
+      "events": "memory-queue",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Owner"
+      },
+      "prediction": "Keep USE_STATIC = 0 and DEPTH = 4. Predict the three received sequence/value pairs. Will the current free heap fall when the dynamic queue is created? Will deleting it restore current free space and the minimum-ever value in the same way?",
+      "run": "Build & run. In owner find xQueueCreate in the dynamic branch. The sample_heap function stores the actual results of xPortGetFreeHeapSize and xPortGetMinimumEverFreeHeapSize in a small record. Both creation branches use the same checked send and receive loops; the queue copies each complete Reading. Find vQueueDelete after the final receive and empty count check. No other task uses this handle.",
+      "inspect": "Read the Queue allocation line, item size, requested payload storage and StaticQueue_t type size. Compare Heap before create, Heap after create and Heap after delete, with both current free and minimum ever values. Read the received sequences and values (1/101, 2/102, 3/103) and the count before deletion. The optional Trace, timeline and metrics shows discrete actual heap API samples and copy checkpoints, not an allocator block map.",
+      "edit": "Change only #define USE_STATIC 0 to #define USE_STATIC 1. Build & run. Observe that xQueueCreateStatic now uses the file-scope control and storage declarations; these exist only in the static branch. Compare the decrease in current free heap at creation and the received readings with the starter.",
+      "interpret": "Both runs deliver the same three copied readings; the value sum is 306. In the starter browser run, the item is 8 bytes, the requested payload is 32 bytes and the StaticQueue_t type is 72 bytes. The dynamic queue reduces available RTOS heap by 128 bytes at creation, then deletion restores the available bytes in this isolated experiment. With USE_STATIC = 1 the observed heap decrease at creation is zero because its storage is supplied by the caller. It still occupies memory: four items require 4 times sizeof(Reading) bytes, plus the control object. The actual heap decrease in the dynamic branch includes allocator bookkeeping and alignment, not only copied payload. Minimum-ever free does not rise after deletion. Static storage must remain valid and sufficiently large; it is not returned to the RTOS heap. These actual browser samples refer to the selected memory configuration. The independently fixed Pico 2 memory build has its own kernel objects, timer service and memory accounting; no equal physical byte counts are promised.",
+      "exercise": "Reset to starter. Change DEPTH from 4 to 6. Predict the requested payload bytes using the printed item size, then build & run. Compare the observed dynamic heap decrease (144 bytes in the selected browser run) and the three unchanged readings. Next change only USE_STATIC from 0 to 1 and compare the static storage size and heap samples at depth 6.",
+      "hint": "Multiply the number of available item positions by sizeof(Reading) for requested payload capacity. Current heap free and minimum-ever free are different measurements. Compare samples within each run.",
+      "assessment": {
+        "prompt": "A caller passes ordinary (non-static) local control and item buffers to xQueueCreateStatic; the function returns, then a task uses the queue. Is that safe? If the static queue has zero RTOS-heap decrease, does it occupy no memory?",
+        "answer": "No. The supplied control and item-storage objects must remain valid for every use of the queue. A local object's storage can cease to be valid when its function returns. Here the file-scope buffers remain valid for the whole run. A zero RTOS-heap decrease means this use came from other reserved storage, not that it occupies no memory."
+      },
+      "transfer": "Design a queue for a long-lived environmental monitor of known capacity, and one for a short-lived exchange created and deleted on demand. Choose and justify static or dynamic storage, how much copied payload capacity is required, when each object is valid, how you check creation, and how you ensure nobody uses a deleted handle."
+    },
+    {
+      "id": "bounded-heap-allocation-failure",
+      "title": "Handle allocation failure and recover",
+      "goal": "Observe a real bounded RTOS allocation failure. Change `BLOCK_BYTES` from 8192 to 16384.",
+      "firstRun": "Build & run. Find the first NULL result, successful block count and free heap after cleanup.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-memory-100hz"
+      ],
+      "prerequisites": [
+        "static-or-dynamic-queue"
+      ],
+      "objectives": [
+        "Observe legitimate bounded pvPortMalloc failure in the real selected RTOS pool, including the configured malloc-failed callback.",
+        "Check allocation before use, release exactly the owned successful blocks and verify a small subsequent allocation.",
+        "Interpret actual current free bytes, minimum-ever free and largest-free-block samples without claiming physical memory or exact maximum request size."
+      ],
+      "context": "A controller needs temporary reading buffers, but the RTOS allocator has a finite pool. This program makes at most twelve requests of 8,192 bytes each using pvPortMalloc. It stops at the first NULL pointer or after all twelve attempts. It touches only the first and last byte of each successfully allocated block, keeps those pointers in a fixed array, releases each exactly once and tests a small 1,024-byte recovery allocation. It does not exhaust the device's general memory or intentionally corrupt memory. One task owns all these blocks and records actual heap measurements after scheduler initialization. The selected browser uses heap_4 with a fixed 65,536-byte RTOS heap; the board uses a separate memory configuration.",
+      "definitions": [
+        {
+          "term": "pvPortMalloc / vPortFree",
+          "meaning": "The configured FreeRTOS allocator and release functions. A successful allocation returns a pointer to owned storage; the caller must check it and release only a valid owned allocation once."
+        },
+        {
+          "term": "NULL",
+          "meaning": "A pointer that denotes no allocated object here. A failed pvPortMalloc returns NULL; do not read or write through that pointer."
+        },
+        {
+          "term": "Attempt guard",
+          "meaning": "A finite bound on requests independent of the allocator's success or failure. Reaching the limit without NULL is not evidence of allocation failure."
+        },
+        {
+          "term": "Malloc-failed hook",
+          "meaning": "A callback the kernel can call when an allocation fails if enabled in its fixed configuration. This returning hook increments a bounded counter only; the calling task must still check the actual result."
+        },
+        {
+          "term": "Largest free block",
+          "meaning": "The largest available free block reported by heap_4 via vPortGetHeapStats. Allocator headers and alignment can affect the largest request that fits; this is not a complete allocation map."
+        }
+      ],
+      "source": "bounded-heap-allocation-failure.c",
+      "scenario": "ch15-bounded-heap-allocation-failure",
+      "events": "memory-heap",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Owner"
+      },
+      "prediction": "Begin with BLOCK_BYTES = 8192. The configured pool is 65,536 bytes and some of it is already used. Can eight complete requests of this size fit together? Predict how changing the request size to 16,384 will affect the number that can succeed. What must the program do before touching a returned pointer?",
+      "run": "Build & run. In owner, find pvPortMalloc and the immediate NULL check. Only non-NULL blocks enter owned; only their first and last byte are touched. The callback records actual failures without printing or allocating. The later loop calls vPortFree once per saved pointer and clears it. The recovery request is separately checked and released.",
+      "inspect": "Read Configured RTOS heap, Before attempts and each Attempt line, including actual allocation status and current/minimum-ever free bytes. Compare Successful allocations, NULL observed, attempt guard reached and Malloc-failed hook calls. Find Largest free block after attempts, After freeing owned blocks, Recovery allocation and After freeing recovery block. The optional Trace lists actual application attempts, endpoints, releases and heap API samples, not all allocator blocks or continuous usage.",
+      "edit": "Change only #define BLOCK_BYTES 8192 to #define BLOCK_BYTES 16384. Build & run. Compare successful allocation count, first NULL, hook count, the recorded free-space values and final restoration with the starter.",
+      "interpret": "The starter browser capture has seven successful 8,192-byte allocations followed by NULL on attempt 8. With 16,384-byte requests, three succeed and attempt 4 returns NULL. A larger request consumes more of the finite pool, so fewer fit in this observed fixture. The callback increments once for the failed attempt, but does not recover any memory. The task handles the result and releases only its successful allocations. Current free bytes return to their pre-attempt value, the low-water value stays low, and the small recovery request succeeds (endpoint checksum 36). The requested payload total does not include the allocator's headers and alignment; the largest free block is a sampled allocator metric, not a guaranteed maximum request size. The attempt guard keeps this fixture bounded even on a target where no NULL occurs. Heap counts and results may differ on the separate Pico 2 memory profile; no physical memory measurement is made.",
+      "exercise": "Reset to starter. Change BLOCK_BYTES from 8192 to 4096. Predict whether the twelve allowed requests necessarily reach NULL. Build & run and distinguish the guard result from a failure-hook call. In the selected browser run all twelve 4,096-byte requests succeed before the guard, with no NULL or hook call. Multiply successful count by requested bytes and compare that payload total with the actual free-heap decrease before cleanup.",
+      "hint": "If all allowed requests succeed, the program reports attempt guard reached 1 and NULL observed 0. That is an actual bounded result, not a failed allocation. After release, read the minimum-ever field separately from the current free field.",
+      "assessment": {
+        "prompt": "A monitor requests a temporary buffer, gets NULL, and retries without releasing anything. Will a malloc-failed callback guarantee the next attempt succeeds? Why should the lifetime minimum-free result remain low after successful cleanup?",
+        "answer": "No. The callback here only counts a real failure; it does not make storage available. The caller should choose a bounded failure policy such as dropping an optional request, waiting for resources under an explicit protocol or preallocation. The lifetime minimum preserves the observed low-water mark even when current free bytes are restored."
+      },
+      "transfer": "For a monitor that cannot silently discard an important reading, choose how to handle a rejected buffer request without an endless retry loop. Explain the trade-offs of bounded buffering, backpressure and preallocated storage, what to release, and what the actual free-space metrics can and cannot establish about future requests."
+    },
+    {
+      "id": "fragmentation-and-heap-strategies",
+      "title": "Model free space and contiguous blocks",
+      "goal": "Compare two layouts with the same free space. Change `FREE_PATTERN` from 0 to 1.",
+      "firstRun": "Build & run the concept model. Find the largest free run and whether a three-slot request fits.",
+      "minutes": 10,
+      "mode": "concept-model",
+      "profiles": [
+        "concept-model"
+      ],
+      "prerequisites": [
+        "bounded-heap-allocation-failure"
+      ],
+      "objectives": [
+        "Explain why equal total free space need not imply the same contiguous allocation capacity.",
+        "Compare a model with separated free runs and adjacent free slots using an actual C first-fit scan.",
+        "Choose suitable heap or pool strategies without treating the logical slots as an actual FreeRTOS heap map."
+      ],
+      "context": "A memory pool can have enough total unused space but no sufficiently large contiguous region. Here an original standalone C model uses eight logical slots numbered zero to seven. A letter occupies a slot and a dot is empty. Four groups A, B, C and D each start with two adjacent slots. Releasing separated groups A and C leaves two free runs; releasing adjacent B and C leaves one longer run. The program scans for the first contiguous run that can fit a new group E. This is not the actual heap_4 implementation, does not use real malloc/free and has no kernel.",
+      "definitions": [
+        {
+          "term": "Contiguous",
+          "meaning": "Adjacent positions without a gap or a still-occupied allocation between them."
+        },
+        {
+          "term": "Fragmentation",
+          "meaning": "Free space can be divided into separated regions so that a single larger contiguous request cannot fit even though the sum of the free regions is large enough."
+        },
+        {
+          "term": "First fit (model)",
+          "meaning": "Choose the first run of adjacent free slots that is long enough for the request. The model scans from slot zero."
+        },
+        {
+          "term": "Coalescing",
+          "meaning": "Combining adjacent free regions so they can be used as one larger free region. It does not move a still-live object to join separated regions."
+        },
+        {
+          "term": "Metadata and alignment",
+          "meaning": "Actual allocators reserve bookkeeping information and may round requests or position blocks at aligned addresses. The logical-slot model deliberately omits these costs."
+        }
+      ],
+      "source": "fragmentation-and-heap-strategies.c",
+      "scenario": "ch15-fragmentation-and-heap-strategies",
+      "events": "fragmentation-model",
+      "prediction": "Begin with FREE_PATTERN = 0 and REQUEST_SLOTS = 3. The initial layout is AABBCCDD. Remove the two As and the two Cs. Count total free slots and the longest free run. Does a three-slot request fit?",
+      "run": "Build & run. Read release_group and first_fit. The first_fit routine counts adjacent empty slots and returns the starting index of the first adequate run, or SLOT_COUNT if no run fits. The model places E only after verifying a valid start and empty destination slots. It prints each layout and its own computed free counts.",
+      "inspect": "The Console shows Initial groups, After releases, Request and After request. A dot is empty; letters identify logical groups. In the starter inspect the separated free runs in ..BB..DD. There are four free slots but the largest run is two, so the request fails. Optional Trace, timeline and metrics displays the recorded model slots themselves, not kernel memory.",
+      "edit": "Change only #define FREE_PATTERN 0 to #define FREE_PATTERN 1. Build & run. Compare After releases and Request with the starter. Which zero-based slot does the new group occupy?",
+      "interpret": "Releasing B and C gives AA....DD. Total free is still four, but the longest run is four, so the request for three slots fits at slot 2 and leaves AAEEE.DD. This is a model of contiguity, not a reconstruction of actual heap_4 addresses or headers. FreeRTOS provides different allocation strategies: heap_1 allocates but does not free; heap_2 can release but does not merge adjacent free blocks; heap_3 wraps the C library allocator; heap_4, selected in the actual browser profile, coalesces adjacent free blocks; heap_5 can use explicitly configured multiple memory regions and similarly coalesce adjacent free blocks. Not all these strategies are linked in this lab and none is universally best. The actual free-space samples in the prior lesson describe measured allocator metrics only. A total-free number by itself cannot establish actual fragmentation or whether a specific request fits.",
+      "exercise": "Reset to starter. Change REQUEST_SLOTS from 3 to 2. Predict the first adequate run and resulting layout. Build & run, then count the remaining slots. No occupied group's position should change.",
+      "hint": "Search from slot 0 in order. A live group between two free runs breaks contiguity. Free total counts every dot; largest run counts only consecutive dots.",
+      "assessment": {
+        "prompt": "Two layouts both have four free logical slots. One has two separate runs of two slots and the other has a single run of four. Can both fit a request of three? Does this prove the actual heap has these layouts?",
+        "answer": "Only the contiguous run of four can fit three slots in this model. The C run demonstrates its explicit logical rules, not the actual allocator's block layout. Real allocations have metadata, alignment and other implementation details."
+      },
+      "transfer": "Reset to starter and change REQUEST_SLOTS from 3 to 4. Predict and run with FREE_PATTERN = 0, then change only FREE_PATTERN to 1 and run again. Explain which policy could reduce fragmentation risk for long-lived, equally sized monitor buffers, such as a preallocated pool of uniform slots. What evidence would you need before claiming a real heap could fit a given request under changing workloads?"
+    },
+    {
+      "id": "stack-headroom-and-watermark",
+      "title": "Inspect unused task stack headroom",
+      "goal": "Observe task stack high-water marks (minimum unused space). Change `LOCAL_WORDS` from 16 to 64.",
+      "firstRun": "Build & run. Compare the Worker stack size, checksum and unused stack words before and after work.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-memory-100hz"
+      ],
+      "prerequisites": [
+        "nested-calls-and-context",
+        "bounded-heap-allocation-failure"
+      ],
+      "objectives": [
+        "Convert the actual requested task stack size from StackType_t words to bytes and identify the pattern-derived minimum-unused metric.",
+        "Compare the actual watermark samples and checked local-work checksum across safely bounded source edits.",
+        "Explain why a watermark is not live stack use, proof of worst-case margin or the same as an overflow-detection hook."
+      ],
+      "context": "A task needs storage for nested calls and automatic local data. Worker requests 512 stack words, waits until tick 2, fills and reads a small local array of unsigned elements in nested calls, then parks without deleting itself. Observer samples Worker's actual watermark while Worker is Blocked before and after this work (ticks 1 and 4 in the selected browser run). Observer uses its own stack and prints only after the capture is sealed. LOCAL_WORDS controls the count of unsigned array elements, not the assigned task stack size. Volatile forces the lesson to perform the element accesses; it is not being used as a synchronization mechanism. These are deliberately generous task stacks and bounded local arrays; the experiments do not attempt overflow.",
+      "definitions": [
+        {
+          "term": "Task stack word",
+          "meaning": "One StackType_t unit for the FreeRTOS task stack size. Multiply requested words by sizeof(StackType_t) to convert to requested bytes on this target; do not assume all ports use the same size."
+        },
+        {
+          "term": "Stack high-water mark",
+          "meaning": "uxTaskGetStackHighWaterMark returns the minimum pattern-derived unused stack words since creation, obtained by scanning the remaining fill pattern. Smaller unused headroom means the stack's observed use reached deeper, but it is not the current stack pointer or exact live free space."
+        },
+        {
+          "term": "Automatic storage",
+          "meaning": "Local objects with lifetime tied to a function call. Their actual frame placement and storage depend on the compiler; a local array size is not the entire task's stack demand."
+        },
+        {
+          "term": "Stack overflow detection",
+          "meaning": "Kernel checking and possible overflow callback when supported and enabled by the port/configuration. It is distinct from a watermark query and does not guarantee every overflow is detected."
+        },
+        {
+          "term": "Margin",
+          "meaning": "Headroom kept beyond the requirements established by suitable analysis and representative testing, including deeper and rare paths. One observed minimum-unused result is not a proved worst-case requirement."
+        }
+      ],
+      "source": "stack-headroom-and-watermark.c",
+      "scenario": "ch15-stack-headroom-and-watermark",
+      "events": "memory-stack",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Worker",
+        "2": "Observer"
+      },
+      "prediction": "Keep STACK_WORDS = 512 and LOCAL_WORDS = 16. The array contains values 1 through 16. Predict their sum. What should happen to the minimum-unused watermark after more stack work within the same run? Does that reveal the exact size of the array's frame?",
+      "run": "Build & run. In main find the stack size in xTaskCreate for Worker; Observer has its own stack. Find scratch_sum and nested_work, then sample_worker: the actual state and uxTaskGetStackHighWaterMark result are sampled through the valid Worker handle. Worker remains alive and Blocked at both query points. No stack address or live register is read.",
+      "inspect": "Read Worker requested stack, sizeof(StackType_t) and the requested bytes. Compare Local unsigned elements and checksum, Before work and After work in words and bytes. The small local array may leave the observed watermark unchanged if earlier startup or context work already touched as much stack. Optional Trace, timeline and metrics displays the actual sampled state and watermark, not continuous stack usage or a frame drawing.",
+      "edit": "Change only #define LOCAL_WORDS 16 to #define LOCAL_WORDS 64. Build & run. Predict the new checksum, then compare the observed after-work unused stack words with the starter. Keep the requested Worker stack unchanged at 512 words.",
+      "interpret": "The starter checksum is 136; the edited checksum is 2080. In the selected browser capture, the starter reports 457 unused stack words before and after; the edited run reports 457 before and 421 after. With this compiler and these safe arrays, the edited example leaves less observed unused headroom. This is a pattern-derived minimum across the task's life so far, not just the local array. It need not change when a small helper does not exceed a previously touched depth. The numerical difference is not an exact measurement of frame layout or array storage; compiler choices, startup, kernel context and parking also affect it. The printed word size and conversion belong to this build. The separate Pico 2 memory firmware has its own compiler, kernel/SDK port and stack requirements; physical headroom and timing have not been measured here.",
+      "exercise": "Reset to starter. Change STACK_WORDS from 512 to 384, leaving LOCAL_WORDS at 16. Build & run. Use the printed stack-word size to compare requested bytes and the observed minimum-unused words; check the same checksum. Both requested sizes were selected for this bounded browser fixture: do not progressively reduce them until a crash.",
+      "hint": "The sum of values 1 through n is n times (n + 1) divided by 2. Smaller minimum-unused words indicate deeper observed usage relative to the assigned stack. The watermark cannot tell exactly how many bytes are free right now.",
+      "assessment": {
+        "prompt": "Worker reports a positive minimum-unused watermark after a small test. Is this sufficient to choose that task's production stack size or to guarantee it cannot overflow? Does static allocation remove the need for stack sizing and allocation checks?",
+        "answer": "No. A finite run does not cover every call path, error path, compiler choice or workload. Estimate required stack in the port's units, include a justified margin, test representative worst-case paths and use suitable checking when supported. An overflow hook is distinct from the watermark and does not prove all overflows will be detected. Static storage still has a finite size and must be suitable and valid."
+      },
+      "transfer": "A monitoring task later adds decoding, error reporting and library calls. Explain how you would budget task stack words and justify margin, test representative deeper paths, check allocation results, and separately account for interrupt/other task stacks and the RTOS heap. What additional physical target evidence is needed before claiming a real worst-case memory or timing guarantee?"
+    }
+  ]
+}

@@ -40,8 +40,9 @@ export async function runOfflineCourseMatrix(browser,context,base,release,invent
     const published=inventory.chapters.flatMap(c=>c.lessons.map(l=>({...l,chapter:c.chapter})));
     const sorted=x=>x.slice().sort();const ids=published.map(l=>l.id);assert.equal(ids.length,inventory.lessonCount);assert.equal(new Set(ids).size,ids.length);
     assert.deepEqual(sorted(matrix.map(x=>x.id)),sorted(ids),'Every published route has a starter/meaningful edit and board fixture');assert.deepEqual(sorted(Object.keys(OFFLINE_ORACLES)),sorted(ids),'Every current/future route has an explicit offline semantic oracle');
-    const byId=new Map(published.map(l=>[l.id,l]));for(const item of matrix){const lesson=byId.get(item.id);assert.equal(lesson.route,`chapters/${String(lesson.chapter).padStart(2,'0')}/${item.id}/`);assert.equal(lesson.scenario,`ch${lesson.chapter}-${item.id}`);assert.equal(item.source,`${String(lesson.chapter).padStart(2,'0')}/${lesson.source}`);assert.equal(lesson.mode,item.profile==='actual'?ACTUAL:MODEL);assert.deepEqual(lesson.profiles,manifest.scenarioProfiles[lesson.scenario]);assert(item.edits.length>0);}
+    const byId=new Map(published.map(l=>[l.id,l]));for(const item of matrix){const lesson=byId.get(item.id);assert.equal(lesson.route,`chapters/${String(lesson.chapter).padStart(2,'0')}/${item.id}/`);assert.equal(lesson.scenario,`ch${lesson.chapter}-${item.id}`);assert.equal(item.source,`${String(lesson.chapter).padStart(2,'0')}/${lesson.source}`);assert(['actual','actual-memory','model'].includes(item.profile));assert.equal(lesson.mode,item.profile==='model'?MODEL:ACTUAL);assert.equal(manifest.pico2.scenarioProfiles[lesson.scenario],item.profile);assert.deepEqual(lesson.profiles,manifest.scenarioProfiles[lesson.scenario]);assert(item.edits.length>0);}
     assert.deepEqual(sorted(Object.keys(manifest.pico2.scenarios)),sorted(published.map(l=>l.scenario)));
+    assert.deepEqual(manifest.pico2.scenarioProfiles,Object.fromEntries(matrix.map(item=>[byId.get(item.id).scenario,item.profile])));
     const expectedRuns=published.flatMap(l=>l.profiles.flatMap(p=>['baseline','edited'].map(v=>`${l.id}/${p}/${v}`)));const runs=new Set(),profiles=new Set(),baseline=new Map(),receipts=[];
     const board=await runPico2FirmwareTests(browser,base,{
         offlineContext:context,evidenceDir,readManifest:async page=>{assert.equal(await page.locator('meta[name="lab-release"]').getAttribute('content'),release.id);return cachedBytes(page,base,release,'assets/manifest.json');},
@@ -71,9 +72,18 @@ export async function runOfflineCourseMatrix(browser,context,base,release,invent
             console.log('PASS genuine fully offline C starter/edit/profile:',item.id,variant,lesson.profiles.join(','));return last;
         },
         afterLesson:async ({page,item,scenario,canonical,edited})=>{
-            if(item.id!=='first-run')return;
+            if(!['first-run','static-or-dynamic-queue','fragmentation-and-heap-strategies'].includes(item.id))return;
             await openDisclosure(page,'hardware-tools');await openDisclosure(page,'firmware-transfer');const instructions=await page.locator('#firmware-transfer').innerText();assert.match(instructions,/BOOTSEL/);assert.match(instructions,/USB host\/OTG/);assert.match(instructions,/file manager/);assert.match(instructions,/not verified/);
-            await openDisclosure(page,'hardware-project-tools');const project=readZip(await download(page,'#download-pico2'));assert.equal(project.get('lesson.c'),edited);assert.equal(project.get('profile.txt'),'actual\n');assert(project.has('build.sh'),'Advanced native source kit is itself available offline');assert.match(project.get('README.md'),/without a timeout/);assert(project.has('tests/firmware/verify_console_gate.py'),'Offline kit includes native gate verifier');
+            await openDisclosure(page,'hardware-project-tools');const project=readZip(await download(page,'#download-pico2'));assert.equal(project.get('lesson.c'),edited);assert.equal(project.get('profile.txt'),item.profile+'\n');assert(project.has('build.sh'),'Advanced native source kit is itself available offline');
+            const kitBytes=await cachedBytes(page,base,release,'assets/pico2-kit.json');assert.equal(sha(kitBytes),manifest.assets['pico2-kit.json'].sha256);
+            const kit=JSON.parse(kitBytes);assert.equal(kit.consoleStartPolicy,'wait-for-usb-cdc-dtr');assert.deepEqual(kit.profileConfigs,{
+                actual:{'firmware/pico2/lesson/FreeRTOSConfig.h':'59c6e8e9055025fd48f336ca4dd01d0ffb31865251a58d7a2fbb0fdb036bfa7b','firmware/pico2/FreeRTOSConfig.h':'ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'},
+                'actual-memory':{'firmware/pico2/lesson/memory/FreeRTOSConfig.h':'b67db8a84a6251b0acf149915df83c9ff645da02531f5dcc5e6be74d28ac86d8','firmware/pico2/FreeRTOSConfig.h':'ad8fc0c63ae1d9e899e44f8e041795a68d08bf3898984621540d611c87884e40'},
+                model:{'runtime/rv32/model/lab_model.h':'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc'}
+            });
+            const kitProfile=kit.profileConfigs[item.profile];assert(Object.keys(kitProfile).length>0,'Selected Arm config exact header paths');
+            for(const [path,hash] of Object.entries(kitProfile)){assert.match(hash,/^[a-f0-9]{64}$/);assert(project.has(path),path);assert.equal(sha(project.get(path)),hash,'Selected native Arm source header identity '+path);}
+            if(item.id!=='first-run')return;assert.match(project.get('README.md'),/without a timeout/);assert(project.has('tests/firmware/verify_console_gate.py'),'Offline kit includes native gate verifier');
             // A saved edited draft survives a genuinely offline reload; Reset
             // and Restore prior draft remain available without network.
             const reload=await page.reload({waitUntil:'domcontentloaded'});assert(reload.ok()&&reload.fromServiceWorker());await ready(page);assert.equal(await page.locator('#code').inputValue(),edited);assert.equal(await page.evaluate(()=>window.output),null);assert(await page.locator('#download-uf2').isDisabled());

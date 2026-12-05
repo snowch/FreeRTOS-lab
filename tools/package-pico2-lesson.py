@@ -2,6 +2,9 @@
 """Generate the portable project and common JSON kit used by the workbench."""
 import argparse
 import json
+import sys
+sys.dont_write_bytecode = True
+from board_profiles import verify_arm_configs
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -9,13 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "firmware/pico2/FreeRTOSConfig.h", "firmware/pico2/pins.json",
     "firmware/pico2/THIRD_PARTY.md", "firmware/pico2/lesson/CMakeLists.txt",
-    "firmware/pico2/lesson/FreeRTOSConfig.h", "firmware/pico2/lesson/board.c",
+    "firmware/pico2/lesson/FreeRTOSConfig.h", "firmware/pico2/lesson/memory/FreeRTOSConfig.h",
+    "firmware/pico2/lesson/board.c",
     "firmware/pico2/lesson/README.md", "runtime/rv32/model/lab_model.h",
     "tools/prepare-pico2-build.sh", "tools/build-pico2-lesson.sh",
-    "tools/pico2-lesson-build-env.sh", "tools/package-pico2-lesson.py",
-    "tests/firmware/verify_lesson.py", "tests/firmware/verify_artifacts.py", "tests/firmware/verify_console_gate.py",
+    "tools/pico2-lesson-build-env.sh", "tools/package-pico2-lesson.py", "tools/board_profiles.py",
+    "tests/firmware/verify_lesson.py", "tests/firmware/verify_artifacts.py", "tests/firmware/verify_console_gate.py", "tests/firmware/verify_memory_profile.py",
 )
-PROFILES = {"actual": "Actual FreeRTOS kernel (physical execution unverified)",
+PROFILES = {"actual-memory": "Actual FreeRTOS memory profile (physical execution unverified)",
+            "actual": "Actual FreeRTOS kernel (physical execution unverified)",
             "model": "Standalone C conceptual model (physical execution unverified)"}
 BUILD = """#!/usr/bin/env bash
 set -euo pipefail
@@ -29,7 +34,7 @@ def kit():
     files = {path: (ROOT / path).read_text() for path in FILES}
     files["README.md"] = files["firmware/pico2/lesson/README.md"]
     files["build.sh"] = BUILD
-    return {"schema": 1, "files": files, "profiles": PROFILES, "consoleStartPolicy": "wait-for-usb-cdc-dtr"}
+    return {"schema": 1, "files": files, "profiles": PROFILES, "profileConfigs": verify_arm_configs(ROOT), "consoleStartPolicy": "wait-for-usb-cdc-dtr"}
 
 
 def write_project_zip(destination, source, profile):

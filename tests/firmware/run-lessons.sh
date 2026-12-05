@@ -17,7 +17,7 @@ python3 "$root/tests/firmware/prepare-lesson-matrix.py" "$root/content/chapters"
 setup_lesson_environment "$root" "$cache" "$work/tools"
 # Reuse SDK/kernel compiled object files for each profile. A single fixed
 # source path for each profile avoids changes to unrelated object paths.
-mkdir -p "$work/input/actual" "$work/input/model"
+mkdir -p "$work/input/actual" "$work/input/model" "$work/input/actual-memory"
 while read -r lesson profile; do
   for variant in baseline edited; do
     source="$work/input/$profile/lesson.c"

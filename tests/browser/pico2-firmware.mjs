@@ -6,7 +6,8 @@ import {openDisclosure,assertConsoleCleared,assertConsole} from './console.mjs';
 
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const utf8=value=>Buffer.from(value,'utf8');
-const modeFor=profile=>profile==='actual'?'freertos-browser':'concept-model';
+const BOARD_PROFILES=['actual','actual-memory','model'];
+const modeFor=profile=>{assert(BOARD_PROFILES.includes(profile),'Qualified board profile '+profile);return profile==='model'?'concept-model':'freertos-browser';};
 function makeEdit(source, edits) {
     let next=source;
     for(const [name,before,after] of edits){
@@ -25,9 +26,9 @@ async function download(page,id,extension,sourceHash){
 }
 async function readIdentity(page){
     const entries=await page.locator('#firmware-identity > dt').evaluateAll(terms=>terms.map(term=>[term.textContent,term.nextElementSibling.textContent]));
-    assert.deepEqual(entries.map(([name])=>name),['Target','Kernel linked','Console startup',
+    assert.deepEqual(entries.map(([name])=>name).sort(),['Target','Board profile','Kernel linked','Console startup',
         'Submitted C SHA-256','Runtime manifest SHA-256','Board configuration SHA-256',
-        'Build identity SHA-256','ELF SHA-256','UF2 SHA-256','UF2 size','Physical execution']);
+        'Build identity SHA-256','ELF SHA-256','UF2 SHA-256','UF2 size','Physical execution'].sort());
     return Object.fromEntries(entries);
 }
 async function waitResult(page){
@@ -71,7 +72,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
         'Evidence directory must be empty or a prior test-owned directory');
     if(existing.length)for(const name of existing)await rm(join(evidence,name),{recursive:true,force:true});
     await writeFile(marker,markerText);
-    const expectedScenarios={};
+    const expectedScenarios={},expectedScenarioProfiles={};
     const page=offline?await options.offlineContext.newPage():await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:820},acceptDownloads:true});
     const context=page.context(),requests=[],external=[],errors=[];
     const observeRequest=request=>{
@@ -97,7 +98,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
     try {
         for(const item of matrix){
             const scenario=await open(item),mode=modeFor(item.profile);
-            expectedScenarios[scenario]=mode;
+            expectedScenarios[scenario]=mode;expectedScenarioProfiles[scenario]=item.profile;
             const canonical=await readFile(join('content/chapters',item.source),'utf8');
             assert.equal(await page.locator('#code').inputValue(),canonical,'actual starter C from published lesson '+item.id);
             const bytes=offline?await options.readManifest(page):await (async()=>{const response=await page.request.get(new URL('assets/manifest.json',base).href);assert(response.ok());return response.body();})();
@@ -106,13 +107,22 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             manifest=JSON.parse(bytes.toString('utf8'));manifestHash=sha(bytes);manifestBytes=bytes;
             assert.equal(manifest.pico2.target,'rp2350-riscv');
             assert.equal(manifest.pico2.consoleStartPolicy,'wait-for-usb-cdc-dtr');
-            for(const profile of ['actual','model'])assert.equal(manifest.pico2.profiles[profile].consoleStartPolicy,manifest.pico2.consoleStartPolicy);
+            assert.deepEqual(Object.keys(manifest.pico2.profiles).sort(),BOARD_PROFILES);
+            for(const profile of BOARD_PROFILES)assert.equal(manifest.pico2.profiles[profile].consoleStartPolicy,manifest.pico2.consoleStartPolicy);
             assert.deepEqual(manifest.pico2.pins,expectedPins,'Pinned physical SDK/port/compiler build inputs');
             assert.equal(manifest.pico2.profiles.actual.kernelLinked,true);
+            const memoryBoard=manifest.pico2.profiles['actual-memory'];assert.equal(memoryBoard.kernelLinked,true);
+            for(const field of ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark']){assert.equal(memoryBoard[field],true);for(const token of ['actual','model'])assert.equal(manifest.pico2.profiles[token][field],undefined);}
+            assert.equal(manifest.pico2.profiles.actual.configSha256,'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164');
+            assert.equal(manifest.pico2.profiles.model.configSha256,'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc');
+            assert.equal(memoryBoard.configSha256,'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089');
+            assert.notEqual(memoryBoard.configSha256,manifest.pico2.profiles.actual.configSha256);
             assert.equal(manifest.pico2.profiles.model.kernelLinked,false);
             assert.equal(manifest.pico2.profiles.actual.portAssemblySha256,rvPins.portPatch.patchedSha256);
+            assert.equal(memoryBoard.portAssemblySha256,rvPins.portPatch.patchedSha256);
             assert.equal(manifest.pico2.profiles.model.portAssemblySha256,null);
             assert.equal(manifest.pico2.scenarios[scenario],mode);
+            assert.equal(manifest.pico2.scenarioProfiles[scenario],item.profile);
             const configHash=manifest.pico2.profiles[item.profile].configSha256;
             assert.match(configHash,/^[0-9a-f]{64}$/);
             let baseline;
@@ -137,7 +147,8 @@ export async function runPico2FirmwareTests(browser,base,options={}){
                     sourceHash,manifestHash,configHash};
                 const buildHash=sha(utf8(JSON.stringify(identity)));
                 assert.equal(fields.Target,'Pico 2 / RP2350 RISC-V');
-                assert.equal(fields['Kernel linked'],item.profile==='actual'?'Yes':'No — standalone concept model');
+                assert.equal(fields['Kernel linked'],item.profile==='model'?'No — standalone concept model':'Yes');
+                assert.equal(fields['Board profile'],item.profile);
                 assert.equal(fields['Submitted C SHA-256'],sourceHash);
                 assert.equal(fields['Runtime manifest SHA-256'],manifestHash);
                 assert.equal(fields['Board configuration SHA-256'],configHash);
@@ -164,7 +175,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
                     writeFile(join(dest,'lesson.c'),utf8(source)),writeFile(join(dest,'firmware.elf'),elf),
                     writeFile(join(dest,'firmware.uf2'),uf2),
                     writeFile(join(dest,'receipt.json'),JSON.stringify({identity,sourceHash,configHash,manifestHash,buildHash,target:identity.target,
-                        profile:item.profile,kernelLinked:item.profile==='actual',
+                        profile:item.profile,kernelLinked:item.profile!=='model',
                         portAssemblySha256:manifest.pico2.profiles[item.profile].portAssemblySha256,
                         consoleStartPolicy:manifest.pico2.profiles[item.profile].consoleStartPolicy,
                         elfSha256:sha(elf),uf2Sha256:sha(uf2),
@@ -184,6 +195,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             console.log('PASS Pico 2 '+(offline?'fully offline':'local')+' firmware starter + named edit/download:',item.id,item.profile);
         }
         assert.deepEqual(manifest.pico2.scenarios,expectedScenarios,'Firmware manifest exactly covers named lesson matrix');
+        assert.deepEqual(manifest.pico2.scenarioProfiles,expectedScenarioProfiles,'Each lesson uses exactly its qualified board profile');
         await writeFile(join(evidence,'manifest.json'),manifestBytes);
         await writeFile(join(evidence,'manifest-hash.txt'),manifestHash+'\n');
         if(offline){assert.deepEqual(external,[]);assert.deepEqual(errors,[]);return {manifestHash,lessons:matrix.length,artifacts:matrix.length*2};}
@@ -286,6 +298,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             const request={protocol:1,runId:1,scenario:'ch1-first-run',mode:'freertos-browser',source,
                 expectedManifestHash:manifestHash,baseUrl:root};
             const cases=[['mode',{...request,mode:'concept-model'}],['scenario',{...request,scenario:'ch1-unknown-lesson'}],
+                ['wrong-requested-profile',{...request,profile:'actual-memory'}],['wrong-memory-profile',{...request,scenario:'ch15-static-or-dynamic-queue',profile:'actual'}],
                 ['empty',{...request,source:''}],['oversize',{...request,source:' '.repeat(65537)+'x'}],
                 ['protocol',{...request,protocol:999}],['manifest',{...request,expectedManifestHash:'0'.repeat(64)}],
                 ['external-base',{...request,baseUrl:'https://unavailable.invalid/'}]];
@@ -301,6 +314,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             return results;
         },{root:base.href,manifestHash,source});
         const reasons={mode:/Unqualified Pico 2 lesson or mode mismatch/,scenario:/Unqualified Pico 2 lesson or mode mismatch/,
+            'wrong-requested-profile':/Unqualified Pico 2 scenario\/profile mapping/,'wrong-memory-profile':/Unqualified Pico 2 scenario\/profile mapping/,
             empty:/Enter 1 to 65536 UTF-8 bytes/,oversize:/Enter 1 to 65536 UTF-8 bytes/,
             protocol:/Unsupported Pico 2 worker protocol/,manifest:/Asset manifest changed since editor load/,
             'external-base':/Invalid Pico 2 project base URL/,'blob-missing-base':/Blob worker requires a project base URL/,
@@ -313,22 +327,28 @@ export async function runPico2FirmwareTests(browser,base,options={}){
         assert.equal(invalid.manifest.errorCode,'MANIFEST_MISMATCH');
         // A self-consistent but unqualified policy must fail closed even
         // when a direct worker caller hashes the altered manifest itself.
-        for(const [mutate,reason] of [
+        for(const [mutate,reason,scenario='ch1-first-run'] of [
             [m=>{delete m.pico2.consoleStartPolicy;},/console start policy mismatch/],
-            [m=>{m.pico2.profiles.actual.consoleStartPolicy='start-immediately';},/Invalid pinned Pico 2 build profile/]
+            [m=>{m.pico2.profiles.actual.consoleStartPolicy='start-immediately';},/Invalid pinned Pico 2 build profile/],
+            [m=>{m.pico2.scenarioProfiles['ch1-first-run']='actual-memory';},/Unqualified Pico 2 scenario\/profile mapping/],
+            [m=>{delete m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue'];},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
+            [m=>{m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue']='actual';},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
+            [m=>{m.pico2.scenarioProfiles['ch15-static-or-dynamic-queue']='model';},/Unqualified Pico 2 scenario\/profile mapping/,'ch15-static-or-dynamic-queue'],
+            [m=>{m.pico2.profiles['actual-memory'].staticAllocation=false;},/Invalid pinned Pico 2 build profile/,'ch15-static-or-dynamic-queue'],
+            [m=>{m.pico2.profiles['actual-memory'].configSha256=m.pico2.profiles.actual.configSha256;},/Invalid pinned Pico 2 build profile|config integrity/i,'ch15-static-or-dynamic-queue']
         ]){
             const badManifest=structuredClone(manifest);mutate(badManifest);
             const body=Buffer.from(JSON.stringify(badManifest)),badHash=sha(body);
             await page.route('**/assets/manifest.json',route=>route.fulfill({status:200,contentType:'application/json',body}));
             try{
-                const result=await page.evaluate(({root,source,badHash})=>new Promise((resolve,reject)=>{
+                const result=await page.evaluate(({root,source,badHash,scenario})=>new Promise((resolve,reject)=>{
                     const worker=new Worker(new URL('pico2-worker.js?v='+badHash,root),{type:'module'});
                     const timer=setTimeout(()=>{worker.terminate();reject(Error('policy worker timeout'));},15000);
                     worker.onmessage=({data})=>{if(data.done){clearTimeout(timer);worker.terminate();resolve(data);}};
                     worker.onerror=error=>{clearTimeout(timer);worker.terminate();reject(Error(error.message));};
-                    worker.postMessage({protocol:1,runId:2,scenario:'ch1-first-run',mode:'freertos-browser',source,
+                    worker.postMessage({protocol:1,runId:2,scenario,mode:'freertos-browser',source,
                         expectedManifestHash:badHash,baseUrl:root});
-                }),{root:base.href,source,badHash});
+                }),{root:base.href,source,badHash,scenario});
                 assert(result.done&&typeof result.error==='string'&&!result.uf2&&!result.elf);
                 assert.match(result.error,reason);
             }finally{await page.unroute('**/assets/manifest.json');}

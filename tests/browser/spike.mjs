@@ -13,6 +13,7 @@ import {runCh1011Tests} from './ch1011.mjs';
 import {runCh1213Tests} from './ch1213.mjs';
 import {runCh14Tests} from './ch14.mjs';
 import {runElfSegmentsTests} from './elf-segments.mjs';
+import {runCh15Tests} from './ch15.mjs';
 import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools,assertSealedOutput} from './console.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
@@ -262,6 +263,7 @@ try{
     await runCh1011Tests(browser,url);
     await runCh1213Tests(browser,url);
     await runCh14Tests(browser,url);
+    await runCh15Tests(browser,url);
     await runElfSegmentsTests(browser,url);
     await runConsoleTests(browser,url);
     await runPico2FirmwareTests(browser,url);

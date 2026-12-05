@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 from verify_rv32_port_repair import check_actual_port_repair
+from verify_memory_profile import verify_memory_profile
 from verify_console_gate import verify_console_gate
 import re
 import struct
@@ -192,7 +193,7 @@ def verify(elf, uf2, profile, prefix, picotool, source=None, expected_source_has
     required = {"lesson_main", "lab_event", "lab_trace", "lab_assert_line", "stdio_init_all"}
     if profile != "reference":
         require(required <= symbols, f"board/application symbols absent: {required - symbols}")
-        description = ("FreeRTOS Lab actual single-core kernel lesson" if profile == "actual"
+        description = ("FreeRTOS Lab actual single-core kernel lesson" if profile in ("actual", "actual-memory")
                        else "FreeRTOS Lab standalone C conceptual model")
         require("USB stdin / stdout" in normalized and description in normalized,
                 "USB stdio/profile metadata absent")
@@ -200,17 +201,19 @@ def verify(elf, uf2, profile, prefix, picotool, source=None, expected_source_has
                 "real program text output symbol absent")
         require(not {"pxCurrentTCBs", "multicore_launch_core1", "multicore_launch_core1_raw"} & symbols,
                 "unexpected SMP/core-launch symbol")
-        if profile == "actual":
+        if profile in ("actual", "actual-memory"):
             require(KERNEL_SYMBOLS | {"lab_trace_seal"} <= symbols,
                     f"actual kernel/port symbols absent: {KERNEL_SYMBOLS - symbols}")
         elif profile == "model":
             require(not KERNEL_SYMBOLS & symbols, f"model linked kernel symbols: {KERNEL_SYMBOLS & symbols}")
     port_repair = None
-    if profile == "actual":
+    if profile in ("actual", "actual-memory"):
         port_repair = check_actual_port_repair(elf, prefix, command)
     elif profile == "model":
         require(not {"lab_capture_initial_irq", "lab_initial_irq_state", "prvRuntimeInitializer"} & symbols,
                 "standalone model unexpectedly linked actual-only startup repair")
+    if profile != "reference":
+        verify_memory_profile(elf, prefix, command, require, profile)
     console_gate = verify_console_gate(elf, prefix, command, "riscv") if profile != "reference" else None
     source_hash = digest(source.read_bytes()) if source is not None else None
     if expected_source_hash is not None:
@@ -228,7 +231,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("uf2", type=Path)
-    parser.add_argument("profile", choices=("actual", "model", "reference"))
+    parser.add_argument("profile", choices=("actual", "actual-memory", "model", "reference"))
     parser.add_argument("--picotool", required=True)
     parser.add_argument("--prefix", required=True, help="RISC-V tool executable path prefix")
     parser.add_argument("--source", type=Path, help="actual submitted learner C file")
