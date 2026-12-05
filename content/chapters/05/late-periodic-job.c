@@ -69,7 +69,7 @@ static void sample(void *parameter)
                    i + 1, job->call, job->target, job->returned,
                    job->result == pdTRUE ? "pdTRUE" : "pdFALSE");
     }
-    printf("Completed jobs: 3; misses: %u; capture tick: %u\n", misses, horizon);
+    printf("Completed jobs: %u; misses: %u; capture tick: %u\n", (unsigned)JOBS, misses, horizon);
     lab_event(100, JOBS, misses, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }

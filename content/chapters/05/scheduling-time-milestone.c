@@ -106,7 +106,7 @@ static void high_task(void *parameter)
     printf("High start intervals (ticks): %u, %u\n",
            high_jobs[1].start - high_jobs[0].start,
            high_jobs[2].start - high_jobs[1].start);
-    printf("Completed jobs: 3; misses: %u; capture tick: %u\n", misses, horizon);
+    printf("Completed jobs: %u; misses: %u; capture tick: %u\n", (unsigned)JOBS, misses, horizon);
     lab_event(100, JOBS, misses, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }

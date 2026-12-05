@@ -246,7 +246,7 @@ function showProfile() {
   }
   select.value = profileId;
   ui['profile-field'].hidden = item.profiles.length <= 1;
-  ui['profile-description'].textContent = 'Fixed, read-only browser setup. Changing this keeps your C draft and clears the previous browser result; it does not change the Pico 2 firmware configuration. Reloading or returning to the lesson selects its default browser configuration.';
+  ui['profile-description'].textContent = 'Selected: ' + profileLabel(profileId) + '. Fixed, read-only browser setup. Changing this keeps your C draft and clears the previous browser result; it does not change the Pico 2 firmware configuration. Reloading or returning to the lesson selects its default browser configuration.';
   ui['execution-mode'].dataset.mode = token;
   ui['execution-mode'].dataset.profile = profileId;
   ui['mode-label'].textContent = mode.label;
