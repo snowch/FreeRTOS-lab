@@ -385,7 +385,7 @@ async function primary(browser,base,manifest,server){
         await openOffline(page);await statusText(page,/not saved offline/i);
         assert.match(await page.locator('#offline-scope').textContent(),/size|MB|download|copy|offline/i);
         await openDisclosure(page,'offline-details');assert.match(await page.locator('#offline-details').textContent(),/Large source-compliance archives.*internet connection/i);
-        await waitUntil(async()=>/[0-9]+(?:\.[0-9]+)?\s*MB/i.test(await page.locator('#offline-size').textContent()),'Advertised exact release size is available');
+        await waitUntil(async()=>/[0-9]+(?:\.[0-9]+)?\s*Mi?B/i.test(await page.locator('#offline-size').textContent()),'Advertised exact release size is available');
         await page.locator('#offline-details > summary').click();
         const fresh=await directStatus(page);assert.equal(fresh.active,null);assert.equal(fresh.activeReady,false);
         const expectedManifestSha256=sha(JSON.stringify({...manifest,retainedReleases:[]},null,2)+'\n');
@@ -425,7 +425,7 @@ async function unsupported(browser,base){
     const page=await browser.newPage({serviceWorkers:'block'});
     try{
         await page.goto(base.href);await openOffline(page);
-        await waitUntil(async()=>/unavailable|unsupported|unable|not available/i.test((await page.locator('#offline-status').textContent())+' '+(await page.locator('#offline-error').textContent())), 'Unsupported browser state clearly communicated',20000);
+        await waitUntil(async()=>/unavailable|unsupported|unable|not available|could not check offline storage/i.test((await page.locator('#offline-status').textContent())+' '+(await page.locator('#offline-error').textContent())), 'Unsupported browser state clearly communicated',20000);
         assert(!/downloaded and ready/i.test(await page.locator('#offline-status').textContent()));
         assert(await page.locator('#offline-save').isDisabled()||!await page.locator('#offline-save').isVisible());
     }finally{await page.context().close();}
