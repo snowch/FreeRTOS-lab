@@ -49,5 +49,8 @@
   {"id":"static-or-dynamic-queue", "source":"15/static-or-dynamic-queue.c", "profile":"actual-memory", "edits":[["USE_STATIC", "0", "1"]]},
   {"id":"bounded-heap-allocation-failure", "source":"15/bounded-heap-allocation-failure.c", "profile":"actual-memory", "edits":[["BLOCK_BYTES", "8192", "16384"]]},
   {"id":"fragmentation-and-heap-strategies", "source":"15/fragmentation-and-heap-strategies.c", "profile":"model", "edits":[["FREE_PATTERN", "0", "1"]]},
-  {"id":"stack-headroom-and-watermark", "source":"15/stack-headroom-and-watermark.c", "profile":"actual-memory", "edits":[["LOCAL_WORDS", "16", "64"]]}
+  {"id":"stack-headroom-and-watermark", "source":"15/stack-headroom-and-watermark.c", "profile":"actual-memory", "edits":[["LOCAL_WORDS", "16", "64"]]},
+  {"id":"observed-response-and-blocking", "source":"16/observed-response-and-blocking.c", "profile":"actual", "edits":[["HOLD_END_TICK", "4", "2"]]},
+  {"id":"utilization-and-response-calculator", "source":"16/utilization-and-response-calculator.c", "profile":"model", "edits":[["LOW_DEMAND", "4", "3"]]},
+  {"id":"blocking-and-release-jitter-calculator", "source":"16/blocking-and-release-jitter-calculator.c", "profile":"model", "edits":[["HIGH_JITTER", "1", "0"]]}
 ]
