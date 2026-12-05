@@ -1578,7 +1578,7 @@
       (queue?workerPriority===3&&setup.row[2]===2&&setup.row[3]===6&&capacity&&final&&capacity.row[2]>=1&&capacity.row[2]<=3&&capacity.row[3]>=1&&capacity.row[3]<=3:!capacity&&!final&&setup.row[2]>=2&&setup.row[2]<=4&&setup.row[3]>=4&&setup.row[3]<=7&&setup.row[2]<setup.row[3])&&
       app.filter(e=>[130,131,135,141,142,143].includes(e.row[0])).length===(queue?6:4)&&
       background.length===2&&background.every((e,i)=>e.row[1]===2&&e.row[3]===i+1&&e.row[2]<=horizon)&&background[0].row[2]>=origin+1&&background[1].row[2]>=origin+setup.row[3]&&
-      background[0].index<hook[0].index&&background[1].index>hook[1].index&&guard.index>background[1].index&&guard.row[2]>0&&guard.row[2]<=1000000&&guard.row[3]===1&&
+      background[0].index<hook[0].index&&background[1].index>hook[1].index&&guard.index>background[1].index&&guard.row[2]>0&&guard.row[2]<1000000&&guard.row[3]===1&&
       offers.length===(queue?capacity.row[3]:1)&&offers.every((o,i)=>o.id===i+1&&o.offer&&o.list.length===(queue?2:1)&&o.offer.row[2]===eventTick&&o.offer.row[3]===(queue?o.id*10:0)&&
         o.offer.index>hook[0].index&&o.offer.index<flag.index&&(queue?o.ret&&o.ret.index>o.offer.index&&o.ret.index<flag.index&&o.ret.row[2]===eventTick&&[0,1].includes(o.ret.row[3]):!o.ret)&&(!i||Math.max(offers[i-1].offer.index,offers[i-1].ret?.index??-1)<o.offer.index))&&
       !rows.some((r,i)=>r[0]===1&&i>hook[0].index&&i<hook[1].index)&&
@@ -1689,7 +1689,7 @@
         const cb=callbacks[0];
         if(phases.length!==5||returns.length!==2||background.length!==2||worker.length!==2||notify.length!==1||!workerReturn||!notifyReturn||!guard||app.filter(e=>e.row[0]===159).length!==1||
           ![background,worker].every(group=>group.every((e,i)=>e.row[3]===i+1&&e.row[2]<=horizon&&(!i||e.row[2]>=group[i-1].row[2])))||
-          guard.index<=background[1].index||guard.row[2]<=0||guard.row[2]>2000000||guard.row[3]!==1||
+          guard.index<=background[1].index||guard.row[2]<=0||guard.row[2]>=2000000||guard.row[3]!==1||
           !cb||notify[0].row[3]!==1||notify[0].index<=cb.index||notify[0].row[2]<cb.row[2]||notifyReturn.index<=notify[0].index||notifyReturn.row[2]<notify[0].row[2]||notifyReturn.row[2]>horizon||notifyReturn.row[3]!==1||
           worker[0].index>=cb.index||workerReturn.index<=notify[0].index||workerReturn.index<=worker[0].index||workerReturn.row[2]<notify[0].row[2]||workerReturn.row[2]<worker[0].row[2]||workerReturn.row[3]!==1||
           worker[1].index<=workerReturn.index||worker[1].row[2]<workerReturn.row[2]||worker[1].row[2]>horizon||
