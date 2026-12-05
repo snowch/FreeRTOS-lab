@@ -104,7 +104,7 @@ git -C "$cache/kernel" archive "$kernel_revision" | gzip -n > "$sources/FreeRTOS
 cp "$emulator/LICENSE" "$sources/mini-rv32ima-LICENSE"
 git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.h LICENSE | gzip -n > "$sources/mini-rv32ima-source.tar.gz"
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
-  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/browser_profiles.py tools/prepare-browser-compiler.sh tools/build-offline.mjs tools/retain-offline-releases.mjs \
+  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/browser_profiles.py tools/prepare-browser-compiler.sh tools/build-offline.mjs tools/verify-offline-graph.mjs tools/retain-offline-releases.mjs \
   tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md docs/authoring.md docs/architecture/browser-pico2-uf2-gate.md docs/architecture/pico2-rv32-native-preparation.md docs/architecture/offline-style-gate.md docs/architecture/offline-release-build.md \
   firmware/pico2/lesson firmware/pico2/browser-rv32 firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
   tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh \
