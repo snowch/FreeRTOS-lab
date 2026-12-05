@@ -104,16 +104,17 @@ git -C "$cache/kernel" archive "$kernel_revision" | gzip -n > "$sources/FreeRTOS
 cp "$emulator/LICENSE" "$sources/mini-rv32ima-LICENSE"
 git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.h LICENSE | gzip -n > "$sources/mini-rv32ima-source.tar.gz"
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
-  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/browser_profiles.py tools/prepare-browser-compiler.sh tools/build-offline.mjs tools/retain-offline-releases.mjs \
+  runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/browser_profiles.py tools/prepare-browser-compiler.sh tools/build-offline.mjs tools/verify-offline-graph.mjs tools/retain-offline-releases.mjs \
   tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md docs/authoring.md docs/architecture/browser-pico2-uf2-gate.md docs/architecture/pico2-rv32-native-preparation.md docs/architecture/offline-style-gate.md docs/architecture/offline-release-build.md \
   firmware/pico2/lesson firmware/pico2/browser-rv32 firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
   tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh \
   tests/firmware/verify_lesson.py tests/firmware/verify_artifacts.py tests/firmware/verify_rv32.py tests/firmware/verify_rv32_matrix.py tests/firmware/prepare-lesson-matrix.py tests/firmware/lesson-matrix.json \
-  site/pico2-worker.js site/pico2 site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/fonts site/icons site/offline.js site/offline.css site/offline-worker.js package.json package-lock.json tests/browser tests/runtime-probes/ch89 tests/native tests/model \
+  site/pico2-worker.js site/pico2 site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/fonts site/icons site/offline.js site/offline.css site/offline-worker.js package.json package-lock.json tests/browser tests/runtime-probes/ch89 tests/native tests/model tests/content \
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
 python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision" "$configs"
 python3 tools/generate-course.py
-python3 tools/generate-course.py --check
+python3 tools/generate-course.py --check --kernel-source "$kernel" --kernel-revision "$kernel_revision"
+python3 -B tests/content/check-generator.py
 python3 tools/check-site.py

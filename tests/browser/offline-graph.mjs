@@ -1,0 +1,67 @@
+// Dependency-closure negatives modify a virtual copy of the *actual* release
+// graph. They do not replace browser execution/board build or integrity tests.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {verifyStage,pinDocument} from '../../tools/build-offline.mjs';
+import {verifyLearnerGraph,verifyDocumentNetwork,verifyStylesheet} from '../../tools/verify-offline-graph.mjs';
+const stage=resolve(process.env.SITE_DIR||'.build/site');
+const manifest=JSON.parse(await readFile(join(stage,'release.json'),'utf8'));
+const root=join(stage,'releases',manifest.id);
+const names=manifest.files.map(f=>f.path);
+const get=name=>readFile(join(root,name));
+const asJson=async name=>JSON.parse(await get(name));
+const run=async ({drop=[],changes=new Map()}={})=>
+  verifyLearnerGraph({names:names.filter(n=>!drop.includes(n)),read:name=>changes.get(name)??get(name)});
+await run();
+if(manifest.retainedReleases.length) {
+  // Real previous publication bytes are retained by the publication command.
+  // Verify these with the immutable integrity contract, not today's schema.
+  const result=await verifyStage(stage);
+  assert.deepEqual(result.release.retainedReleases,manifest.retainedReleases);
+  console.log('PASS immutable integrity of actual retained publication(s)',manifest.retainedReleases);
+}
+const bad=async(name,mutate,pattern)=>{
+  const value=await asJson(name); mutate(value);
+  await assert.rejects(run({changes:new Map([[name,Buffer.from(JSON.stringify(value))]])}),pattern);
+};
+for(const [description,html] of [
+  ['external executable','<script src="https://cdn.example.invalid/compiler.js"></script>'],
+  ['scheme-relative style','<link rel="stylesheet" href="//cdn.example.invalid/site.css">'],
+  ['unlabelled citation','<a href="https://example.invalid/">reference</a>'],
+  ['single-quoted resource',"<script src='worker.js'></script>"],
+  ['unquoted resource','<img src=icon.svg>'],
+  ['unexpected attribute whitespace','<script src = "worker.js"></script>'],
+  ['duplicate resource','<script src="worker.js" src="https://example.invalid/worker.js"></script>'],
+  ['inline code','<script>fetch("https://example.invalid/")</script>'],
+  ['event handler','<button onclick="fetch(\'https://example.invalid/\')">run</button>'],
+  ['srcset','<img src="icon.svg" srcset="https://example.invalid/icon.svg 2x">'],
+  ['embedded frame','<iframe src="lesson.html"></iframe>'],
+]) assert.throws(()=>verifyDocumentNetwork(html,description),/Offline dependency:/);
+assert.doesNotThrow(()=>verifyDocumentNetwork('<a data-online-only="true" href="https://example.invalid/reference">Optional citation</a>', 'explicit online citation'));
+// The pinner must target the actual src attribute, not the suffix of data-src.
+const pinned=pinDocument('<head><script data-src="unused" src="worker.js"></script></head><footer></footer>',
+  'index.html',new Set(['worker.js']),[]);
+assert.match(pinned,/data-src="unused" src="\.\/releases\/__FREERTOS_OFFLINE_RELEASE_ID__\/worker\.js"/);
+
+for(const css of ['@import "https://example.invalid/style.css";','body{background:url(//example.invalid/a.png)}','body{background-image:image-set("https://example.invalid/a.png" 1x)}','body{background:url("./missing.png")}'])
+  assert.throws(()=>verifyStylesheet(css,'workbench.css',name=>names.includes(name)),/Offline dependency:/);
+await assert.rejects(run({drop:['fonts/plex-sans.woff2']}),/missing stylesheet resource/);
+const first=(await asJson('course-inventory.json')).chapters[0].lessons[0];
+await assert.rejects(run({drop:[first.route+'index.html']}),/missing learner file/);
+await bad('assets/manifest.json',m=>{delete m.assets['tcc-rv32.wasm'];},/missing runtime dependency/);
+await bad('assets/manifest.json',m=>{m.profiles['freertos-browser'].objects=m.profiles['freertos-browser'].objects.filter(n=>n!=='tasks.o');},/incomplete fixed profile/);
+await bad('assets/manifest.json',m=>{m.profiles['freertos-preemptive-200hz'].setupPaths=m.profiles['freertos-preemptive-200hz'].setupPaths.filter(n=>n!=='/support.c');},/incomplete fixed profile/);
+await bad('assets/manifest.json',m=>{delete m.assets[m.pico2.profiles.actual.runtime];},/missing runtime dependency/);
+await bad('assets/sources.json',m=>{delete m['/'+first.scenario+'.c'];},/missing source\/config/);
+await bad('assets/sources.json',m=>{m['/FreeRTOSConfig.h']+='\n';},/profile config mismatch/);
+await bad('assets/pico2-rv32/model/headers.json',m=>{m['/model/lab_model.h']+='\n';},/board config mismatch/);
+await bad('assets/pico2-kit.json',kit=>{delete kit.files['build.sh'];},/missing native source export member/);
+const landing=(await get('index.html')).toString();
+await assert.rejects(run({changes:new Map([['index.html',Buffer.from(landing.replace(/<link rel="icon"[^>]*>/,''))]])}),/missing page resource icons\/terminal.svg/);
+const playground=(await get('playground/index.html')).toString();
+const altered=playground.replace(/(<script id="workbench-config" type="application\/json">)([\s\S]*?)(<\/script>)/,(_,a,b,c)=>{
+  const config=JSON.parse(b);config.scenarios.shift();return a+JSON.stringify(config)+c;
+});
+await assert.rejects(run({changes:new Map([['playground/index.html',Buffer.from(altered)]])}),/playground does not cover every lesson/);
+console.log('PASS exact learner closure and network/resource/profile/source/board/route dependency negative fixtures');

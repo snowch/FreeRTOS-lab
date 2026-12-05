@@ -742,6 +742,15 @@ and no masked tick wait, blocking kernel call, yield, printf or allocation
 occurs inside the region. The existing native watchdog remains enforced.
 Full previous native suite plus both new cases passed locally.
 
+The canonical seven lessons and exact integrated PR #24 passed independent
+technical/learner/QA reviews and all required checks. Public main
+`2bbd0a0999546b36aae7878738d17705ee4e2882` passed all six production CI
+jobs ([run 47538658636](https://github.com/snowch/FreeRTOS-lab/actions/runs/47538658636)).
+A separate public offline run of new edited protection and counting lessons
+observed 29 → 31 and three permits served/returned with final availability
+3; the matching same-source board UF2 independently matched pinned native
+picotool. This is genuine browser and build-only board evidence.
+
 All separate board-target compiler/link outputs remain build-only
 qualification. No physical Pico 2 board run, Android transfer, serial
 behavior or interrupt/timing measurement was observed. The #23 probes

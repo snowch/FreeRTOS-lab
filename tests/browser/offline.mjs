@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {runOfflineCourseMatrix} from './offline-course-matrix.mjs';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile,stat,mkdtemp,mkdir,writeFile,cp,rm} from 'node:fs/promises';
@@ -43,14 +44,17 @@ async function serve(initialRoot){
             if(relative(current,file).startsWith('..'))return res.writeHead(404).end();
             if((await stat(file)).isDirectory())file=resolve(file,'index.html');
             if(!(await stat(file)).isFile())return res.writeHead(404).end();
+            // Recheck transport after asynchronous filesystem/gate work:
+            // an already in-flight response cannot leak bytes after the cut.
+            const bytes=req.method==='HEAD'?null:await readFile(file);
+            if(!networkAllowed){req.socket.destroy();return;}
             res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
-            if(req.method==='HEAD')return res.end();
-            res.end(await readFile(file));
+            res.end(bytes);
         }catch{res.writeHead(404).end();}
     });
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
     const base=new URL(`http://127.0.0.1:${server.address().port}${basePath}`);
-    return {base,requests,change(root){current=root;},network(allowed){networkAllowed=allowed;},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
+    return {base,requests,change(root){current=root;},network(allowed){networkAllowed=allowed;if(!allowed)server.closeAllConnections();},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
         let reached,release;
         const waiting=new Promise(r=>{reached=r;});
         const promise=new Promise(r=>{release=r;});
@@ -428,6 +432,28 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         console.log('PASS exact A→B update, prior verified release during cancelled update, old saved/unsaved tab uses retained A, new offline tab runs B, drafts preserved');
     }finally{server.network(true);await context.setOffline(false);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
 }
+async function exhaustive(browser,base,manifest,inventory,server){
+    // Separate fresh profile, so all canonical routes are unvisited and prior
+    // lifecycle tests retain their own independent starter/edited drafts.
+    const context=await browser.newContext({viewport:{width:390,height:820},acceptDownloads:true,serviceWorkers:'allow'});
+    const external=[],nonSW=[],routes=[];let denied=false;
+    // Fail and actively deny any external document request; the Service
+    // Worker may bypass Playwright routes, so its requests are independently
+    // observed as well and the real browser is offline during execution.
+    await context.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===base.origin&&u.pathname.startsWith(base.pathname)?route.continue():route.abort('blockedbyclient');});
+    context.on('request',req=>{const u=new URL(req.url());if(['blob:','data:'].includes(u.protocol))return;routes.push(u.pathname);if(u.origin!==base.origin||!u.pathname.startsWith(base.pathname))external.push(req.url());});
+    context.on('response',r=>{if(denied&&r.ok()&&!r.fromServiceWorker())nonSW.push(r.url());});
+    const page=await context.newPage();try{
+        await loaded(page,base);await openOffline(page);await statusText(page,/not saved offline/i);const fresh=await directStatus(page);assert.equal(fresh.active,null);assert(!routes.some(path=>/\.wasm$|\.o$|\/releases\/[a-f0-9]{64}\/chapters\//.test(path)),'No automatic graph fetch before exhaustive save consent');
+        await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);await closeOffline(page);
+        const mark=server.requests.length;denied=true;server.network(false);await context.setOffline(true);
+        const evidence=resolve(process.env.PICO2_OFFLINE_MATRIX_EVIDENCE_DIR||'test-results/pico2-offline-matrix');
+        const coverage=await runOfflineCourseMatrix(browser,context,base,manifest,inventory,evidence);
+        assert.equal(coverage.routes,inventory.lessonCount);assert.equal(coverage.boardArtifacts,2*inventory.lessonCount);
+        const attempts=server.requests.slice(mark);assert(attempts.every(r=>r.denied),'Origin transport denies every request during exhaustive proof');assert.deepEqual(nonSW,[],'All successful responses during exhaustive proof were Service Worker served');assert.deepEqual(external,[],'No external origin dependency');
+        console.log('PASS exact complete saved graph under browser AND origin denial; exhaustive route/profile/board coverage and no served network bytes');
+    }finally{server.network(true);await context.setOffline(false);await context.close();}
+}
 async function primary(browser,base,manifest,server){
     const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true,serviceWorkers:'allow'});
     let offline=false;const external=[],nonSW=[],requests=[];
@@ -494,6 +520,7 @@ try{
     browser=await chromium.launch({...(process.env.PLAYWRIGHT_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE}:{}),headless:true,args:['--no-sandbox']});
     await visual(browser,base,inventory);
     await unsupported(browser,base);
+    if(server)await exhaustive(browser,base,root,inventory,server);
     await primary(browser,base,root,server);
     console.log('PASS verified Offline learner release, goal-first style, actual offline workbench/board artifacts '+(server?'and two-release update journey':'on public publication'));
 }finally{if(browser)await browser.close();if(server)await server.close();}

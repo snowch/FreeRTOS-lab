@@ -69,6 +69,14 @@ def string(value: object, where: str) -> str:
     return value
 
 
+def learner_text(value: object, where: str) -> str:
+    """Required course instructions must not send a learner out to the web."""
+    text = string(value, where)
+    need(not re.search(r"https?://|\bwww\.|(?:^|[\s(])//[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#]|\b)", text, re.IGNORECASE),
+         where, "external references belong only in optional chapter provenance; provide required guidance locally")
+    return text
+
+
 def string_list(value: object, where: str, *, nonempty: bool = False) -> list[str]:
     need(isinstance(value, list), where, "expected a list")
     actual = [string(item, f"{where}[{i}]") for i, item in enumerate(value)]
@@ -99,7 +107,7 @@ def load_chapters() -> list[dict]:
         need(type(number) is int and 1 <= number <= 21, where, "chapter must be an integer from 1 to 21")
         need(path.parent.name == f"{number:02d}", where, "chapter number must match manifest directory")
         need(number == len(chapters) + 1, where, "chapters must be sequential from 1")
-        string(chapter.get("title"), f"{where}.title")
+        learner_text(chapter.get("title"), f"{where}.title")
         string(chapter.get("provenance"), f"{where}.provenance")
         lessons = chapter.get("lessons")
         need(isinstance(lessons, list) and bool(lessons), where, "lessons must be a nonempty list")
@@ -110,7 +118,7 @@ def load_chapters() -> list[dict]:
             need(bool(SLUG.fullmatch(ident)) and ident not in known_ids, loc, "invalid or duplicate lesson ID")
             scenario = string(lesson.get("scenario"), f"{loc}.scenario")
             need(scenario == f"ch{number}-{ident}" and scenario not in scenarios, loc, "invalid or duplicate scenario ID")
-            string(lesson.get("title"), f"{loc}.title")
+            learner_text(lesson.get("title"), f"{loc}.title")
             need(type(lesson.get("minutes")) is int and 1 <= lesson["minutes"] <= 120, loc, "invalid estimated minutes")
             mode = lesson.get("mode")
             need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
@@ -130,25 +138,26 @@ def load_chapters() -> list[dict]:
                 for key, name in labels.items():
                     need(bool(re.fullmatch(r"0|[1-9][0-9]*", key)) and int(key) <= 0xffffffff,
                          loc, "task label keys must be unsigned numeric tags")
-                    string(name, f"{loc}.taskLabels[{key}]")
+                    learner_text(name, f"{loc}.taskLabels[{key}]")
                 need(len(set(labels.values())) == len(labels), loc, "duplicate task labels")
             prerequisites = string_list(lesson.get("prerequisites"), f"{loc}.prerequisites")
             need(set(prerequisites) <= (known_ids | {"basic-c"}), loc, "prerequisites must be known earlier lesson IDs")
-            string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)
+            for i, objective in enumerate(string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)):
+                learner_text(objective, f"{loc}.objectives[{i}]")
             for field in TEXT_FIELDS:
-                string(lesson.get(field), f"{loc}.{field}")
+                learner_text(lesson.get(field), f"{loc}.{field}")
             definitions = lesson.get("definitions")
             need(isinstance(definitions, list) and bool(definitions), loc, "definitions must be nonempty")
             terms = []
             for i, definition in enumerate(definitions):
                 need(isinstance(definition, dict), loc, "definition must be an object")
-                terms.append(string(definition.get("term"), f"{loc}.definitions[{i}].term"))
-                string(definition.get("meaning"), f"{loc}.definitions[{i}].meaning")
+                terms.append(learner_text(definition.get("term"), f"{loc}.definitions[{i}].term"))
+                learner_text(definition.get("meaning"), f"{loc}.definitions[{i}].meaning")
             need(len(set(terms)) == len(terms), loc, "duplicate definitions")
             assessment = lesson.get("assessment")
             need(isinstance(assessment, dict), loc, "assessment is required")
-            string(assessment.get("prompt"), f"{loc}.assessment.prompt")
-            string(assessment.get("answer"), f"{loc}.assessment.answer")
+            learner_text(assessment.get("prompt"), f"{loc}.assessment.prompt")
+            learner_text(assessment.get("answer"), f"{loc}.assessment.answer")
             source = string(lesson.get("source"), f"{loc}.source")
             source_path = (path.parent / source).resolve()
             need(not Path(source).is_absolute() and source_path.is_relative_to(path.parent.resolve()),
@@ -175,7 +184,7 @@ def inline(text: str) -> str:
     pieces = re.split(r"(`[^`\n]+`|https?://[^\s<>)`]+)", text)
     return "".join(
         (f"<code>{e(piece[1:-1])}</code>" if piece.startswith("`") else
-         f'<a href="{e(piece)}">{e(piece)}</a>') if i % 2 else e(piece)
+         f'<a href="{e(piece)}" data-online-only="true">{e(piece)}</a>') if i % 2 else e(piece)
         for i, piece in enumerate(pieces)
     )
 
@@ -218,6 +227,7 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{e(title)} — FreeRTOS Lab</title>
+<link rel="icon" type="image/svg+xml" href="{prefix}icons/terminal.svg">
 <link rel="stylesheet" href="{prefix}workbench.css">
 <link rel="stylesheet" href="{prefix}offline.css">
 <script defer src="{prefix}theme.js"></script>
@@ -238,14 +248,14 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
   <div class="dialog-heading"><h2 id="runner-heading">Code runner</h2><button id="close-runner-dialog" type="button">Close</button></div>
   <p><strong id="runner-state">Not initialized</strong></p>
   <p id="runner-detail">Choose a lesson or playground program. A local worker starts only when you build or run C.</p>
-  <p class="hint">C builds and execution, including available Pico 2 firmware builds, take place in a disposable browser worker; it is released after each build or run. An internet connection is needed unless a complete offline copy has been saved.</p>
+  <p class="hint">C builds and execution, including available Pico 2 firmware builds, take place in a disposable browser worker; it is released after each build or run. Save the verified course once with Offline while online to run all included programs without a connection. No server compiler or separate toolchain is used.</p>
   <section class="secondary"><h3>Theme settings</h3>
     <label for="theme-select">Theme preference</label><select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
   </section>
 </dialog>
 <main id="main" class="shell">{body}
 <footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. Pico 2 projects are optional; physical board measurements are not verified.</p>
-<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}sources/pico-rv32-PROVENANCE.md">Pico 2 firmware sources and provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a> · <a href="{prefix}fonts/README.txt">IBM Plex fonts and licences</a></p>
+<p class="hint">Optional provenance and licence notices (large corresponding source archives require internet): <a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}sources/pico-rv32-PROVENANCE.md">Pico 2 firmware sources and provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a> · <a href="{prefix}fonts/README.txt">IBM Plex fonts and licences</a></p>
 </footer>
 </main>
 {config}
@@ -323,15 +333,54 @@ def course_row(chapters: list[dict], prefix: str, crumb: str, current: str = "",
 </nav></details><nav class="breadcrumbs" aria-label="Breadcrumb"><span aria-hidden="true">/</span> {breadcrumb}</nav></div>'''
 
 
+def load_kernel_walkthrough(source: Path | None = None) -> dict:
+    """Local exact excerpts: checked against the build's pinned kernel export."""
+    data = read_manifest(CONTENT / "06/kernel-walkthrough.json")
+    need(bool(re.fullmatch(r"[a-f0-9]{40}", data["kernelRevision"])), "kernel walkthrough", "invalid kernel revision")
+    notice = string(data["notice"], "kernel walkthrough licence")
+    lessons = data["lessons"]
+    need(set(lessons) == {"nested-calls-and-context", "kernel-list-selection"}, "kernel walkthrough", "wrong lessons")
+    for entries in lessons.values():
+        need(bool(entries), "kernel walkthrough", "missing source excerpts")
+        for entry in entries:
+            name, first, last, lines = (entry[key] for key in ("path", "firstLine", "lastLine", "lines"))
+            need(name in {"tasks.c", "portable/GCC/RISC-V/portContext.h", "portable/GCC/RISC-V/portASM.S"},
+                 "kernel walkthrough", "unexpected source file")
+            need(type(first) is int and type(last) is int and 0 < first <= last and isinstance(lines, list) and
+                 len(lines) == last - first + 1 and all(isinstance(line, str) for line in lines), name, "invalid source excerpt")
+            if source is not None:
+                actual = (source / name).read_text(encoding="utf-8").splitlines()
+                need(actual[first - 1:last] == lines, name, "pinned source excerpt differs")
+                need("\n".join(actual[:len(notice.splitlines())]) + "\n" == notice, name, "pinned licence notice differs")
+    return data
+
+
+def kernel_walkthrough(lesson: dict) -> str:
+    if lesson["id"] not in {"nested-calls-and-context", "kernel-list-selection"}:
+        return ""
+    data = load_kernel_walkthrough()
+    entries = []
+    for entry in data["lessons"][lesson["id"]]:
+        title = f'{entry["path"]} · lines {entry["firstLine"]}–{entry["lastLine"]}'
+        code = "\n".join(f'{line_no:4} | {line}' for line_no, line in enumerate(entry["lines"], entry["firstLine"]))
+        entries.append(f'<details class="answer"><summary>{e(title)}</summary><pre class="source-excerpt" tabindex="0" aria-label="{e(title)}" aria-describedby="kernel-source-scroll-hint"><code>{e(code)}</code></pre></details>')
+    return f'''<details class="answer" id="kernel-source-walkthrough" data-kernel-revision="{e(data['kernelRevision'])}">
+<summary>Inspect pinned kernel source excerpts (offline)</summary>
+<p>FreeRTOS Kernel V11.2.0 · revision <code>{e(data['kernelRevision'])}</code>. These are exact source excerpts from the selected kernel, with added line numbers. Compare them with the explanation above; surrounding code is omitted. This is source reading, not an inspection of live registers or kernel list contents.</p>
+<p id="kernel-source-scroll-hint" class="hint">Code keeps its original line breaks. Scroll sideways inside each excerpt if needed; keyboard users can focus it and use the arrow keys.</p>
+{"".join(entries)}
+<details class="answer"><summary>Upstream MIT copyright and licence</summary><pre tabindex="0">{e(data['notice'])}</pre></details></details>'''
+
+
 def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int, chapters: list[dict]) -> str:
     prefix = "../../../"
     previous = all_lessons[index - 1] if index else None
     following = all_lessons[index + 1] if index + 1 < len(all_lessons) else None
     known = {item["id"]: item for item in all_lessons}
     prerequisite_links = ", ".join(
-        ('Basic C' if ident == "basic-c" else f'<a href="{prefix}{e(known[ident]["route"])}">{e(known[ident]["title"])}</a>')
+        (f'<a href="{prefix}#c-preparation">Basic C</a>' if ident == "basic-c" else f'<a href="{prefix}{e(known[ident]["route"])}">{e(known[ident]["title"])}</a>')
         for ident in lesson["prerequisites"]
-    ) or "Basic C; no earlier RTOS lesson"
+    ) or f'<a href="{prefix}#c-preparation">Basic C</a>; no earlier RTOS lesson'
     objectives = "".join(f"<li>{e(x)}</li>" for x in lesson["objectives"])
     definitions = "".join(f'<dt>{e(x["term"])}</dt><dd>{e(x["meaning"])}</dd>' for x in lesson["definitions"])
     source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3><p class="hint">After building and inspecting the starter, make this change and build again.</p>{paragraphs(lesson["edit"])}</section>'''
@@ -354,12 +403,13 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <h2 id="context-heading">Why this matters</h2>{paragraphs(lesson["context"])}
 <h3>By the end, you can</h3><ul>{objectives}</ul></details>
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
+{kernel_walkthrough(lesson)}
 <h2>Try it yourself</h2>{paragraphs(lesson["exercise"])}
 <details class="answer"><summary>Hint</summary>{paragraphs(lesson["hint"])}</details>
 <h2>Check your understanding</h2>{paragraphs(lesson["assessment"]["prompt"])}
 <details class="answer"><summary>Reveal explanation</summary>{paragraphs(lesson["assessment"]["answer"])}</details>
 <h2>Transfer to another problem</h2>{paragraphs(lesson["transfer"])}
-<details class="answer"><summary>Authorship and references</summary>{paragraphs(chapter["provenance"])}</details>
+<details class="answer"><summary>Authorship and optional references</summary><p class="hint">All instructions and exercises are included here; the upstream links below are optional and need internet.</p>{paragraphs(chapter["provenance"])}</details>
 </section>
 <div class="completion-controls"><button id="mark-complete" type="button" data-lesson-id="{e(lesson["id"])}" aria-pressed="false">Mark lesson complete</button><p class="hint" id="completion-status">Completion is recorded only when you choose this control.</p></div>
 <nav class="lesson-navigation" aria-label="Lesson navigation">{previous_link}{following_link}</nav>'''
@@ -384,18 +434,43 @@ def landing(chapters: list[dict], total: int) -> str:
 <p class="eyebrow">{total} lessons · {len(chapters)} chapters · Active development</p>
 <h1>FreeRTOS Lab</h1>
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
-<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser.</p>
+<p>Prerequisites: basic C. No previous RTOS experience needed. All browser lessons run without a board; optional Pico 2 UF2 firmware builds in your browser.</p>
 <div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a><span class="hint" id="landing-progress">0 of {total} lessons marked complete</span></div>
 <div class="chapter-jumps">{"".join(jumps)}</div>
 </section>
 {mode_panel("mixed" if any(item["mode"] == "concept-model" for chapter in chapters for item in chapter["lessons"]) else "freertos-browser")}
-<section class="reading"><h2>Before you begin</h2>
+<section class="reading"><h2>Learn offline</h2>
+<p>While connected, open <strong>Offline</strong> in the header and choose <strong>Save offline copy</strong>. Wait until it says the verified copy is ready. You can then open the course, any included lesson (even one you have not visited), playground or runtime experiment on this browser without internet. Read the lessons, edit and build real C, inspect the console and trace, complete assessments, download source and config, and build Pico 2 UF2 firmware locally. No account, server compiler or native toolchain is needed.</p>
+<p class="hint">Internet is needed for the initial save, optional updates and repairs. Your browser can clear local storage; keep important C drafts as ZIPs. Optional upstream websites and large compliance archives are not needed to learn.</p>
+<h2>Before you begin</h2>
 <p>Bring basic C: functions, loops, pointers, structs and compilation. No previous real-time operating system experience is required. All core browser lessons can be completed without hardware.</p>
-<details class="answer"><summary>Optional C diagnostic and preparation</summary>
-<pre><code>int total = 0;
-for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
-<p>What value does <code>total</code> contain after this loop? What does the expression <code>&amp;total</code> represent if passed to a function? What is a function argument?</p>
-<details class="answer"><summary>Reveal diagnostic answer</summary><p>The total is 3 (0 + 1 + 2). The expression passes the address of the variable, and an argument supplies a value to a function call. Revisit unfamiliar concepts in <a href="https://en.cppreference.com/w/c/language">this C language reference</a> before starting if helpful.</p></details></details></section>
+<details id="c-preparation" class="answer"><summary>C diagnostic and local refresher (optional)</summary>
+<p>This small complete example brings together the C ideas used in the first chapters. Read it and predict the printed values before revealing the answer; you do not need to compile it separately.</p>
+<p id="c-preparation-scroll-hint" class="hint">Code keeps its original line breaks. Scroll sideways inside it if needed, or focus it and use the arrow keys.</p>
+<pre class="source-excerpt" tabindex="0" aria-label="C preparation example" aria-describedby="c-preparation-scroll-hint"><code>#include &lt;stdio.h&gt;
+
+typedef struct {{
+    unsigned count;
+    unsigned increment;
+}} Counter;
+
+static void add(Counter *c) {{
+    c-&gt;count += c-&gt;increment;
+}}
+
+int main(void) {{
+    Counter total = {{0, 2}};
+    for (unsigned i = 0; i &lt; 3; ++i) {{
+        add(&amp;total);
+    }}
+    printf("Count: %u\\n", total.count);
+    return 0;
+}}</code></pre>
+<p>What value is printed? What does <code>&amp;total</code> pass to the function, and why does editing <code>c-&gt;count</code> change <code>total.count</code>?</p>
+<details class="answer"><summary>Reveal diagnostic answer</summary><p>The function runs three times, each adding 2 (0 → 2 → 4 → 6), so the printed count is 6. <code>&amp;total</code> is the address of the original object; <code>c</code> is a pointer to it. The arrow accesses a field through that pointer, so it updates the original count rather than a copy.</p></details>
+<h3>Terms to recognise in the lessons</h3>
+<dl class="definitions"><dt>Function and argument</dt><dd>A named block of code, called with input values. A parameter is the name receiving an argument inside the function. <code>main</code> is the program entry point; <code>void</code> can mean no return value or no parameters.</dd><dt>Variable, integer and loop</dt><dd>A variable stores a value; <code>unsigned</code> represents non-negative integers with a limited range. The <code>for</code> loop starts with <code>i=0</code>, repeats while <code>i&lt;3</code> and increments after each pass. <code>if</code> runs a block only if its condition is true.</dd><dt>Struct and pointer</dt><dd>A struct collects named fields into one object. Access a field with <code>.</code> or, via a pointer, <code>-&gt;</code>. <code>&amp;</code> takes an object's address; <code>*</code> in a declaration denotes a pointer, and in an expression accesses the pointed-to object.</dd><dt>Array and lifetime</dt><dd>An array holds a numbered sequence of elements, indexed from zero. A local variable usually ceases to exist when its function returns; a pointer to it must not be used after that. An object declared at file scope exists for the program's lifetime.</dd><dt>Header, configuration and build</dt><dd><code>#include</code> brings in declarations so the compiler knows the APIs and types. <code>#define</code> substitutes its named value before compilation; many lesson experiments change one of these. The compiler translates C to instructions and the linker combines compiled code with required libraries or kernel objects.</dd><dt>Console and format</dt><dd><code>printf</code> formats output as text; <code>%u</code> prints an unsigned integer and <code>\\n</code> starts a new line. The Console displays the program's actual text output. Compiler diagnostics report problems in source or linking, not program output.</dd></dl>
+<p>Use this refresher locally whenever needed. <a href="https://en.cppreference.com/w/c/language" data-online-only="true"><span>C language reference — optional (online only)</span></a>.</p></details></section>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
@@ -406,7 +481,7 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 def playground(lessons: list[dict], chapters: list[dict]) -> str:
     config = {"key": "playground", "scenarios": [lesson_item(item) for item in lessons] + EXPERIMENTS}
     body = f'''{course_row(chapters, "../", "Playground")}
-<h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same compiler, explicitly labelled execution modes and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
+<h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same compiler, explicitly labelled execution modes and workbench are used in the lessons. Playground drafts are separate from lesson drafts. After saving the verified course with Offline, the playground works without a connection.</p>
 {workbench_markup(config["scenarios"])}'''
     return page("Playground", body, "../", workbench=config)
 
@@ -417,7 +492,7 @@ def experiment(chapters: list[dict]) -> str:
 <h1>Run real FreeRTOS in your browser</h1>
 <p class="intro">Edit a complete C program, compile it locally, and inspect events produced by the FreeRTOS kernel and your application.</p>
 {workbench_markup(EXPERIMENTS, experiment=True)}
-<details class="secondary"><summary>Download corresponding source and build recipes</summary>
+<details class="secondary"><summary>Optional corresponding source and build recipes</summary><p class="hint">Licence notices and build recipes are included in the offline copy; large source archives are online only. None is needed to run this experiment.</p>
 <ul>
 <li><a href="../sources/tcc-rv32-source.tar.gz">TinyCC source</a>, <a href="../sources/tcc-rv32-correctness.patch">patch</a>, <a href="../sources/build-rv32-compiler.sh">recipe</a>, <a href="../sources/COPYING-TCC">LGPL notice</a></li>
 <li><a href="../sources/binutils-2.46.0.tar.xz">GNU linker source</a>, <a href="../sources/build-binutils.sh">recipe</a>, <a href="../sources/riscv64-linux-gnu-ld.js">original glue</a>, <a href="../sources/COPYING3">GPL notice</a></li>
@@ -460,8 +535,13 @@ def generate() -> dict[str, str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="validate manifests and verify all generated pages are current")
+    parser.add_argument("--kernel-source", type=Path, help="verify local walkthrough excerpts against the pinned kernel source tree")
+    parser.add_argument("--kernel-revision", help="exact revision of the pinned exported source tree")
     args = parser.parse_args()
     try:
+        if args.kernel_source:
+            excerpts = load_kernel_walkthrough(args.kernel_source)
+            need(args.kernel_revision == excerpts["kernelRevision"], "kernel walkthrough", "kernel revision differs from build pin")
         pages = generate()
         if args.check:
             for path, text in pages.items():
