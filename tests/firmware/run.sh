@@ -38,6 +38,24 @@ if cmp -s "$out/community/pico2_two_task.uf2" "$out/community-edited/pico2_two_t
   echo "Edited firmware did not change the UF2" >&2
   exit 1
 fi
+# Reject a stale/mismatched UF2 even though it is a separately valid image.
+python3 - "$root/tests/firmware/verify_artifacts.py" "$out" <<'PYTEST'
+from pathlib import Path
+import runpy
+import sys
+verify = runpy.run_path(sys.argv[1])["verify_uf2_matches_elf"]
+root = Path(sys.argv[2])
+baseline = (root / "community/pico2_two_task.elf").read_bytes()
+edited = (root / "community-edited/pico2_two_task.uf2").read_bytes()
+try:
+    verify(edited, baseline)
+except RuntimeError as error:
+    if "load byte mismatch" not in str(error):
+        raise
+else:
+    raise RuntimeError("accepted edited UF2 against stale baseline ELF")
+print("PASS: mismatched ELF/UF2 rejected")
+PYTEST
 for label in community community-edited generic-comparator; do
   (cd "$out/$label" && sha256sum --check SHA256SUMS)
 done

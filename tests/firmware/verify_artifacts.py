@@ -31,6 +31,13 @@ def source_git_identity():
             bool(command("git", "-C", str(ROOT), "status", "--porcelain")))
 
 
+def archived_sources(directory, destination, *paths):
+    """Keep exact third-party source notices with the firmware distribution."""
+    with destination.open("wb") as output:
+        subprocess.run(("git", "-C", str(directory), "archive", "--format=tar.gz",
+                        "HEAD", *paths), stdout=output, check=True)
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -177,10 +184,19 @@ def main():
         "FreeRTOS-Kernel-LICENSE.md": kernel / "LICENSE.md",
         "RP2350-Community-Port-LICENSE.md": community / "GCC/RP2350_ARM_NTZ/LICENSE.md",
         "Pico-SDK-LICENSE.TXT": sdk / "LICENSE.TXT",
+        "Pico-printf-LICENSE": sdk / "src/rp2_common/pico_printf/LICENSE",
         "TinyUSB-LICENSE": sdk / "lib/tinyusb/LICENSE",
     }
     for filename, license_file in license_files.items():
         shutil.copy2(license_file, licenses / filename)
+    third_party_sources = out / "third-party-sources"
+    third_party_sources.mkdir()
+    archived_sources(sdk, third_party_sources / "pico-sdk-src.tar.gz", "src", "LICENSE.TXT")
+    archived_sources(sdk / "lib/tinyusb", third_party_sources / "tinyusb-src.tar.gz",
+                     "src", "LICENSE")
+    archived_sources(kernel, third_party_sources / "freertos-kernel-src.tar.gz",
+                     "include", "tasks.c", "queue.c", "list.c", "timers.c", "event_groups.c",
+                     "croutine.c", "stream_buffer.c", "portable/MemMang/heap_4.c", "LICENSE.md")
     arm_root = Path(prefix).parent.parent
     # Keep all file-level port copyright notices with the linked binary.
     # Source directories are small and complete; no host tools are shipped.
