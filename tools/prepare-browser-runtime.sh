@@ -91,8 +91,8 @@ tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root
   site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/icons package.json package-lock.json tests/browser \
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
-python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
+python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision"
 python3 tools/generate-course.py
 python3 tools/generate-course.py --check
 python3 tools/check-site.py

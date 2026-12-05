@@ -95,7 +95,7 @@ def digest(p: Path) -> str:
 (assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
 objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']
 model_objects=['model_start.o','model_support.o','console.o']
-names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','emulator.wasm',*dict.fromkeys(objects+model_objects)]
+names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','pico2-kit.json','emulator.wasm',*dict.fromkeys(objects+model_objects)]
 profiles={
     'freertos-browser': {
         'mode':'FreeRTOS (browser)',
