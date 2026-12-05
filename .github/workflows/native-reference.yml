@@ -32,7 +32,10 @@ jobs:
           cache: npm
       - name: Install locked test dependencies
         run: npm ci
-      - name: Build pinned runtime, compiler assets and corresponding source
+      - name: Build pinned runtime, compiler assets, board SDK/port and corresponding source
+        env:
+          PICO2_NATIVE_MATRIX_OUT: ${{ runner.temp }}/pico2-rv32-native-matrix
+          PICO2_RV32_TOOL_OUT: ${{ runner.temp }}/pico2-rv32-tools
         run: bash tools/prepare-browser-runtime.sh
       - name: Install browser test runner
         run: npx playwright install --with-deps chromium
@@ -40,6 +43,19 @@ jobs:
         run: printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
       - name: Verify generated artifact on static project subpath
         run: node tests/browser/spike.mjs
+      - name: Independently compare browser-built board ELF/UF2 with pinned native tools
+        run: |
+          python3 tests/firmware/verify_rv32_matrix.py test-results/pico2-browser-firmware \
+            --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
+            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool"
+      - name: Upload board firmware build-only evidence (not physical execution)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pico2-riscv-browser-and-native-physical-unverified-${{ github.sha }}
+          path: |
+            test-results/pico2-browser-firmware
+            ${{ runner.temp }}/pico2-rv32-native-matrix
+          if-no-files-found: error
       - name: Upload the tested Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

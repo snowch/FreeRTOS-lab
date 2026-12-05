@@ -78,6 +78,13 @@ model_flags=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-li
   -Wl,--max-memory=2097152 "$runtime/emulator.c" -o "$assets/emulator.wasm"
 
 bash tools/prepare-browser-compiler.sh "$assets" "$sources" "$cache/compiler"
+# Build the separate board-target SDK/port relocatables, never the emulator
+# image. CI also retains an independent GCC C/ELF/UF2 lesson matrix.
+if [[ -n "${PICO2_NATIVE_MATRIX_OUT:-}" ]]; then
+  bash tools/prepare-pico2-rv32-runtime.sh "$cache/pico2-rv32" "$assets" "$PICO2_NATIVE_MATRIX_OUT"
+else
+  bash tools/prepare-pico2-rv32-runtime.sh "$cache/pico2-rv32" "$assets"
+fi
 cp "$kernel/LICENSE.md" "$sources/FreeRTOS-Kernel-LICENSE.md"
 git -C "$cache/kernel" archive "$kernel_revision" | gzip -n > "$sources/FreeRTOS-Kernel-source.tar.gz"
 cp "$emulator/LICENSE" "$sources/mini-rv32ima-LICENSE"
@@ -85,10 +92,10 @@ git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" \
   runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/prepare-browser-compiler.sh \
   tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md docs/authoring.md \
-  firmware/pico2/lesson firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
-  tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh \
-  tests/firmware/verify_lesson.py tests/firmware/verify_artifacts.py \
-  site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/icons package.json package-lock.json tests/browser \
+  firmware/pico2/lesson firmware/pico2/browser-rv32 firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
+  tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh \
+  tests/firmware/verify_lesson.py tests/firmware/verify_artifacts.py tests/firmware/verify_rv32_matrix.py tests/firmware/lesson-matrix.json \
+  site/pico2-worker.js site/pico2 site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/icons package.json package-lock.json tests/browser \
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
