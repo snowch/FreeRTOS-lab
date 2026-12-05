@@ -25,7 +25,9 @@ async function download(page,id,extension,sourceHash){
 }
 async function readIdentity(page){
     const entries=await page.locator('#firmware-identity > dt').evaluateAll(terms=>terms.map(term=>[term.textContent,term.nextElementSibling.textContent]));
-    assert.equal(entries.length,10);
+    assert.deepEqual(entries.map(([name])=>name),['Target','Kernel linked','Console startup',
+        'Submitted C SHA-256','Runtime manifest SHA-256','Board configuration SHA-256',
+        'Build identity SHA-256','ELF SHA-256','UF2 SHA-256','UF2 size','Physical execution']);
     return Object.fromEntries(entries);
 }
 async function waitResult(page){
