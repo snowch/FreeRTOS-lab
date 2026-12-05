@@ -195,6 +195,7 @@ export async function runConsoleTests(browser, base) {
             await page.setViewportSize({width,height:820});
             assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Console page overflow '+width);
             assert(await page.locator('#console').isVisible());
+            assert(await page.locator('#stdout').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Primary Console wraps numeric evidence at '+width);
         }
         await page.locator('#runner-control').focus();
         await page.keyboard.press('Enter');

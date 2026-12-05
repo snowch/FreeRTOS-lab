@@ -368,7 +368,7 @@ export async function runCourseTests(browser, base) {
         // App markers are conventions. A complete terminal horizon without
         // every declared job record is not a successful evidence capture.
         let missing=deadlineSource;
-        for(const marker of ['lab_event(30, job, release, due);','lab_event(31, job, start, 0);','lab_event(32, job, xTaskGetTickCount(), 0);'])
+        for(const marker of ['lab_event(30, job, release, due);','lab_event(31, job, start, 0);','lab_event(32, job, completion, 0);'])
             missing=replace(missing,marker,'if (job != 3) '+marker);
         await edit(missing);
         const missingRecords=await run();
