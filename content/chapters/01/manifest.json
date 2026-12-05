@@ -1,0 +1,110 @@
+{
+  "chapter": 1,
+  "title": "First execution and real-time thinking",
+  "provenance": "Original FreeRTOS Lab explanations, monitoring examples and assessments. The API names and behaviour refer to FreeRTOS Kernel V11.2.0 (https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386) and the documented FreeRTOS task API. The browser experiments use the lab's qualified, fixed RV32 profile, not a physical board.",
+  "lessons": [
+    {
+      "id": "first-run",
+      "title": "Run your first two-task program",
+      "minutes": 6,
+      "mode": "freertos-browser",
+      "prerequisites": ["basic-c"],
+      "objectives": [
+        "Identify the two task functions and the scheduler start in a complete C program.",
+        "Build and run the program, then change a reading offset and verify it in the current recorded output."
+      ],
+      "context": "Imagine a small environmental monitor that takes readings and flashes a status indicator to show that it is still working. Both activities must continue even while the other is waiting. Instead of putting all the work in one long function, this program gives the activities separate functions, sensor_task and status_task. FreeRTOS keeps track of where each function has reached. In main, xTaskCreate creates each task and configASSERT checks that creation succeeded. The priority numbers 3 and 2 decide which ready task goes first. The 256 and NULL arguments specify a stack size in words and no input parameter; we return to these details in the tasks chapter. vTaskStartScheduler starts the kernel. The lab supplies startup and a fixed kernel configuration in Target setup. The lab_event helper records a checkpoint from running C; it is not a FreeRTOS API. No actual sensor or LED is connected. If you can follow a function call, a loop index and a pointer argument in main, you have the C knowledge needed to begin.",
+      "definitions": [
+        {"term": "Task", "meaning": "An independently resumable activity. FreeRTOS can pause one task, let another run, and later resume the first."},
+        {"term": "Scheduler", "meaning": "The part of the operating system that chooses which ready task executes. This experiment has one emulated CPU core, so only one task executes at a time."},
+        {"term": "Priority", "meaning": "A number that helps the scheduler choose among ready tasks; in FreeRTOS, a larger number has higher priority."},
+        {"term": "Tick", "meaning": "A count of periodic timer events maintained by the kernel. In this browser target ticks describe emulated time, not physical milliseconds."},
+        {"term": "Checkpoint", "meaning": "A record the running application emits at a named point in its code. It reports the values and tick at that point, not all of the kernel's internal state."}
+      ],
+      "source": "periodic.c",
+      "scenario": "ch1-first-run",
+      "events": "periodic",
+      "prediction": "Find READING_BASE and the calculation last_reading = READING_BASE + n in sensor_task. The loop starts with n equal to 0. What do you predict the first two readings will be?",
+      "run": "Select Build & run below main.c. Your edited C is compiled and linked to the actual FreeRTOS kernel locally, then the resulting program runs in the emulated CPU. Wait for the application completion marker.",
+      "inspect": "In Observed periodic activity, find First sensor reading. In Recorded events, look for the first two sensor-reading checkpoints, with ordinals 1 and 2. Compare their recorded values with your prediction. Find a status checkpoint too; this is the other task doing its own work.",
+      "edit": "Change the line #define READING_BASE 37 to #define READING_BASE 53 in main.c. Select Build & run again and inspect the same two sensor-reading checkpoints. The run must finish before you compare results.",
+      "interpret": "The first two values change from 37 and 38 to 53 and 54 because the running program adds the loop index to your new base. The status task still runs. The kernel switch-in records come from the real FreeRTOS scheduler; the reading values are checkpoints explicitly emitted by this application. Editing clears the old result. Run identity records the submitted C and the executable produced from it, so you can distinguish builds. The completion marker at tick 16 ends this browser capture; it does not mean the tasks return or that a physical device has stopped.",
+      "exercise": "Predict the first two readings after setting READING_BASE to 91. Make that edit, run, and check the recorded values. Confirm that the program's capture still ends at tick 16.",
+      "hint": "The expression adds n, which takes the values 0, 1, 2 and 3. Use the ordinal and value in the sensor-reading checkpoints, not the hexadecimal task address in a switch record.",
+      "assessment": {
+        "prompt": "Why is the second recorded reading different from the first? If READING_BASE were 12, what should the second reading be? Does a changed application reading alone prove that a different scheduler is running?",
+        "answer": "The loop index increases by one, so the second reading would be 13. A reading is an application checkpoint; verifying scheduler behaviour also requires evidence such as the kernel's switch-in records."
+      },
+      "transfer": "Describe another benign monitoring application that needs two independent activities. Name one task that gathers or processes data and a second task that reports status. Explain why neither should stop the other from making progress while it is waiting."
+    },
+    {
+      "id": "two-task-timeline",
+      "title": "See two activities share one CPU",
+      "minutes": 8,
+      "mode": "freertos-browser",
+      "prerequisites": ["first-run"],
+      "objectives": [
+        "Read a timeline of real application checkpoints and kernel switch-in events in capture order.",
+        "Change one task's period and verify that the other task's cadence is unchanged."
+      ],
+      "context": "The monitor does not need to flash its indicator whenever a new reading arrives. Reading and displaying status happen at different intervals. In this complete program, each task remembers its own origin tick. delay_until calls xTaskGetTickCount to find the current tick; vTaskDelay then blocks the task until the chosen target tick. Blocking gives other ready tasks a chance to run. The formula origin + n * period keeps each target tied to the original schedule instead of adding a new delay after every piece of work. The sensor completes four readings, waits until the 16-tick capture horizon and emits a completion marker. The status activity alternates its indicator value between 1 and 0 until that marker. This experiment runs the actual FreeRTOS scheduler on one emulated RV32 CPU. The fixed kernel timer advances with emulated CPU steps, using 10,000 modeled timer increments per kernel tick; these ticks are not measurements of real time on a Pico 2.",
+      "definitions": [
+        {"term": "Period", "meaning": "The interval between scheduled repetitions of an activity, expressed here in ticks."},
+        {"term": "Ready", "meaning": "Able to execute as soon as the scheduler selects the task."},
+        {"term": "Blocked", "meaning": "Waiting for a condition, such as the delay expiring, and not competing for the CPU until it becomes ready again."},
+        {"term": "Switch-in", "meaning": "A recorded kernel event marking task selection. The timeline does not infer every task-state transition from these events alone."},
+        {"term": "Capture order", "meaning": "The sequence in which records were observed. Several events may share one tick; their order within that tick is the order shown in Recorded events."}
+      ],
+      "source": "periodic.c",
+      "scenario": "ch1-two-task-timeline",
+      "events": "periodic",
+      "prediction": "READING_PERIOD_TICKS is 4 and STATUS_PERIOD_TICKS is 6. Both tasks begin at tick 0. Before running, list the ticks strictly before tick 16 when you expect each activity to record a checkpoint.",
+      "run": "Start with this lesson's own starter (Reset to starter if you have already edited it). Select Build & run and wait for completion.",
+      "inspect": "In Observed periodic activity, compare Sensor ticks and Status ticks. In Task timeline, identify the separate sensor and status checkpoints. Look at tick 12, where both activities record a checkpoint; in Recorded events, check which checkpoint appears first. The kernel switch-in records identify actual task choices, using the task handle mapping in main to associate the sensor and status tasks with their lanes.",
+      "edit": "Change #define STATUS_PERIOD_TICKS 6 to #define STATUS_PERIOD_TICKS 3. Build & run again. Compare the two lists of recorded ticks and count how many status checkpoints appear before the capture ends.",
+      "interpret": "In the starter, the sensor records at ticks 0, 4, 8 and 12; status records at 0, 6 and 12. The higher-priority sensor goes first when both are ready at tick 12. With the shorter status period, status records at 0, 3, 6, 9, 12 and 15, while the sensor stays on its four-tick cadence. Each task gives up the CPU while waiting for its next target; the scheduler has more opportunities to run status without delaying the sensor in this workload. The alternating indicator values represent application data, not physical LED measurements. The observed sequence and configuration explain this particular run, not a guarantee for every possible workload.",
+      "exercise": "After the period edit, build and run the same source once more. Compare the tick lists and their order. Then reset this lesson to the starter, run again and compare the original status schedule. Do not change the sensor period.",
+      "hint": "To predict the status ticks, start at zero and repeatedly add the status period while the result is less than 16. At a shared tick, use Recorded events rather than the horizontal position of a timeline marker to tell which happened first.",
+      "assessment": {
+        "prompt": "Suppose a display updates every five ticks, starting at zero, and the capture ends at tick 16. List its expected checkpoint ticks. If two tasks become ready on the same tick and have priorities 2 and 3, which can run first in our fixed profile, and why might two checkpoints have the same tick?",
+        "answer": "The display's checkpoints are expected at 0, 5, 10 and 15 if each has enough time to run. The priority-3 task outranks priority 2. A tick is a discrete timer count; multiple instructions and task switches can occur before that count increments. The capture sequence preserves the observed order."
+      },
+      "transfer": "A temperature display may need updates less often than the sensor takes readings. Suggest periods for a slow-changing temperature display and a more responsive status indicator. Explain why selecting a period changes the work requested of the processor, but does not itself prove all timing requirements are met."
+    },
+    {
+      "id": "meeting-deadlines",
+      "title": "Meet a deadline, not just a throughput target",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "prerequisites": ["two-task-timeline"],
+      "objectives": [
+        "Calculate a job's response time and identify a missed deadline from recorded release, due and completion ticks.",
+        "Change a workload and explain how two captures can complete the same number of jobs while differing in deadline misses.",
+        "Distinguish hard, firm and soft timing requirements and state what the emulated experiment cannot establish."
+      ],
+      "context": "Now imagine the monitor must deliver each computed reading while it is still useful. Finishing many readings eventually is not enough if individual readings arrive too late. A real-time requirement concerns when work finishes, not simply whether the computer is fast. The importance of lateness depends on what uses the result. A hard timing requirement has a deadline that must be met for correct system operation, such as transmitting a bit within a required communication slot. A firm requirement gives no value to a late result, such as a status sample discarded when its reporting window closes. With a soft requirement, lateness reduces usefulness but the result still has value, such as a slightly delayed temperature display. These classifications describe the requirement, not a guarantee that this demo can meet it. In the program, the higher-priority sensor starts a job every eight ticks. Each has a three-tick deadline. The lower-priority status task reports independently. WORK_TICKS is a synthetic demand setting: a small C loop keeps the sensor busy, checking the actual emulated kernel's tick count until that many ticks elapse. It does not sleep for that interval and it is not a measurement of a physical sensor. The program waits for fixed absolute release targets, regardless of how long its previous job took.",
+      "definitions": [
+        {"term": "Job and release", "meaning": "One instance of the repeated work, and the tick at which that instance becomes available to run."},
+        {"term": "Deadline and due tick", "meaning": "The latest acceptable completion time. A relative deadline of 3 ticks makes the due tick equal to the release tick plus 3."},
+        {"term": "Response time", "meaning": "The completion tick minus the release tick; includes any time spent waiting as well as time spent working."},
+        {"term": "Throughput", "meaning": "The number of completed jobs during an observation interval, divided by the length of that interval."},
+        {"term": "Deadline miss", "meaning": "A job completes later than its due tick. Completion exactly at the due tick is on time under this experiment's rule."}
+      ],
+      "source": "deadlines.c",
+      "scenario": "ch1-meeting-deadlines",
+      "events": "deadlines",
+      "prediction": "The first job is released at tick 0 and is due at tick 3. Read WORK_TICKS. Predict its completion tick and whether it will be on time. If we increase the workload to 5 ticks but release a new job only every 8 ticks, do you expect fewer jobs to finish within the 32-tick capture?",
+      "run": "Select Build & run and wait for the completion marker. Keep JOB_PERIOD_TICKS, DEADLINE_TICKS and all other constants at their starter values for the initial experiment.",
+      "inspect": "In Job results, read Release tick, Due tick, Start tick, Completion tick, Response and Outcome for all four jobs. Check the first row against your prediction. Compare Completed jobs, Misses, Capture horizon and Observed throughput. In Task timeline and Recorded events, find the actual release, start and completion checkpoints that supply these quantities; the kernel switch-in records show task selection separately.",
+      "edit": "Change #define WORK_TICKS 2 to #define WORK_TICKS 5. Build & run again. Compare the response time and outcome for each job, then compare Completed jobs, Capture horizon and Observed throughput with the previous run.",
+      "interpret": "With two work ticks, the release ticks are 0, 8, 16 and 24, the due ticks are 3, 11, 19 and 27, and the completion ticks are 2, 10, 18 and 26. With five work ticks, completion moves to 5, 13, 21 and 29: all four jobs finish, but all four are late. Each run completes four jobs in the 32-tick observation interval, so observed throughput is the same. The five-tick workload still fits within the eight-tick period, but not within the three-tick deadline. Meeting a throughput target therefore does not establish deadline performance. The job table derives response and outcome from the recorded checkpoints of the running program. If a capture is interrupted or truncated, an absent completion is not evidence of success; only complete observed jobs can be counted as completed. Ticks describe the emulated timer, not measured Pico 2 latency or a guarantee for future runs.",
+      "exercise": "Set WORK_TICKS to 3, leave DEADLINE_TICKS at 3, and run again. Check whether each completion tick equals its due tick. Explain why these jobs are not counted as misses under the stated rule.",
+      "hint": "For a job released at tick 8 and finished at tick 13, subtract 8 from 13 to get response time. Compare completion with due tick, not with the release of the next job. For equal completion and due ticks, the rule uses greater than, not greater than or equal to.",
+      "assessment": {
+        "prompt": "A different four-job capture lasts 40 ticks. Job 1: release 4, due 7, completion 7. Job 2: release 14, due 17, completion 19. Calculate both response times and say which deadline was missed. If all four jobs completed, what is the observed throughput in jobs per tick? A late display update is still useful but less valuable; is that a hard, firm or soft timing requirement? Do these observations establish actual board response times?",
+        "answer": "Job 1 has response 3 ticks and is on time; job 2 has response 5 ticks and misses its deadline. The throughput is 4/40 = 0.1 jobs per tick. The display requirement is soft. These observations describe an emulated timer domain, not physical board response times."
+      },
+      "transfer": "Try a different requirement: set DEADLINE_TICKS to 4 and WORK_TICKS to 4, keeping the eight-tick period. Predict the outcome, run, and compare the recorded response and outcome for every job. Then explain why a real deployment would still need measurement and analysis of its workload rather than relying on this finite capture."
+    }
+  ]
+}
