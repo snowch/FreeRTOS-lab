@@ -39,6 +39,21 @@ $options
             <button id="download-source" type="button" disabled>Download C</button>
             <button id="download-bundle" type="button" disabled>Download source and config (ZIP)</button>
           </div>
+          <details id="source-import" class="secondary">
+            <summary>Import local C file</summary>
+            <p id="source-import-help" class="hint">Choose one UTF-8 .c file (up to 65,536 bytes). A leading UTF-8 BOM is removed and line endings are normalized to LF. Review the exact text before replacing this draft. Nothing is uploaded or run.</p>
+            <div class="field source-file-field">
+              <label for="source-import-file">Choose local C file</label>
+              <input id="source-import-file" type="file" accept=".c,text/x-c" aria-describedby="source-import-help source-import-status" disabled>
+            </div>
+            <p id="source-import-status" role="status" aria-live="polite" class="hint"></p>
+            <div id="source-import-review" hidden>
+              <p class="hint">Preview of the text that will replace main.c. Replacing the draft clears current results and firmware; Restore prior draft can undo this while the page is open.</p>
+              <pre id="source-import-preview" tabindex="0" aria-label="Imported C source preview"></pre>
+              <button id="source-import-apply" type="button" disabled>Replace current draft</button>
+            </div>
+            <button id="source-import-cancel" type="button" hidden>Cancel import</button>
+          </details>
           <details class="secondary">
             <summary id="setup-heading">$setup_heading</summary>
             <p id="setup-description">$setup_description</p>

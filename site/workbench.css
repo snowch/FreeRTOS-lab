@@ -534,3 +534,9 @@ textarea:focus-visible { outline-offset: -3px; }
    Readable tables scroll locally; no page-wide wrap/overflow. */
 #observed-response-operation-table, #response-calculator-job-table, #jitter-calculator-result-table { min-width: 48rem; }
 #observed-response-state-table, #observed-response-priority-table, #response-calculator-recurrence-table, #response-calculator-result-table, #response-calculator-service-table, #jitter-calculator-recurrence-table { min-width: 32rem; }
+
+/* Local C import is an optional editor tool. Keep native chooser names and
+   exact code preview internally constrained on narrow displays. */
+.source-file-field input[type="file"] { display:block; max-width:100%; width:100%; min-width:0; }
+#source-import-status { overflow-wrap:anywhere; }
+#source-import-preview { white-space:pre; overflow-wrap:normal; overflow:auto; max-height:16rem; }

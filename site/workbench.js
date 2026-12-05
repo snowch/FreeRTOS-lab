@@ -6,6 +6,7 @@ const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'scenario', 'profile-field', 'profile-select', 'profile-description', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
+  'source-import-file', 'source-import-status', 'source-import-review', 'source-import-preview', 'source-import-apply', 'source-import-cancel',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
   'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools',
   'firmware-unavailable', 'firmware-port-note', 'firmware-controls', 'build-pico2', 'stop-pico2', 'download-uf2', 'download-elf',
@@ -100,6 +101,11 @@ let selected = ui.scenario.value;
 const drafts = new Map();
 const previousDrafts = new Map();
 let storageAvailable = true;
+// An asynchronous file read is scoped to exactly the draft/configuration
+// that was visible when the learner chose it. It can never apply itself.
+let importGeneration = 0;
+let importReading = false;
+let pendingSourceImport;
 
 function draftKey(scenario) {
   return 'freertos-lab:draft:v1:' + workbenchConfig.key + ':' + scenario;
@@ -160,6 +166,8 @@ function controls(running = Boolean(worker)) {
   ui.stop.hidden = !running;
   ui['download-source'].disabled = !ready;
   ui['download-bundle'].disabled = !ready;
+  ui['source-import-file'].disabled = !ready;
+  ui['source-import-apply'].disabled = !ready || !pendingSourceImport;
   const kitAvailable = Boolean(picoKitDescriptor());
   ui['download-pico2'].disabled = !ready || ui['hardware-tools'].hidden || !kitAvailable;
   if (ready && !ui['hardware-tools'].hidden && !kitAvailable) {
@@ -220,8 +228,82 @@ function setEditor(value) {
   ui.code.scrollLeft = 0;
 }
 
+function clearSourceImport(message = '') {
+  importGeneration++;
+  importReading = false;
+  pendingSourceImport = undefined;
+  ui['source-import-file'].value = '';
+  ui['source-import-preview'].textContent = '';
+  ui['source-import-review'].hidden = true;
+  ui['source-import-apply'].disabled = true;
+  ui['source-import-cancel'].hidden = true;
+  ui['source-import-status'].textContent = message;
+}
+function abandonSourceImport() {
+  if (importReading || pendingSourceImport)
+    clearSourceImport('The draft or configuration changed. Choose a C file again if you want to replace it.');
+}
+function importContextMatches(context) {
+  return Boolean(sources && context.scenario === selected && context.profile === selectedProfileId() &&
+    context.manifest === expectedManifestHash && context.draft === ui.code.value);
+}
+async function chooseSourceImport() {
+  const input = ui['source-import-file'];
+  const file = input.files?.[0];
+  const count = input.files?.length;
+  clearSourceImport();
+  if (!sources || !count) {
+    ui['source-import-status'].textContent = 'No file selected. Your draft is unchanged.';
+    return;
+  }
+  if (count !== 1) {
+    ui['source-import-status'].textContent = 'Choose one C file. Your draft is unchanged.';
+    return;
+  }
+  const generation = importGeneration;
+  const context = {scenario:selected,profile:selectedProfileId(),manifest:expectedManifestHash,draft:ui.code.value};
+  importReading = true;
+  ui['source-import-cancel'].hidden = false;
+  ui['source-import-status'].textContent = 'Reading the selected local C file…';
+  try {
+    const result = await CourseSourceImport.read(file);
+    if (generation !== importGeneration) return;
+    if (!importContextMatches(context)) { abandonSourceImport(); return; }
+    importReading = false;
+    const changes = [result.bom ? 'UTF-8 BOM removed.' : '', result.newlineChanged ? 'Line endings normalized to LF.' : ''].filter(Boolean).join(' ');
+    const fileNote = result.name + ' (' + result.bytes + ' bytes).' + (changes ? ' ' + changes : '');
+    if (result.source === context.draft) {
+      clearSourceImport(fileNote + ' This is already your current draft. No replacement or run was made.');
+      return;
+    }
+    pendingSourceImport = {context,result};
+    ui['source-import-preview'].textContent = result.source;
+    ui['source-import-review'].hidden = false;
+    ui['source-import-apply'].disabled = false;
+    ui['source-import-status'].textContent = fileNote + ' Review the replacement for this draft. No source has changed yet.';
+  } catch (error) {
+    if (generation !== importGeneration) return;
+    clearSourceImport(error.message + ' Your draft is unchanged.');
+  }
+}
+function applySourceImport() {
+  const candidate = pendingSourceImport;
+  if (!candidate || !importContextMatches(candidate.context)) { abandonSourceImport(); return; }
+  const {result,context} = candidate;
+  const returnFocus = document.activeElement === ui['source-import-apply'];
+  clearSourceImport();
+  previousDrafts.set(selected, context.draft);
+  setEditor(result.source);
+  // Use the same edit path as typing/pasting C: persist, cancel active
+  // work, clear stdout/trace and invalidate any physical-target build.
+  ui.code.dispatchEvent(new Event('input', {bubbles:true}));
+  ui['source-import-status'].textContent = 'Imported ' + result.name + ' into main.c. Build & run when you are ready. Restore prior draft can undo this replacement.';
+  if (returnFocus) ui['source-import-file'].focus({preventScroll:true});
+}
+
 function reset() {
   if (!sources) return;
+  abandonSourceImport();
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Reset — build the current draft to enable Download UF2.');
   cancel('Ready');
@@ -297,6 +379,7 @@ function showProfile() {
 }
 
 async function load() {
+  abandonSourceImport();
   if (sources && ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Build the current draft to enable Download UF2.');
@@ -1042,6 +1125,7 @@ function run() {
 }
 
 ui.scenario.addEventListener('change', () => {
+  abandonSourceImport();
   if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
   ui['hardware-status'].textContent = '';
@@ -1056,6 +1140,7 @@ ui['profile-select'].addEventListener('change', () => {
   if (!sources) return;
   const value = ui['profile-select'].value;
   if (!starters[selected].profiles.includes(value) || value === selectedProfileId()) return;
+  abandonSourceImport();
   profileChoices.set(selected, value);
   // Only this browser run changes. The board targets' exact source and
   // configuration identity is independent, including in-flight builds.
@@ -1063,14 +1148,23 @@ ui['profile-select'].addEventListener('change', () => {
   showProfile();
 });
 ui.code.addEventListener('input', () => {
+  abandonSourceImport();
   persistDraft(selected, ui.code.value);
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Edited — build again to enable Download UF2.');
   cancel('Edited — no current result');
 });
+ui['source-import-file'].addEventListener('change', chooseSourceImport);
+ui['source-import-file'].addEventListener('cancel', () => clearSourceImport('File selection cancelled. Your draft is unchanged.'));
+ui['source-import-cancel'].addEventListener('click', () => {
+  clearSourceImport('Import cancelled. Your draft is unchanged.');
+  ui['source-import-file'].focus({preventScroll:true});
+});
+ui['source-import-apply'].addEventListener('click', applySourceImport);
 ui.reset.addEventListener('click', reset);
 ui['restore-draft'].addEventListener('click', () => {
   if (!previousDrafts.has(selected)) return;
+  abandonSourceImport();
   const restored = previousDrafts.get(selected);
   previousDrafts.delete(selected);
   persistDraft(selected, restored);

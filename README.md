@@ -54,7 +54,7 @@ The published **Offline** header control explicitly saves one verified course re
 python3 -m http.server 3000 --directory site
 ```
 
-Use a lesson or the independent playground to edit `main.c`, compile and link it locally in a disposable worker, and inspect the program’s actual standard output in the Console. The optional trace, timeline and metrics show recorded evidence, not simulated console text. Actual-kernel activities link pinned FreeRTOS and use emulated RV32, **not Pico 2**; standalone conceptual C models link no FreeRTOS kernel and use explicit logical slots. Each activity declares its mode and fixed visible setup. Browser elapsed time, model slots, kernel ticks, emulator steps and hardware measurements are different domains.
+Use a lesson or the independent playground to edit `main.c`, compile and link it locally in a disposable worker, and inspect the program’s actual standard output in the Console. The optional trace, timeline and metrics show recorded evidence, not simulated console text. Open **Editor tools → Import local C file** to preview a local UTF-8 `.c` file (up to 65,536 bytes, including any BOM), then explicitly replace the selected draft. Leading BOM removal and LF line-ending normalization are shown before replacement. Importing never runs source; an accepted replacement invalidates previous results and UF2, and Restore prior draft can undo it in the current page. Actual-kernel activities link pinned FreeRTOS and use emulated RV32, **not Pico 2**; standalone conceptual C models link no FreeRTOS kernel and use explicit logical slots. Each activity declares its mode and fixed visible setup. Browser elapsed time, model slots, kernel ticks, emulator steps and hardware measurements are different domains.
 
 ## Licensing
 

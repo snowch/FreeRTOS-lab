@@ -16,7 +16,7 @@ const json = (bytes,name) => {
   catch { fail('invalid JSON object '+name); }
 };
 const sharedRuntimeAssets = ['sources.json','tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','emulator.wasm','pico2-kit.json'];
-const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zip.js','workbench.js','workbench.css',
+const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zip.js','source-import.js','workbench.js','workbench.css',
   'worker.js','pico2-worker.js','pico2/build.js','pico2/uf2.js','course-inventory.json','index.html','playground/index.html','experiment/index.html'];
 const timerProfiles={'freertos-timers-daemon-1-100hz':1,'freertos-timers-daemon-3-100hz':3};
 const timerScenarios={
@@ -262,7 +262,7 @@ export async function verifyLearnerGraph({names,read}) {
     for(const file of ['workbench.css','offline.css']) expect('link',file,'stylesheet');
     for(const file of ['theme.js','offline.js']) expect('script',file);
     expect('link','icons/terminal.svg','icon');
-    if(name!=='index.html') for(const file of ['workbench.js','observations.js','zip.js']) expect('script',file);
+    if(name!=='index.html') for(const file of ['workbench.js','observations.js','zip.js','source-import.js']) expect('script',file);
     const match=/<script id="workbench-config" type="application\/json">([\s\S]*?)<\/script>/.exec(text);
     if(name==='index.html') { if(match) fail('unexpected landing workbench'); continue; }
     if(!match) fail('missing generated workbench config '+name);

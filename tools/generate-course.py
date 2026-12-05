@@ -233,7 +233,7 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
     if workbench is not None:
         extra_scripts = "\n".join(
             f'<script defer src="{prefix}{name}.js"></script>'
-            for name in ("observations", "zip", "workbench")
+            for name in ("observations", "zip", "source-import", "workbench")
         )
         config = f'<script id="workbench-config" type="application/json">{script_json(workbench)}</script>'
     return f"""<!doctype html>
