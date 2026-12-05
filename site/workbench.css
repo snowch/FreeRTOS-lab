@@ -305,7 +305,7 @@ footer p + p { margin-top: .5rem; }
 .console-heading { display: flex; gap: .5rem; justify-content: space-between; align-items: center; flex-wrap: wrap; min-height: 44px; }
 .console-heading h3 { margin: 0; }
 #inspect-results { min-height: 44px; display: inline-flex; align-items: center; font-weight: 650; font-size: .9rem; }
-#stdout { margin: .1rem 0 .5rem; min-height: 6rem; max-height: 28rem; overflow: auto; white-space: pre; overflow-wrap: normal; background: var(--panel); font-size: 1rem; }
+#stdout { margin: .1rem 0 .5rem; min-height: 6rem; max-height: 28rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); font-size: 1rem; }
 #console-note { overflow-wrap: anywhere; }
 #trace-details > summary { padding-block: .55rem; font-size: 1.05rem; }
 #trace-details:not([open]) { padding-block: .25rem; }
