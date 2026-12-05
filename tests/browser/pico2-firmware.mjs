@@ -62,7 +62,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
     const rvPins=JSON.parse(await readFile('firmware/pico2/browser-rv32/pins.json','utf8'));
     const expectedPins={sdkRevision:commonPins.sdk.commit,tinyusbRevision:commonPins.tinyusb.commit,
         kernelRevision:commonPins.kernel.commit,communityPortRevision:commonPins.community.commit,
-        port:rvPins.port,compiler:rvPins.compiler};
+        port:rvPins.port,compiler:rvPins.compiler,portPatch:rvPins.portPatch};
     const owned=new Set(['.pico2-browser-test-evidence','manifest.json','manifest-hash.txt','verification.json',...(offline?['offline-runs.json']:[]),...matrix.map(item=>item.id)]);
     assert(existing.length===0||(existing.includes('.pico2-browser-test-evidence')&&
         await readFile(marker,'utf8')===markerText&&existing.every(name=>owned.has(name))),
@@ -106,6 +106,8 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             assert.deepEqual(manifest.pico2.pins,expectedPins,'Pinned physical SDK/port/compiler build inputs');
             assert.equal(manifest.pico2.profiles.actual.kernelLinked,true);
             assert.equal(manifest.pico2.profiles.model.kernelLinked,false);
+            assert.equal(manifest.pico2.profiles.actual.portAssemblySha256,rvPins.portPatch.patchedSha256);
+            assert.equal(manifest.pico2.profiles.model.portAssemblySha256,null);
             assert.equal(manifest.pico2.scenarios[scenario],mode);
             const configHash=manifest.pico2.profiles[item.profile].configSha256;
             assert.match(configHash,/^[0-9a-f]{64}$/);
@@ -157,7 +159,9 @@ export async function runPico2FirmwareTests(browser,base,options={}){
                     writeFile(join(dest,'lesson.c'),utf8(source)),writeFile(join(dest,'firmware.elf'),elf),
                     writeFile(join(dest,'firmware.uf2'),uf2),
                     writeFile(join(dest,'receipt.json'),JSON.stringify({identity,sourceHash,configHash,manifestHash,buildHash,target:identity.target,
-                        profile:item.profile,kernelLinked:item.profile==='actual',elfSha256:sha(elf),uf2Sha256:sha(uf2),
+                        profile:item.profile,kernelLinked:item.profile==='actual',
+                        portAssemblySha256:manifest.pico2.profiles[item.profile].portAssemblySha256,
+                        elfSha256:sha(elf),uf2Sha256:sha(uf2),
                         physicalExecutionVerified:false,observedIdentityFields:fields},null,2)+'\n')
                 ]);
                 if(variant==='baseline')baseline={elf,uf2,buildHash};

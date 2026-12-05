@@ -49,10 +49,13 @@ def verify_matrix(args):
     rv32 = json.loads((ROOT / "firmware/pico2/browser-rv32/pins.json").read_text())
     pins = {"sdkRevision": common["sdk"]["commit"], "tinyusbRevision": common["tinyusb"]["commit"],
             "kernelRevision": common["kernel"]["commit"], "communityPortRevision": common["community"]["commit"],
-            "port": rv32["port"], "compiler": rv32["compiler"]}
+            "port": rv32["port"], "compiler": rv32["compiler"], "portPatch": rv32["portPatch"]}
     require(board["pins"] == pins, "board manifest pins do not match pinned source/compiler inputs")
     require(board["profiles"]["actual"]["kernelLinked"] is True and
             board["profiles"]["model"]["kernelLinked"] is False, "board profile kernel identity mismatch")
+    require(board["profiles"]["actual"]["portAssemblySha256"] == pins["portPatch"]["patchedSha256"] and
+            board["profiles"]["model"]["portAssemblySha256"] is None,
+            "actual/model port assembly pin mismatch")
     matrix = list(canonical_matrix())
     expected = {"ch" + str(int(lesson["source"].split("/")[0])) + "-" + lesson["id"]:
                 {"actual": "freertos-browser", "model": "concept-model"}[lesson["profile"]]
@@ -89,6 +92,8 @@ def verify_matrix(args):
                     receipt["manifestHash"] == manifest_hash, "board build hash or provenance mismatch")
             require(receipt["kernelLinked"] is (profile == "actual") and
                     receipt["physicalExecutionVerified"] is False, "invalid build-only profile metadata")
+            require(receipt["portAssemblySha256"] == board["profiles"][profile]["portAssemblySha256"],
+                    "browser matrix receipt port assembly pin mismatch")
             require(receipt["target"] == "rp2350-riscv" and receipt["profile"] == profile,
                     "board receipt target/profile mismatch")
             verified, metadata, abi = verify(directory / "firmware.elf", directory / "firmware.uf2",
@@ -126,6 +131,8 @@ def verify_matrix(args):
                         native_receipt["kernelRevision"] == (pins["kernelRevision"] if profile == "actual" else None) and
                         native_receipt["communityPortRevision"] == (pins["communityPortRevision"] if profile == "actual" else None),
                         "native candidate pin/mode metadata mismatch")
+                require(native_receipt["portAssemblySha256"] == board["profiles"][profile]["portAssemblySha256"],
+                        "native receipt port assembly pin mismatch")
                 native_profile = json.loads((native / "profile.json").read_text())
                 require(native_profile == board["profiles"][profile], "native fixed board configuration differs from browser")
                 # Verify the independent native candidate checksums, not just

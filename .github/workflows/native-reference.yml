@@ -55,6 +55,8 @@ jobs:
           node tools/retain-offline-releases.mjs .build/site https://snowch.github.io/FreeRTOS-lab/ "${args[@]}" --keep 2
       - name: Verify immutable release bytes and retained graphs
         run: node tools/build-offline.mjs --verify .build/site
+      - name: Independently verify patched RISC-V source and published corresponding-source archive
+        run: python3 tests/firmware/test_rv32_port_source.py .cache/browser/pico2-rv32/community .build/site/sources/pico-rv32-port-source.tar.gz
       - name: Reject hidden network and missing offline graph dependencies
         env:
           SITE_DIR: .build/site
