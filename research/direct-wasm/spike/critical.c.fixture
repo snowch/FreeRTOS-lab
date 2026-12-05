@@ -1,0 +1,28 @@
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "lab.h"
+static QueueHandle_t q;
+static void high(void *arg){
+    unsigned value;
+    configASSERT(xQueueReceive(q,&value,portMAX_DELAY)==pdPASS);
+    lab_value(101,value);
+    vTaskSuspend(NULL);
+}
+static void low(void *arg) {
+    unsigned value=42;
+    taskENTER_CRITICAL();
+    lab_value(100,1);
+    configASSERT(xQueueSend(q,&value,0)==pdPASS);
+    lab_value(100,2);
+    taskEXIT_CRITICAL();
+    lab_value(100,3);
+    vTaskSuspend(NULL);
+}
+int main(void){
+    q=xQueueCreate(1,sizeof(unsigned));
+    configASSERT(xTaskCreate(high,"high",8192,NULL,3,NULL)==pdPASS);
+    configASSERT(xTaskCreate(low,"low",8192,NULL,1,NULL)==pdPASS);
+    vTaskStartScheduler();
+    return 0;
+}
