@@ -132,7 +132,7 @@ export function timerLoadOracle(background,p){return r=>{
     assert.deepEqual(values,[[158,2,callback,1],[158,4,worker,1]]);
     const bgEnd=points.find(e=>e[1]===3&&e[3]===2),invoked=rows(r,154)[0],workerDone=points.find(e=>e[1]===4&&e[3]===2);
     assert(at(r,invoked)<at(r,workerDone));assert(at(r,bgEnd)<at(r,workerDone));
-    if(priority===3&&background>3)assert(at(r,invoked)<at(r,bgEnd));else assert(at(r,bgEnd)<at(r,invoked));
+    if(priority===3&&background>=3)assert(at(r,invoked)<at(r,bgEnd));else assert(at(r,bgEnd)<at(r,invoked));
     assert(select(r,4,worker,1));const iterations=rows(r,159);assert.equal(iterations.length,1);assert.equal(iterations[0][1],3);assert(iterations[0][2]>0&&iterations[0][2]<2000000);assert.equal(iterations[0][3],1);
     const out=[`Timer service priority: ${priority}; command queue length: 3`,'Start: call 0, return 0; accepted; nominal target 3',`Background: start 1, end ${background}; target reached 1`,`Callback: tick ${callback}; context daemon`,`Observed callback lateness: ${callback-3} ticks`,
         `Callback notify: call ${callback}, return ${callback}; accepted`,`Worker take: call 0, return ${worker}; returned count 1`,`Worker complete: tick ${worker}; local sum 10`,`Callback-to-worker completion: ${worker-callback} ticks`,'Timer active at final sample: 0','Capture ended at tick 12'];
@@ -252,7 +252,7 @@ export async function runCh1213Tests(browser,base){
         // count: the remaining rows cannot prove a complete repeating timer.
         await incomplete(source.replace('lab_event(154, r->id, r->tick, r->in_daemon);','if (r->id != 2 || r->tick != 4) lab_event(154, r->id, r->tick, r->in_daemon);').replace('lab_event(100, accepted, callback_count, horizon);','lab_event(100, accepted, callback_count - 1, horizon);'));
         await open(13,ch13[1],'software-timers-summary');
-        const cases=[[{},6],[{BACKGROUND_END_TICK:2},2],[{BACKGROUND_END_TICK:4},4],[{BACKGROUND_END_TICK:5},5]];
+        const cases=[[{},6],[{BACKGROUND_END_TICK:2},2],[{BACKGROUND_END_TICK:4},4],[{BACKGROUND_END_TICK:5},5],[{BACKGROUND_END_TICK:3},3]];
         const selectedResults=[];
         for(const p of [DAEMON1,DAEMON3]){
             const observed=await variants(cases,end=>timerLoadOracle(end,p),p);selectedResults.push(observed);
@@ -271,7 +271,7 @@ export async function runCh1213Tests(browser,base){
         const identityFields=await page.locator('#firmware-identity > dt').evaluateAll(terms=>Object.fromEntries(terms.map(term=>[term.textContent,term.nextElementSibling.textContent])));assert.equal(identityFields['Board configuration SHA-256'],board.configSha256);assert.equal(identityFields['Submitted C SHA-256'],sha(await editor.inputValue()));assert.equal(identityFields['Physical execution'],'Not verified');
         const firmware=await download('#download-uf2');await choose(DAEMON3);assert(await page.locator('#download-uf2').isEnabled());assert.deepEqual(await download('#download-uf2'),firmware);await set(editDefines(source,{BACKGROUND_END_TICK:5}));assert(await page.locator('#download-uf2').isDisabled());
         await open(13,ch13[2],'software-timers-summary');
-        const queueCases=[[{},0,5],[{COMMAND_WAIT_TICKS:2},2,5],[{START_COUNT:2},0,2],[{START_COUNT:4},0,4],[{COMMAND_WAIT_TICKS:1,START_COUNT:4},1,4],[{START_COUNT:3},0,3]];
+        const queueCases=[[{},0,5],[{COMMAND_WAIT_TICKS:2},2,5],[{START_COUNT:2},0,2],[{START_COUNT:4},0,4],[{COMMAND_WAIT_TICKS:1,START_COUNT:4},1,4],[{START_COUNT:3},0,3],[{COMMAND_WAIT_TICKS:1},1,5],[{COMMAND_WAIT_TICKS:2,START_COUNT:2},2,2]];
         await variants(queueCases,timerQueueOracle,DAEMON1);
         await incomplete(editDefines(source,{START_COUNT:6}),{assertion:true});
         await incomplete(source.replace('lab_event(154, r->id, r->tick, r->in_daemon);','lab_event(154, r->id + 2, r->tick, r->in_daemon);'));
