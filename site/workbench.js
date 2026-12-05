@@ -24,6 +24,8 @@ let sources;
 let expectedManifestHash;
 let verifiedManifestBytes;
 let verifiedManifest;
+let verifiedBoardBuildSetup = false;
+let boardBuildSetupError = false;
 const MODES = Object.freeze({
   'freertos-browser': {
     mode: 'FreeRTOS (browser)', label: 'FreeRTOS (browser) · RV32 emulated CPU',
@@ -83,7 +85,10 @@ function fixedProfileSetup(id) {
   const settings = PROFILE_SETTINGS[id];
   const mode = MODES[settings.modeToken];
   const path = id === settings.modeToken ? mode.configPath : '/profiles/' + id + '/FreeRTOSConfig.h';
-  return {mode, path, paths: [path, ...mode.setupPaths.slice(1)]};
+  const prefix=id==='freertos-browser'?'':'profiles/'+id+'/';
+  const objects=settings.modeToken==='concept-model'?['model_start.o','model_support.o','console.o']:
+    ['start.o','support.o','tasks.o','queue.o','event_groups.o',...(settings.timersEnabled?['timers.o']:[]),'list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
+  return {mode, path, paths: [path, ...mode.setupPaths.slice(1)], objects};
 }
 let worker;
 let deadline;
@@ -177,6 +182,9 @@ function controls(running = Boolean(worker)) {
   const firmwareProfile = firmwareProfileDescriptor();
   ui['firmware-controls'].hidden = !firmwareProfile;
   ui['firmware-unavailable'].hidden = !ready || Boolean(firmwareProfile);
+  ui['firmware-unavailable'].textContent = boardBuildSetupError
+    ? 'The verified Pico 2 build argument metadata is unavailable or inconsistent. Browser experiments remain available.'
+    : 'A browser-built UF2 is not qualified for this lesson and release. The separate source project may be available below.';
   ui['build-pico2'].disabled = !ready || !firmwareProfile || running || firmwareBusy;
   ui['stop-pico2'].disabled = !firmwareBusy;
   ui['stop-pico2'].hidden = !firmwareBusy;
@@ -332,6 +340,55 @@ function validBuildCommands(commands) {
     [commands.compile,commands.link].every(args=>Array.isArray(args)&&args.length>=1&&args.length<=128&&
       args.every(arg=>typeof arg==='string'&&/^[!-~]{1,240}$/.test(arg)));
 }
+// Verify the display against the exact fixed invocation source, fetched
+// as inert bounded text. No user-provided template, eval, import or flag
+// can become executable through this inspection.
+async function readBuildArgvTemplate(path,expectedHash,name,keys) {
+  if (!validSha256(expectedHash)) throw new Error('Missing build argument source identity.');
+  const bytes=await fetchBoundedScriptBytes(path+'?v='+expectedHash);
+  if (await digestBytes(bytes)!==expectedHash) throw new Error('Build argument source integrity check failed.');
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  const matches=[...text.matchAll(new RegExp('^const '+name+'=Object\\.freeze\\((\\{[\\s\\S]*?\\})\\);$','gm'))];
+  if (matches.length!==1) throw new Error('Missing or duplicate build argument template.');
+  const template=JSON.parse(matches[0][1]);
+  if (!template||typeof template!=='object'||Array.isArray(template)||
+      JSON.stringify(Object.keys(template).sort())!==JSON.stringify([...keys].sort())||
+      Object.values(template).some(args=>!Array.isArray(args)||args.length<1||args.length>128||
+        args.some(arg=>typeof arg!=='string'||!/^[!-~]{1,240}$/.test(arg))))
+    throw new Error('Invalid fixed build argument template.');
+  return template;
+}
+async function verifyBrowserBuildSetup(manifest){
+  const template=await readBuildArgvTemplate('worker.js',manifest.workerSha256,'BROWSER_BUILD_ARGV',['actualCompile','modelCompile','linkPrefix','linkSuffix']);
+  const commands=manifest.buildCommands?.browser;
+  if(!commands||JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(Object.keys(PROFILE_SETTINGS).sort()))
+    throw new Error('Fixed browser build argument metadata unavailable or inconsistent.');
+  for(const [id,settings] of Object.entries(PROFILE_SETTINGS)){
+    const {objects}=fixedProfileSetup(id);
+    const expected={compile:template[settings.modeToken==='concept-model'?'modelCompile':'actualCompile'],
+      link:[...template.linkPrefix,...objects.map(name=>'/'+name),...template.linkSuffix]};
+    if(!validBuildCommands(commands[id])||JSON.stringify(commands[id])!==JSON.stringify(expected))
+      throw new Error('Fixed browser build argument metadata mismatch: '+id);
+  }
+}
+async function verifyBoardBuildSetup(manifest){
+  const template=await readBuildArgvTemplate('pico2/build.js',manifest.pico2?.builderSha256,'PICO2_BUILD_ARGV',['compilePrefix','compileSuffix','linkPrefix','linkSuffix']);
+  const commands=manifest.buildCommands?.pico2;
+  const tokens=['actual','actual-memory','model'];
+  if(!commands||JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(tokens))
+    throw new Error('Missing fixed Pico 2 build argument metadata.');
+  for(const token of tokens){
+    const profile=manifest.pico2?.profiles?.[token];
+    const include=token==='model'?['/headers','/model']:['/headers','/FreeRTOS/include','/port','/'];
+    const wrap=['__ctzdi2','malloc','calloc','realloc','free','sprintf','snprintf','vsnprintf','printf','vprintf','puts','putchar','getchar'];
+    if(!profile||JSON.stringify(profile.includePaths)!==JSON.stringify(include)||JSON.stringify(profile.wrapSymbols)!==JSON.stringify(wrap))
+      throw new Error('Fixed Pico 2 include/wrap metadata mismatch.');
+    const expected={compile:[...template.compilePrefix,...include.map(path=>'-I'+path),...template.compileSuffix],
+      link:[...template.linkPrefix,...wrap.map(name=>'--wrap='+name),...template.linkSuffix]};
+    if(!validBuildCommands(commands[token])||JSON.stringify(commands[token])!==JSON.stringify(expected))
+      throw new Error('Fixed Pico 2 build argument metadata mismatch.');
+  }
+}
 function showBuildArguments(parent, target, prefix, commands) {
   if (!validBuildCommands(commands)) return;
   parent.append(element('h3', target));
@@ -414,6 +471,8 @@ async function load() {
   expectedManifestHash = undefined;
   verifiedManifestBytes = undefined;
   verifiedManifest = undefined;
+  verifiedBoardBuildSetup = false;
+  boardBuildSetupError = false;
   showProfile();
   cancel('Loading source', 'Verifying the local source bundle and target configuration.');
   try {
@@ -430,10 +489,6 @@ async function load() {
       throw new Error('Source bundle integrity check failed. The runtime files may be from different releases.');
     }
     const data = JSON.parse(decoder.decode(sourceBytes));
-    const commands = manifest.buildCommands?.browser;
-    if(!commands || !manifest.profiles || JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(Object.keys(manifest.profiles).sort()) ||
-       !Object.values(commands).every(validBuildCommands))
-      throw new Error('Fixed browser build argument metadata unavailable or inconsistent.');
     const encoder = new TextEncoder();
     const profileIds = new Set();
     for (const item of Object.values(starters)) {
@@ -454,11 +509,11 @@ async function load() {
     for (const id of profileIds) {
       const profile = manifest.profiles?.[id];
       const settings = PROFILE_SETTINGS[id];
-      const {mode, path, paths} = fixedProfileSetup(id);
+      const {mode, path, paths, objects} = fixedProfileSetup(id);
       if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
           profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick','timersEnabled','timerDaemonPriority','timerQueueLength','timerStackDepthWords'].every(field => profile[field] === settings[field]) ||
           MEMORY_FIELDS.some(field => id===MEMORY_PROFILE ? profile[field]!==true : Object.hasOwn(profile,field)) ||
-          !Array.isArray(profile.objects) || profile.objects.length === 0 ||
+          JSON.stringify(profile.objects) !== JSON.stringify(objects) ||
           JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
         throw new Error('Unsupported or missing runtime profile: ' + id);
@@ -467,6 +522,13 @@ async function load() {
           (id === 'freertos-browser' && configHash !== manifest.configSha256) ||
           (id === MEMORY_PROFILE && configHash !== 'eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5'))
         throw new Error('Fixed configuration integrity check failed: ' + id);
+    }
+    await verifyBrowserBuildSetup(manifest);
+    if (workbenchConfig.key.startsWith('lesson:')) {
+      try {
+        await verifyBoardBuildSetup(manifest);
+        verifiedBoardBuildSetup = true;
+      } catch { boardBuildSetupError = true; }
     }
     expectedManifestHash = await digestBytes(manifestBytes);
     verifiedManifestBytes = manifestBytes;
@@ -482,6 +544,7 @@ async function load() {
     verifiedManifestBytes = undefined;
     verifiedManifest = undefined;
     sources = undefined;
+    verifiedBoardBuildSetup = false;
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
     ui.result.append(element('p', String(error), 'result-note error'));
@@ -577,7 +640,7 @@ function validAssetDescriptor(name, maxBytes = Number.MAX_SAFE_INTEGER) {
 }
 
 function firmwareProfileDescriptor() {
-  if (!sources || !expectedManifestHash || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
+  if (!sources || !expectedManifestHash || !verifiedBoardBuildSetup || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
   const mode = starters[selected].mode;
   const board = verifiedManifest?.pico2;
   const profile = board?.scenarioProfiles?.[selected];
@@ -601,11 +664,11 @@ function firmwareProfileDescriptor() {
   return {mode, profile, config, workerHash: board.workerSha256};
 }
 
-async function fetchFirmwareWorkerBytes(path, signal) {
+async function fetchBoundedScriptBytes(path, signal) {
   const response = await fetch(new URL(path, assetBase), {cache:'no-store', redirect:'error', signal});
   if (!response.ok) throw new Error(path + ' (HTTP ' + response.status + ')');
   const reader = response.body?.getReader();
-  if (!reader) throw new Error('Missing firmware worker response body.');
+  if (!reader) throw new Error('Missing local script response body.');
   const chunks = [];
   let length = 0;
   try {
@@ -613,7 +676,7 @@ async function fetchFirmwareWorkerBytes(path, signal) {
       const {done, value} = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > 131072) throw new Error('Firmware worker exceeds the size limit.');
+      if (length > 131072) throw new Error('Local script exceeds the size limit.');
       chunks.push(value);
     }
   } catch (error) {
@@ -722,7 +785,7 @@ async function buildFirmware() {
     if (id !== firmwareRunId) return;
     const workerPath = 'pico2-worker.js?v=' + manifestHash;
     firmwarePreparation = new AbortController();
-    const workerBytes = await fetchFirmwareWorkerBytes(workerPath, firmwarePreparation.signal);
+    const workerBytes = await fetchBoundedScriptBytes(workerPath, firmwarePreparation.signal);
     if (id !== firmwareRunId) return;
     if (await digestBytes(workerBytes) !== workerHash) throw new Error('Firmware worker integrity check failed. Reload the matching course release.');
     if (id !== firmwareRunId) return;
