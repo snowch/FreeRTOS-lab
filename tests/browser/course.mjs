@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,setTheme,assertPicoKit,openDisclosure} from './console.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {inflateRawSync} from 'node:zlib';
@@ -70,8 +71,10 @@ export async function runCourseTests(browser, base) {
     const edit = async source => {
         await editor.fill(source);
         assert.equal(await page.evaluate(() => window.output), null);
+        await assertConsoleCleared(page);
     };
     const reset = async expected => {
+        await editorTools(page);
         await page.click('#reset');
         assert.equal(await status.innerText(), 'Ready');
         assert.equal(await editor.inputValue(), expected);
@@ -83,6 +86,8 @@ export async function runCourseTests(browser, base) {
         const result = await page.evaluate(() => window.output);
         assert.equal(result.protocol, 1);
         assert(Number.isSafeInteger(result.sequence));
+        await assertConsole(page,result);
+        await showTrace(page);
         return result;
     };
     const replace = (source, from, to) => {
@@ -138,9 +143,16 @@ export async function runCourseTests(browser, base) {
         assert(hrefs.includes(local('experiment/')), 'Landing retains experiment link');
         const lessonHrefs = [...new Set(hrefs.filter(href => /^\d+\/[^/]+\/$/.test(href.slice(local('chapters/').length)) && href.startsWith(local('chapters/'))))].sort();
         assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/'))].sort(), 'Exactly eleven implemented lesson routes');
-        // Use actual href (not text) to follow the canonical lesson route.
-        const anchorIndex = hrefs.indexOf(lessonURL('first-run'));
-        await page.locator('a[href]').nth(anchorIndex).click();
+        // Navigate through the actual inline course contents and its first
+        // chapter, not a hidden anchor. Confirm the canonical href before click.
+        await openDisclosure(page,'course-contents');
+        const firstEntry=page.locator('#course-contents [data-course-lesson="first-run"]');
+        const chapter=firstEntry.locator('xpath=ancestor::details[@data-course-chapter]');
+        if(!await chapter.evaluate(e=>e.open)) await chapter.locator(':scope > summary').click();
+        const firstLink=firstEntry.locator('a');
+        assert(await firstLink.isVisible());
+        assert.equal(await firstLink.evaluate(a=>a.href),lessonURL('first-run'));
+        await firstLink.click();
         await ready();
         assert.equal(page.url(), lessonURL('first-run'));
 
@@ -152,6 +164,13 @@ export async function runCourseTests(browser, base) {
             assert.deepEqual(rows(result,20), sensorTicks.map((tick,i)=>[20,i+1,tick,baseValue+i]));
             assert.deepEqual(rows(result,21), statusTicks.map((tick,i)=>[21,i+1,tick,(i+1)%2]));
             assert.deepEqual(result.events.at(-1), [100,4,baseValue+3,16]);
+            assertSealedOutput(result);
+            const expectedOutput=[
+                ...sensorTicks.map((tick,i)=>'Sensor reading '+(i+1)+': tick '+tick+', value '+(baseValue+i)),
+                ...statusTicks.map((tick,i)=>'Status update '+(i+1)+': tick '+tick+', indicator '+((i+1)%2)),
+                'Capture ended at tick 16'
+            ].join('\n')+'\n';
+            assert.equal(result.stdout,expectedOutput);
             const taskMap = rows(result,40);
             assert.equal(taskMap.length,2);
             assert.deepEqual(taskMap.map(e=>e[2]),[1,2]);
@@ -212,15 +231,17 @@ export async function runCourseTests(browser, base) {
         assert.equal(trace.submittedSource,unseen);
         assert.equal(trace.submittedSourceSha256,SHA(unseen));
         assert.deepEqual(trace.result.events,unseenResult.events);
+        assert.equal(trace.result.stdout,unseenResult.stdout);
         assert.equal(trace.result.buildHash,unseenResult.buildHash);
         assert.equal(trace.fixedSetup['/FreeRTOSConfig.h'],bundle['/FreeRTOSConfig.h']);
+        await editorTools(page);
         const [download] = await Promise.all([
             page.waitForEvent('download'),page.click('#download-bundle')
         ]);
         assert.match(download.suggestedFilename(),/\.zip$/i);
         const zip = readZip(await readFile(await download.path()));
         assert.equal(zip.get('main.c'),unseen,'ZIP contains current C, not original starter');
-        for(const name of ['FreeRTOSConfig.h','start.S','support.c','image.ld'])
+        for(const name of ['FreeRTOSConfig.h','start.S','support.c','image.ld','console.c','headers/stdio.h'])
             assert.equal(zip.get(name),bundle['/'+name],'ZIP contains exact fixed setup: '+name);
         assert.equal(zip.get('kernel112/include/FreeRTOS.h'),bundle['/kernel112/include/FreeRTOS.h']);
         assert(![...zip.keys()].some(name=>name.startsWith('model/')),'Actual setup archive excludes model files');
@@ -231,7 +252,8 @@ export async function runCourseTests(browser, base) {
         ]);
         assert.equal(await readFile(await cDownload.path(),'utf8'),unseen);
         assert.match(await page.locator('#config-files').textContent(),/configTICK_RATE_HZ\s+100/);
-        console.log('PASS chapter1 first-run actual baseline/edit/unseen/replay; trace JSON and exact source/setup ZIP');
+        await assertPicoKit(page,base,readZip,unseen,'actual');
+        console.log('PASS chapter1 first-run actual baseline/edit/unseen/replay; trace JSON and exact source/setup and Pico 2 kit ZIP');
 
         await openLesson('two-task-timeline');
         const timeline = baseline('two-task-timeline');
@@ -250,6 +272,7 @@ export async function runCourseTests(browser, base) {
         assert.equal(timelineReplay.elfHash,timelineChanged.elfHash);
         await reset(timeline);
         assert.equal((await run()).buildHash,timelineBase.buildHash);
+        await editorTools(page);
         await page.click('#restore-draft');
         assert.equal(await editor.inputValue(),timelineEdit,'Restore prior draft after reset');
         assert.equal(await page.evaluate(()=>window.output),null);
@@ -279,6 +302,12 @@ export async function runCourseTests(browser, base) {
                 assert(indices.every(i=>i>=0)&&indices[0]<indices[1]&&indices[1]<indices[2], 'Job release/start/finish capture sequence');
             }
             assert.deepEqual(result.events.at(-1),[100,4,demand,horizon]);
+            assertSealedOutput(result);
+            const expectedOutput=[
+                ...jobRows.map(j=>'Job '+j.id+': release '+j.release+', due '+j.due+', start '+j.start+', completion '+j.completion+', response '+j.response+', '+(j.missed?'late':'on time')),
+                'Completed jobs: 4; misses: '+jobRows.filter(j=>j.missed).length+'; capture ticks: '+horizon
+            ].join('\n')+'\n';
+            assert.equal(result.stdout,expectedOutput);
             const summary=page.locator('#deadline-summary');
             assert.equal(await summary.getAttribute('data-complete-jobs'),'4');
             assert.equal(await summary.getAttribute('data-misses'),demand>deadline?'4':'0');
@@ -339,7 +368,7 @@ export async function runCourseTests(browser, base) {
         // App markers are conventions. A complete terminal horizon without
         // every declared job record is not a successful evidence capture.
         let missing=deadlineSource;
-        for(const marker of ['lab_event(30, job, release, due);','lab_event(31, job, start, 0);','lab_event(32, job, xTaskGetTickCount(), 0);'])
+        for(const marker of ['lab_event(30, job, release, due);','lab_event(31, job, start, 0);','lab_event(32, job, completion, 0);'])
             missing=replace(missing,marker,'if (job != 3) '+marker);
         await edit(missing);
         const missingRecords=await run();
@@ -414,7 +443,7 @@ export async function runCourseTests(browser, base) {
         console.log('PASS learner edits invalidate prior run; real syntax diagnostics and playground/lesson drafts remain separate');
 
         // Verify an actual result, not just an empty view, at all specified widths.
-        for (const width of [320,375,430,1280]) {
+        for (const width of [320,375,390,430,820,1280,1440]) {
             await page.setViewportSize({width,height:800});
             assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Course page overflow at '+width);
         }
@@ -435,9 +464,10 @@ export async function runCourseTests(browser, base) {
         await page.keyboard.press('Enter');
         await page.waitForFunction(()=>window.output!==null,{}, {timeout:35000});
         const narrowResult=await page.evaluate(()=>window.output);
-        await periodic(narrowResult,37,6,first,scenarioOf('first-run'));
+        await assertConsole(page,narrowResult);
+        assert.equal(await page.locator('#trace-details').evaluate(e=>e.open),false,'Trace starts collapsed on narrow page');
         assert.equal(await status.innerText(),'Completed');
-        assert.equal(await page.locator('#results-status').innerText(),'Completed');
+        assert.equal(await page.locator('#results-status').textContent(),'Completed');
         assert.equal(await page.locator('#results-status').getAttribute('role'),null,'One live status region');
         assert.equal(await page.locator('#results-status').getAttribute('aria-live'),null,'Mirror does not announce twice');
         const afterRun=await page.evaluate(()=>({scrollY, focus:document.activeElement?.id, tag:document.activeElement?.tagName}));
@@ -458,6 +488,8 @@ export async function runCourseTests(browser, base) {
             const rect=e.getBoundingClientRect();return rect.top>=0&&rect.top<innerHeight;
         }),'Explicit keyboard navigation brings results into view');
         assert.equal(await page.evaluate(()=>document.activeElement?.id),'results-heading','Fragment target accepts keyboard focus');
+        await periodic(narrowResult,37,6,first,scenarioOf('first-run'));
+        assert(await page.locator('#trace-details').evaluate(e=>e.open));
         const legend=await page.locator('#result').innerText();
         assert.match(legend,/TCB means task control block/i);
         assert.match(legend,/Effective priority is the priority currently used by the scheduler/i);
@@ -473,12 +505,12 @@ export async function runCourseTests(browser, base) {
         await reset(first);
         console.log('PASS 320px nearby live run cue, no auto-scroll/focus, keyboard result jump, trace terminology and failure feedback');
 
-        await page.locator('#theme-select').selectOption('light');
+        await setTheme(page,'light');
         const light=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
-        await page.locator('#theme-select').selectOption('dark');
+        await setTheme(page,'dark');
         const dark=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
         assert.notEqual(light,dark);
-        await page.locator('#theme-select').selectOption('system');
+        await setTheme(page,'system');
         await page.emulateMedia({colorScheme:'light'});
         assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),light);
         await page.emulateMedia({colorScheme:'dark'});
@@ -489,7 +521,7 @@ export async function runCourseTests(browser, base) {
         assert(focused.id&&focused.id!=='code'&&focused.outline!=='none','Keyboard moves with visible focus');
         for(const path of ['', 'playground/']) {
             await page.goto(local(path));
-            for(const width of [320,375,430,1280]) {
+            for(const width of [320,375,390,430,820,1280,1440]) {
                 await page.setViewportSize({width,height:800});
                 assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),path+' overflow at '+width);
             }
@@ -513,6 +545,7 @@ export async function runCourseTests(browser, base) {
             assertComplete(mobileResult);
             verifyIdentity(mobileResult,firstEdit,scenarioOf('first-run'));
             assert.deepEqual(rows(mobileResult,20).map(e=>e[3]),[53,54,55,56]);
+            await editorTools(mobile);
             await mobile.locator('#reset').tap();
             assert.equal(await mobile.locator('#code').inputValue(),first);
             assert(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

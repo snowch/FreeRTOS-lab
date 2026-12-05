@@ -37,3 +37,13 @@ Do not treat a successful build as a successful board test. If a learner or owne
 5. If no serial or LED behaviour is observed, record failure rather than assume successful execution. BOOTSEL recovery is the same as step 1. Disconnect power before any physical wiring. This board-only example requires none.
 
 Physical status for both ports and the edited variant: **NOT TESTED**. Tickless idle, dual-core/SMP, TrustZone-secure/nonsecure split, MPU and physical timing are outside this candidate's tested scope.
+
+## Portable per-lesson projects
+
+The separate `lesson/` adapter cross-builds the **same source C file** as the browser lesson; standard C program output is sent to USB CDC. It is independent of the feasibility candidate above and uses the 100 Hz nominal lesson profile. Standalone C concept models intentionally link no kernel. See [the lesson project README](lesson/README.md) for the exported ZIP workflow, local build and optional unverified board attempt.
+
+```sh
+tests/firmware/run-lessons.sh
+```
+
+This matrix checks every current lesson route (including routes sharing one canonical C file) and its named first edit. It reuses SDK/kernel objects by profile, archives exact application sources and recipes, and verifies real Arm ELF/map/UF2 artifacts, kernel presence or absence, changed firmware after an edit, and SHA-256 checksums. CI publishes these under `lessons/<route-id>/{baseline,edited}` in the Pico 2 build artifact. The manifest lists actual pin and source identities and explicitly records that physical execution is **not verified**. This is a build test, not a board run, latency measurement, or a guarantee of identical timing across the browser's RV32 and physical RP2350 Arm targets.

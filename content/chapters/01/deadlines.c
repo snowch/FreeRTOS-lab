@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -8,7 +9,14 @@
 #define JOB_COUNT 4
 #define HORIZON_TICKS (JOB_COUNT * JOB_PERIOD_TICKS)
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
+
+typedef struct {
+    unsigned release, due, start, completion;
+} Job;
+static Job jobs[80];
 
 /* Bounded, no-wrap demonstration: fail if a release target is missed. */
 static void delay_until(TickType_t target)
@@ -37,10 +45,28 @@ static void sensor_task(void *parameter)
         volatile unsigned work = 0;
         while (xTaskGetTickCount() - start < WORK_TICKS)
             ++work;
-        lab_event(32, job, xTaskGetTickCount(), 0);
+        TickType_t completion = xTaskGetTickCount();
+        jobs[job - 1].release = release;
+        jobs[job - 1].due = due;
+        jobs[job - 1].start = start;
+        jobs[job - 1].completion = completion;
+        lab_event(32, job, completion, 0);
     }
     delay_until(origin + HORIZON_TICKS);
-    lab_event(100, JOB_COUNT, WORK_TICKS, xTaskGetTickCount());
+    unsigned horizon = xTaskGetTickCount();
+    lab_trace_seal(horizon);
+    unsigned misses = 0;
+    for (unsigned i = 0; i < JOB_COUNT; ++i) {
+        const Job *job = &jobs[i];
+        unsigned late = job->completion > job->due;
+        misses += late;
+        printf("Job %u: release %u, due %u, start %u, completion %u, response %u, %s\n",
+               i + 1, job->release, job->due, job->start, job->completion,
+               job->completion - job->release, late ? "late" : "on time");
+    }
+    printf("Completed jobs: %u; misses: %u; capture ticks: %u\n",
+           (unsigned)JOB_COUNT, misses, horizon - (unsigned)origin);
+    lab_event(100, JOB_COUNT, WORK_TICKS, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 

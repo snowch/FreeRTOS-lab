@@ -1,0 +1,13 @@
+[
+  {"id":"first-run", "source":"01/periodic.c", "profile":"actual", "edits":[["READING_BASE", "37", "53"]]},
+  {"id":"two-task-timeline", "source":"01/periodic.c", "profile":"actual", "edits":[["STATUS_PERIOD_TICKS", "6", "3"]]},
+  {"id":"meeting-deadlines", "source":"01/deadlines.c", "profile":"actual", "edits":[["WORK_TICKS", "2", "5"]]},
+  {"id":"polling-superloop", "source":"02/polling.c", "profile":"model", "edits":[["SENSOR_WAIT_STEPS", "5", "7"]]},
+  {"id":"nonblocking-state-machine", "source":"02/state-machine.c", "profile":"model", "edits":[["SENSOR_WAIT_STEPS", "5", "7"]]},
+  {"id":"cooperative-dispatch", "source":"02/cooperative.c", "profile":"model", "edits":[["SENSOR_CHUNK_STEPS", "1", "4"]]},
+  {"id":"waiting-with-tasks", "source":"02/waiting-with-tasks.c", "profile":"actual", "edits":[["CONVERSION_WAIT_TICKS", "5", "7"]]},
+  {"id":"task-entry-and-parameters", "source":"03/parameters.c", "profile":"actual", "edits":[["B_INITIAL", "100", "40"]]},
+  {"id":"task-state-and-idle", "source":"03/task-states.c", "profile":"actual", "edits":[["WORKER_DELAY_TICKS", "4", "6"]]},
+  {"id":"suspend-resume-delete", "source":"03/task-lifecycle.c", "profile":"actual", "edits":[["RESUME_TICK", "5", "7"]]},
+  {"id":"busy-wait-or-block", "source":"03/busy-wait.c", "profile":"actual", "edits":[["USE_BUSY_WAIT", "0", "1"]]}
+]

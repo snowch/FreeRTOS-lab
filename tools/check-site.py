@@ -4,6 +4,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import sys
+import json
+import runpy
 
 SITE = Path(__file__).resolve().parents[1] / "site"
 
@@ -36,6 +38,15 @@ def main():
     if not pages:
         raise SystemExit("No generated pages")
     errors = [error for page in pages.values() for error in page.errors]
+    # The hardware export is a source project, not precompiled learner code.
+    # Reject missing or stale common kit files before publishing.
+    kit_path = SITE / "assets" / "pico2-kit.json"
+    try:
+        expected_kit = runpy.run_path(str(SITE.parent / "tools/package-pico2-lesson.py"))["kit"]()
+        if json.loads(kit_path.read_text()) != expected_kit:
+            errors.append("Pico 2 source kit is stale or mismatched")
+    except (OSError, ValueError) as exc:
+        errors.append(f"Cannot validate Pico 2 source kit: {exc}")
     refs = 0
     for path, page in pages.items():
         for reference in page.refs:

@@ -6,10 +6,15 @@
 #define MINI_RV32_RAM_SIZE RAM_SIZE
 #define MINIRV32_IMPLEMENTATION
 #define MAX_EVENTS 4096U
-enum { MMIO_FAULT=2, EVENT_LIMIT=3, CSR_FAULT=4, GUEST_TRAP=5, ASSERTION=99 };
+#define MAX_STDOUT 16384U
+enum { MMIO_FAULT=2, EVENT_LIMIT=3, CSR_FAULT=4, GUEST_TRAP=5, STDOUT_LIMIT=6, SEAL_FAULT=7, MAIN_FAILURE=8, ASSERTION=99 };
 static uint32_t logs[MAX_EVENTS][4];
 static uint32_t nevent, ended, error;
 static uint32_t steps_taken;
+static uint8_t stdout_bytes[MAX_STDOUT];
+static uint32_t stdout_count, stdout_truncated, sealed, seal_tick;
+/* completion_reason: 0 neither, 1 actual terminal event, 2 main return. */
+static uint32_t completion_reason, main_exit_code;
 
 /* Convert the guest's memory representation explicitly, including unaligned
  * accesses: no type punning or undefined host pointer alignment. */
@@ -53,11 +58,31 @@ static void store_le16(uint8_t *p,uint16_t x) {
     case 0x10000000: { \
         uint32_t offset=(uint32_t)(val)-RAM_BASE; \
         if(offset>RAM_SIZE-16U || (offset&3U)) { error=MMIO_FAULT;break; } \
+        uint32_t kind=MINIRV32_LOAD4(offset); \
+        if(kind==90) { \
+            if(sealed || MINIRV32_LOAD4(offset+4U)!=0 || MINIRV32_LOAD4(offset+12U)!=0) {error=SEAL_FAULT;break;} \
+            sealed=1;seal_tick=MINIRV32_LOAD4(offset+8U); \
+        } else if(sealed && kind==100) { \
+            if(MINIRV32_LOAD4(offset+12U)!=seal_tick) {error=SEAL_FAULT;break;} \
+        } else if(sealed && kind!=99) break; \
         if(nevent>=MAX_EVENTS) {error=EVENT_LIMIT;break;} \
         for(unsigned row=0;row<4;row++)logs[nevent][row]=MINIRV32_LOAD4(offset+row*4); \
-        uint32_t kind=logs[nevent++][0]; \
+        nevent++; \
         if(kind==99)error=ASSERTION; \
-        if(kind==100)ended=1; \
+        if(kind==100){ended=1;completion_reason=1;} \
+        break; \
+    } \
+    case 0x10000004: { \
+        if((uint32_t)(val)>255U) {error=MMIO_FAULT;break;} \
+        if(stdout_count>=MAX_STDOUT) {stdout_truncated=1;error=STDOUT_LIMIT;break;} \
+        stdout_bytes[stdout_count++]=(uint8_t)(val); \
+        break; \
+    } \
+    case 0x10000008: { \
+        main_exit_code=(uint32_t)(val);completion_reason=2; \
+        if(sealed)error=SEAL_FAULT; \
+        else if(main_exit_code!=0)error=MAIN_FAILURE; \
+        else ended=1; \
         break; \
     } \
     default: error=MMIO_FAULT;break; \
@@ -75,6 +100,11 @@ static struct MiniRV32IMAState cpu;
 void *memory_ptr(void){return ram;}
 void *events_ptr(void){return logs;}
 unsigned events_count(void){return nevent;}
+void *stdout_ptr(void){return stdout_bytes;}
+unsigned stdout_size(void){return stdout_count;}
+unsigned stdout_was_truncated(void){return stdout_truncated;}
+unsigned emulator_completion_reason(void){return completion_reason;}
+unsigned emulator_exit_code(void){return main_exit_code;}
 unsigned emulator_error(void){return error;}
 unsigned emulator_pc(void){return cpu.pc;}
 unsigned emulator_mcause(void){return cpu.mcause;}
@@ -83,6 +113,7 @@ void emulator_init(void) {
     for(unsigned i=0;i<sizeof cpu;i++)((uint8_t*)&cpu)[i]=0;
     for(unsigned i=0;i<sizeof ram;i++)ram[i]=0;
     ended=error=nevent=steps_taken=0;
+    stdout_count=stdout_truncated=sealed=seal_tick=completion_reason=main_exit_code=0;
     cpu.pc=RAM_BASE;
     cpu.extraflags=3; /* M-mode. */
 }

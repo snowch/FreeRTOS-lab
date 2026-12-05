@@ -2,17 +2,18 @@ const PROTOCOL=1;
 const RAM_BASE=0x80000000;
 const RAM_BYTES=1048576;
 const STEP_LIMIT=1000000;
+const STDOUT_LIMIT=16384;
 const port='kernel112/portable/GCC/RISC-V';
 const PROFILES=Object.freeze({
     'freertos-browser': {
         mode:'FreeRTOS (browser)', timeDomain:'virtual FreeRTOS ticks / emulated steps',
         configPath:'/FreeRTOSConfig.h',
-        objects:['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
+        objects:['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']
     },
     'concept-model': {
         mode:'Concept model', timeDomain:'logical model slots (not emulator steps or kernel ticks)',
         configPath:'/model/lab_model.h',
-        objects:['model_start.o','model_support.o']
+        objects:['model_start.o','model_support.o','console.o']
     }
 });
 function selectProfile(manifest,data) {
@@ -183,6 +184,14 @@ self.onmessage=async({data})=>{
         const events=new Uint32Array(e.memory.buffer,e.events_ptr(),e.events_count()*4);
         const rows=[];
         for(let i=0;i<events.length;i+=4)rows.push(Array.from(events.slice(i,i+4)));
+        const stdoutBytes=e.stdout_size();
+        if(!Number.isInteger(stdoutBytes)||stdoutBytes<0||stdoutBytes>STDOUT_LIMIT)
+            throw Error('Invalid guest stdout byte count');
+        const stdout=new TextDecoder("utf-8",{ignoreBOM:true}).decode(new Uint8Array(e.memory.buffer,e.stdout_ptr(),stdoutBytes));
+        const stdoutTruncated=Boolean(e.stdout_was_truncated());
+        const reason=e.emulator_completion_reason();
+        const completionReason=reason===1?'capture-terminal':reason===2?'main-return':null;
+        const exitCode=reason===2?e.emulator_exit_code()|0:null;
         if(!kernelLinked&&rows.some(row=>[1,41,42].includes(row[0])))
             throw Error('Concept model emitted a reserved kernel hook kind; no valid model trace is available');
         send({
@@ -191,6 +200,7 @@ self.onmessage=async({data})=>{
             kernelLinked, linkedObjects:profile.objects,
             kernelRevision:kernelLinked?manifest.kernelRevision:null,emulatorRevision:manifest.emulatorRevision,
             traceSchemaVersion:1, events:rows, status:result,error:e.emulator_error(),
+            stdout,stdoutBytes,stdoutTruncated,stdoutLimit:STDOUT_LIMIT,completionReason,exitCode,
             stepCount:e.emulator_steps(),stepLimit:STEP_LIMIT,eventLimit:4096,
             truncated:e.emulator_error()===3, cause:e.emulator_mcause()>>>0,
             stats:{assetMs:loaded-start,compileMs:compiled-loaded,runMs:performance.now()-compiled,binaryBytes},

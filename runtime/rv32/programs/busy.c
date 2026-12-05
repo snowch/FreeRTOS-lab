@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 static TaskHandle_t high_handle;
@@ -27,8 +28,11 @@ static void high(void *p){
     configASSERT(xTaskGetTickCount()==3);
     configASSERT(counters[0]>0&&counters[1]>0);
     taskENTER_CRITICAL();
-    event(100,counters[0],counters[1],xTaskGetTickCount());
+    unsigned first=counters[0], second=counters[1], horizon=xTaskGetTickCount();
+    lab_trace_seal(horizon);
     taskEXIT_CRITICAL();
+    printf("busy0 iterations: %u\nbusy1 iterations: %u\nhigh task woke at tick %u\n",first,second,horizon);
+    event(100,first,second,horizon);
     /* Capture stops at marker 100; otherwise block indefinitely. */
     for(;;)vTaskDelay(portMAX_DELAY);
 }

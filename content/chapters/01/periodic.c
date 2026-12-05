@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -7,8 +8,18 @@
 #define READING_COUNT 4
 #define HORIZON_TICKS (READING_COUNT * READING_PERIOD_TICKS)
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 /* Lab helper: record a checkpoint from the running C program. */
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
+
+/* Store observations in fixed-size buffers for this bounded capture.
+   Only the task that recorded a value writes that value. */
+typedef struct {
+    unsigned tick, value;
+} Sample;
+static Sample readings[80], statuses[80];
+static unsigned status_count;
 
 /* Bounded, no-wrap demonstration: fail if a target tick is missed. */
 static void delay_until(TickType_t target)
@@ -28,11 +39,23 @@ static void sensor_task(void *parameter)
     for (unsigned n = 0; n < READING_COUNT; ++n) {
         delay_until(origin + n * READING_PERIOD_TICKS);
         last_reading = READING_BASE + n; /* Synthetic sensor reading. */
-        lab_event(20, n + 1, xTaskGetTickCount(), last_reading);
+        readings[n].tick = xTaskGetTickCount();
+        readings[n].value = last_reading;
+        lab_event(20, n + 1, readings[n].tick, readings[n].value);
     }
     delay_until(origin + HORIZON_TICKS);
     /* End this bounded browser capture, not the task function. */
-    lab_event(100, READING_COUNT, last_reading, xTaskGetTickCount());
+    unsigned horizon = xTaskGetTickCount();
+    unsigned captured_status_count = status_count;
+    lab_trace_seal(horizon);
+    for (unsigned n = 0; n < READING_COUNT; ++n)
+        printf("Sensor reading %u: tick %u, value %u\n", n + 1,
+               readings[n].tick, readings[n].value);
+    for (unsigned n = 0; n < captured_status_count; ++n)
+        printf("Status update %u: tick %u, indicator %u\n", n + 1,
+               statuses[n].tick, statuses[n].value);
+    printf("Capture ended at tick %u\n", horizon);
+    lab_event(100, READING_COUNT, last_reading, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 
@@ -43,7 +66,13 @@ static void status_task(void *parameter)
     for (unsigned n = 0;; ++n) {
         delay_until(origin + n * STATUS_PERIOD_TICKS);
         unsigned indicator = (n + 1) % 2; /* Alternates 1, 0. */
-        lab_event(21, n + 1, xTaskGetTickCount(), indicator);
+        if (n == 80) {
+            for (;;) vTaskDelay(portMAX_DELAY);
+        }
+        statuses[n].tick = xTaskGetTickCount();
+        statuses[n].value = indicator;
+        ++status_count;
+        lab_event(21, n + 1, statuses[n].tick, statuses[n].value);
     }
 }
 

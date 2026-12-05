@@ -6,9 +6,9 @@ _start:
     la t0, unexpected_trap
     csrw mtvec,t0
     call main
-    /* A complete teaching capture emits kind 100 before returning. */
-    li a0,1003
-    call lab_assert
+    /* Actual C return code, separate from a capture terminal record. */
+    li t0,0x10000008
+    sw a0,0(t0)
 1:  j 1b
 .align 2
 unexpected_trap:

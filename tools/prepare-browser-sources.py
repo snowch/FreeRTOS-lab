@@ -93,9 +93,9 @@ sources[port_header]=s
 def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 (assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
-objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
-model_objects=['model_start.o','model_support.o']
-names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','emulator.wasm',*objects,*model_objects]
+objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']
+model_objects=['model_start.o','model_support.o','console.o']
+names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','pico2-kit.json','emulator.wasm',*dict.fromkeys(objects+model_objects)]
 profiles={
     'freertos-browser': {
         'mode':'FreeRTOS (browser)',
@@ -103,7 +103,7 @@ profiles={
         'configPath':'/FreeRTOSConfig.h',
         'configSha256':digest(runtime/'FreeRTOSConfig.h'),
         'objects':objects,
-        'setupPaths':['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld'],
+        'setupPaths':['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld','/console.c'],
     },
     'concept-model': {
         'mode':'Concept model',
@@ -111,7 +111,7 @@ profiles={
         'configPath':'/model/lab_model.h',
         'configSha256':digest(runtime/'model/lab_model.h'),
         'objects':model_objects,
-        'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld'],
+        'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
     },
 }
 manifest = {

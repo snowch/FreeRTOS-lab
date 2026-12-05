@@ -32,6 +32,7 @@ void lab_switch(const void *, unsigned, unsigned);
 void lab_create(const void *, unsigned, unsigned);
 void lab_delete(const void *, unsigned, unsigned);
 void lab_assert(unsigned);
+void lab_trace_seal(unsigned);
 #define configASSERT(x) do { if (!(x)) lab_assert(__LINE__); } while (0)
 #define traceTASK_SWITCHED_IN() lab_switch(pxCurrentTCB, xTickCount, pxCurrentTCB->uxPriority)
 #define traceTASK_CREATE(tcb) lab_create((tcb), xTickCount, (tcb)->uxPriority)

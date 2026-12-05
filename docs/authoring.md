@@ -25,6 +25,32 @@ qualification experiment. Do not create a duplicate runner for a chapter.
    PR head, not a summary. Run the full fail-closed CI and verify actual
    public deployment before closing the batch.
 
+## Console-first design gate
+
+Follow the [shared course-family design decision](architecture/console-design-gate.md)
+for each new lesson. The learner must have a complete editable C program and
+one primary browser Build & run action. Display the program's own emitted bytes
+in the primary Console; do not derive that text from trace events, model
+expectations or hard-coded JavaScript. Compiler diagnostics and optional
+trace/timeline analysis are distinct from output. Explain any restricted C
+library capabilities before relying on them.
+
+- Plan meaningful, bounded output that reports the actual observed values.
+  Timing-sensitive activities collect observations before printing, end the
+  measured trace window explicitly, and never print from interrupt context.
+- In the lesson, name the exact Console evidence to inspect and ask learners
+  to predict a concrete change, edit source and compare the new output. Use
+  optional timeline/state views for observations the console cannot express
+  clearly; label what is sampled, derived or modeled.
+- Keep the canonical learner program portable to the optional Pico 2 kit.
+  Use standard C output and qualified support interfaces, not emulator-only
+  I/O addresses in learner code. Build both the starter and a meaningful
+  edit of each applicable program for the pinned board profile and validate
+  the resulting firmware artefacts. A build is not a physical measurement.
+- Review the desktop and mobile browser controls against the reference
+  guide; verify draft restoration, execution mode/status, keyboard access,
+  both themes, and readable Console output. No new workbench per lesson.
+
 ## Canonical fields
 
 Each manifest records sequential chapter number, title, original
@@ -64,14 +90,16 @@ python3 tools/check-site.py
 npx playwright install chromium
 node tests/browser/spike.mjs
 tests/native/run.sh
-tests/firmware/run.sh # optional candidate build; required in qualification CI
+tests/firmware/run.sh # qualification candidate
+tests/firmware/run-lessons.sh /path/to/cache /path/to/fresh-output # same-source lesson matrix
 ```
 
 The runtime preparation script validates pins, builds generated assets
 and corresponding-source archives, generates canonical HTML/inventory,
 and checks local routes/assets/anchors. The browser suite covers the
-original qualification experiment plus the current course, source edits
-and real event invariants. `BASE_URL=https://snowch.github.io/FreeRTOS-lab/`
+original qualification experiment plus the current course, source edits,
+actual stdout and real event invariants. The firmware suite checks exact
+starter and named edited source in the board build matrix. `BASE_URL=https://snowch.github.io/FreeRTOS-lab/`
 runs the same browser assertions on the public project subpath.
 Public CI verifies the exact published commit in `build-info.json`.
 
