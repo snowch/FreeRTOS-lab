@@ -294,6 +294,7 @@ export async function assertPicoKit(page,base,readZip,draft,profile) {
         assert(kit.files[name].length>0);
     }
     await openDisclosure(page,'hardware-tools');
+    await openDisclosure(page,'hardware-project-tools');
     const button=page.locator('#download-pico2');
     const editor=page.locator('#code');
     const current=draft+'\n/* exact draft exported before execution */\n';
