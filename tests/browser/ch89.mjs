@@ -135,7 +135,8 @@ function countingOracle(cap,wait,a,b,c){return r=>{
     out+=`Workers served: ${served} / 3; permits returned: ${served}\nFinal available permits: ${cap}\n`;assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,3+served,2*served,12]);
 };}
 function mutexOracle(hold,wait,a,b){return r=>{
-    const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,1);const success=1+wait>hold;const acquired=success?2:1;const total=a+(success?b:0);
+    const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,1);const success=1+wait>=hold; // In these fixed browser tasks, A runs first at equality.
+    const acquired=success?2:1;const total=a+(success?b:0);
     assert.deepEqual([101,102,201].map(id=>call(ops.get(id))),[[0,0,1],[hold,hold,1],[1,success?hold:1+wait,Number(success)]]);assert.equal(ops.has(202),success);if(success)assert.deepEqual(call(ops.get(202)),[hold,hold,1]);
     assert.deepEqual(observed,[[88,0,0,1],[88,0,2,0],[88,0,10,1]]);const samples=rows(r,61);assert.deepEqual(samples,[[61,handle(r,2),2,wait===1?1:2]]);
     const recs=rows(r,95);const wanted=[[95,101,0,0],[95,102,a,2*a],...(success?[[95,201,a,2*a],[95,202,total,2*total]]:[]),[95,0,total,2*total]];assert.deepEqual(recs,wanted);
@@ -176,10 +177,13 @@ export async function runCh89Tests(browser,base){
         const absentStore=update.replace('lab_event(92, tag, 2, next);','if (tag != 1) lab_event(92, tag, 2, next);');assert.notEqual(absentStore,update);await incomplete(absentStore,'shared-update-summary');
         const wrongReads=update.replace('lab_event(92, tag, 1, local);','lab_event(92, tag, 1, local + 1);');assert.notEqual(wrongReads,update);await incomplete(wrongReads,'shared-update-summary');
         const wrongFinal=update.replace('lab_event(100, 2, final_count, horizon);','lab_event(100, 2, final_count + 1, horizon);');assert.notEqual(wrongFinal,update);await incomplete(wrongFinal,'shared-update-summary');
+        const wrongWork=update.replace('lab_event(94, 0, WORK_ITERATIONS, RELEASE_TICKS);','lab_event(94, 0, WORK_ITERATIONS + 6000, RELEASE_TICKS);');assert.notEqual(wrongWork,update);await incomplete(wrongWork,'shared-update-summary');
         await open(8,ch8[2]);
         const regions=[[{},0,3000],[{PROTECTION_MODE:1},1,3000],[{PROTECTION_MODE:2},2,3000],[{WORK_ITERATIONS:10},0,10],[{WORK_ITERATIONS:10,PROTECTION_MODE:1},1,10],[{WORK_ITERATIONS:10,PROTECTION_MODE:2},2,10],[{WORK_ITERATIONS:6000},0,6000],[{WORK_ITERATIONS:6000,PROTECTION_MODE:1},1,6000],[{WORK_ITERATIONS:4000},0,4000],[{WORK_ITERATIONS:4000,PROTECTION_MODE:2},2,4000]];
         const regionResults=[];for(const [edits,mode,work] of regions)regionResults.push(await check(8,ch8[2],edits,protectionOracle(mode,work),'protection-summary'));assert.notEqual(regionResults[0].elfHash,regionResults[1].elfHash);
         const region=baseline(8,ch8[2]);const wrongHook=region.replace('lab_event(92, 1, 2, hook_after);','lab_event(92, 1, 2, hook_after + 1);');assert.notEqual(wrongHook,region);await incomplete(wrongHook,'protection-summary');
+        const wrongHookLimit=region.replace('lab_event(92, 1, 1, hook_before);','lab_event(92, 1, 1, hook_before + 10000);').replace('lab_event(92, 1, 2, hook_after);','lab_event(92, 1, 2, hook_after + 10000);');assert.notEqual(wrongHookLimit,region);await incomplete(wrongHookLimit,'protection-summary');
+        const unlocked=editDefines(region,{PROTECTION_MODE:2});const wrongLock=unlocked.replace('lab_event(93, 0, WORK_ITERATIONS, PROTECTION_MODE);','lab_event(93, 0, WORK_ITERATIONS, 0);');assert.notEqual(wrongLock,unlocked);await incomplete(wrongLock,'protection-summary');
         await open(8,ch8[3]);
         const owners=[[{},3,3,2,3],[{B_INCREMENT:5},3,3,2,5],[{A_INCREMENT:4,B_INCREMENT:5},3,3,4,5],[{A_COUNT:2},2,3,2,3],[{A_COUNT:1,B_COUNT:2,A_INCREMENT:4,B_INCREMENT:7},1,2,4,7]];
         const ownerResults=[];for(const [edits,na,nb,a,b] of owners)ownerResults.push(await check(8,ch8[3],edits,ownerOracle(na,nb,a,b),'single-owner-summary'));assert.notEqual(ownerResults[0].elfHash,ownerResults[1].elfHash);
@@ -198,7 +202,7 @@ export async function runCh89Tests(browser,base){
         const cResults=[];for(const [edits,cap,wait,a,b,c] of countCases)cResults.push(await check(9,ch9[1],edits,countingOracle(cap,wait,a,b,c),'synchronization-summary'));assert.notEqual(cResults[0].elfHash,cResults[1].elfHash);
         const count=baseline(9,ch9[1]);const missing=count.replace('lab_event(83, id, r->returned, r->success);','if (id != 101) lab_event(83, id, r->returned, r->success);');assert.notEqual(missing,count);await incomplete(missing,'synchronization-summary');
         await open(9,ch9[2]);
-        const mutexCases=[[{},4,2,2,3],[{B_WAIT_TICKS:5},4,5,2,3],[{A_HOLD_TICKS:2},2,2,2,3],[{A_HOLD_TICKS:2,B_INCREMENT:4},2,2,2,4],[{B_WAIT_TICKS:4,A_INCREMENT:4,B_INCREMENT:7},4,4,4,7]];
+        const mutexCases=[[{},4,2,2,3],[{B_WAIT_TICKS:5},4,5,2,3],[{A_HOLD_TICKS:2},2,2,2,3],[{A_HOLD_TICKS:2,B_INCREMENT:4},2,2,2,4],[{B_WAIT_TICKS:3},4,3,2,3],[{A_HOLD_TICKS:2,B_WAIT_TICKS:1},2,1,2,3],[{B_WAIT_TICKS:4,A_INCREMENT:4,B_INCREMENT:7},4,4,4,7]];
         const mResults=[];for(const [edits,hold,wait,a,b] of mutexCases)mResults.push(await check(9,ch9[2],edits,mutexOracle(hold,wait,a,b),'synchronization-summary'));assert.notEqual(mResults[0].elfHash,mResults[1].elfHash);
         await widths();console.log('PASS Chapter 9 real binary signal full/empty/wake, counting permit bounded acquire/return, and mutex ownership/invariant/timeout with exact C output and actual events');
         const mutex=baseline(9,ch9[2]);const badMutex=mutex.replace('lab_event(95, operation + 2, after[index].count, after[index].checksum);','lab_event(95, operation + 2, after[index].count, after[index].checksum + 1);');assert.notEqual(mutex,badMutex);await incomplete(badMutex,'synchronization-summary');
