@@ -101,23 +101,27 @@ const statusName=n=>({0:'Running',1:'Ready',2:'Blocked',3:'Suspended'})[n]||'Oth
 const operationLine=(name,o,label='count')=>`${name}: call ${o.call}, return ${o.ret[0]}; elapsed ${o.ret[0]-o.call}; ${o.ret[1]?'success':'failure'}; sampled ${label} ${o.sample[1]}\n`;
 function binaryOracle(last,wait){return r=>{
     const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,1);assert.equal(ops.size,6);
-    const accepted=last>=6;const gives=accepted?3:2;const finish=accepted?last:6+wait;
+    // At the exact expiry tick Receiver is higher priority than Signaller:
+    // the pending take can fail before the later give is accepted.
+    const giveAccepted=last>=6,received=giveAccepted&&last<6+wait;
+    const gives=giveAccepted?3:2,takes=received?3:2,final=gives-takes;const finish=received?last:6+wait;
     assert.deepEqual([...ops.keys()].sort((a,b)=>a-b),[101,102,103,201,202,203]);
-    assert.deepEqual([101,102,103,201,202,203].map(id=>call(ops.get(id))),[[0,2,1],[6,6,1],[6,finish,Number(accepted)],[2,2,1],[3,3,1],[last,last,Number(accepted)]]);
+    assert.deepEqual([101,102,103,201,202,203].map(id=>call(ops.get(id))),[[0,2,1],[6,6,1],[6,finish,Number(received)],[2,2,1],[3,3,1],[last,last,Number(giveAccepted)]]);
     assert.deepEqual([101,102,103].map(id=>ops.get(id).wait),[4,0,wait]);
-    assert(ops.get(101).retAt<ops.get(201).retAt);if(accepted)assert(ops.get(103).retAt<ops.get(203).retAt);
+    assert(ops.get(101).retAt<ops.get(201).retAt);if(giveAccepted)assert(ops.get(103).retAt<ops.get(203).retAt);
     assert(selected(r,1).some(e=>e[2]===2));assert(selected(r,2).some(e=>e[2]===last));
-    assert.deepEqual(observed.map(e=>[e[2],e[3]]),[[0,0],[1,0],[5,1],[7,0],[10,0]]);
+    assert.deepEqual(observed.map(e=>[e[2],e[3]]),[[0,0],[1,0],[5,1],[7,0],[10,final]]);
     const samples=rows(r,61);assert.deepEqual(samples.map(e=>e.slice(1,3)),[1,5,7].map(t=>[handle(r,1),t]));
-    assert.deepEqual(samples.slice(0,2).map(e=>e[3]),[2,2]);if(!accepted)assert.equal(samples[2][3],wait===1?1:2);
+    assert.deepEqual(samples.slice(0,2).map(e=>e[3]),[2,2]);if(!received)assert.equal(samples[2][3],wait===1?1:2);
     let out='Initial binary count: 0\n';samples.forEach((e,i)=>{out+=`Observer tick ${e[2]}: Receiver ${statusName(e[3])}; count ${observed[i+1][3]}\n`;});
     for(const [base,name] of [[201,'Give'],[101,'Take']])for(let i=0;i<3;i++)out+=operationLine(`${name} ${i+1}`,ops.get(base+i));
-    out+=`Gives accepted: ${gives} / 3; Takes successful: ${gives} / 3\nRejected gives: ${3-gives}; Failed takes: ${3-gives}\nFinal binary count: 0\n`;
-    assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,6,2*gives,10]);
+    out+=`Gives accepted: ${gives} / 3; Takes successful: ${takes} / 3\nRejected gives: ${3-gives}; Failed takes: ${3-takes}\nFinal binary count: ${final}\n`;
+    assert.equal(r.stdout,out);assert.deepEqual(r.events.at(-1),[100,6,gives+takes,10]);
 };}
 function countingOracle(cap,wait,a,b,c){return r=>{
     const {ops,capacity,observed}=synchronizationOps(r);assert.equal(capacity,cap);
-    const cAcquired=cap===3||wait>a;const cStart=cap===3?0:a;const served=cAcquired?3:2;
+    const cAcquired=cap===3||wait>=a; // At equality A has higher priority and gives first.
+    const cStart=cap===3?0:a;const served=cAcquired?3:2;
     assert.deepEqual([101,102,201,202,301].map(id=>call(ops.get(id))),[[0,0,1],[a,a,1],[0,0,1],[b,b,1],[0,cAcquired?cStart:wait,Number(cAcquired)]]);
     assert.equal(ops.has(302),cAcquired);if(cAcquired)assert.deepEqual(call(ops.get(302)),[cStart+c,cStart+c,1]);
     assert.deepEqual([101,201,301].map(id=>ops.get(id).wait),[wait,wait,wait]);
@@ -191,14 +195,14 @@ export async function runCh89Tests(browser,base){
         const wrongOwnerHorizon=owner.replace('lab_event(97, 0, horizon, remaining);','lab_event(97, 0, horizon - 1, remaining);');assert.notEqual(wrongOwnerHorizon,owner);await incomplete(wrongOwnerHorizon,'single-owner-summary');
         await widths();console.log('PASS Chapter 8 standalone model schedules, real shared lost/protected update, actual scheduler suspension vs tick-hook and critical region, single-owner copied aggregation with changed C');
         await open(9,ch9[0]);
-        const binaryCases=[[{},4,2],[{LAST_GIVE_TICK:7},7,2],[{LAST_GIVE_TICK:5},5,2],[{LAST_TAKE_WAIT:1},4,1],[{LAST_GIVE_TICK:6},6,2]];
+        const binaryCases=[[{},4,2],[{LAST_GIVE_TICK:7},7,2],[{LAST_GIVE_TICK:5},5,2],[{LAST_TAKE_WAIT:1},4,1],[{LAST_GIVE_TICK:6},6,2],[{LAST_GIVE_TICK:7,LAST_TAKE_WAIT:1},7,1]];
         const bResults=[];for(const [edits,last,wait] of binaryCases)bResults.push(await check(9,ch9[0],edits,binaryOracle(last,wait),'synchronization-summary'));assert.notEqual(bResults[0].elfHash,bResults[1].elfHash);
         const binary=baseline(9,ch9[0]);await incomplete(editDefines(binary,{LAST_GIVE_TICK:8}),'synchronization-summary',{assertion:true});
         const badCount=binary.replace('lab_event(85, id, r->sampled_tick, r->count);','lab_event(85, id, r->sampled_tick, id == 101 ? 3 : r->count);');assert.notEqual(badCount,binary);await incomplete(badCount,'synchronization-summary');
         const wrongSemHorizon=binary.replace('lab_event(88, 0, horizon, final);','lab_event(88, 0, horizon - 1, final);');assert.notEqual(wrongSemHorizon,binary);await incomplete(wrongSemHorizon,'synchronization-summary');
         const missingFailed=binary.replace('lab_event(82, id, r->call, (give ? 100 : 200) + wait);','if (id != 103) lab_event(82, id, r->call, (give ? 100 : 200) + wait);').replace('lab_event(83, id, r->returned, r->success);','if (id != 103) lab_event(83, id, r->returned, r->success);').replace('lab_event(85, id, r->sampled_tick, r->count);','if (id != 103) lab_event(85, id, r->sampled_tick, r->count);').replace('lab_event(100, 6, accepted + received, horizon);','lab_event(100, 5, accepted + received, horizon);');assert.notEqual(missingFailed,binary);await incomplete(missingFailed,'synchronization-summary');
         await open(9,ch9[1]);
-        const countCases=[[{},2,3,4,6,2],[{TAKE_WAIT_TICKS:5},2,5,4,6,2],[{POOL_CAPACITY:3},3,3,4,6,2],[{SERVICE_A:2},2,3,2,6,2],[{SERVICE_A:2,SERVICE_B:4,SERVICE_C:3},2,3,2,4,3]];
+        const countCases=[[{},2,3,4,6,2],[{TAKE_WAIT_TICKS:5},2,5,4,6,2],[{TAKE_WAIT_TICKS:4},2,4,4,6,2],[{POOL_CAPACITY:3},3,3,4,6,2],[{SERVICE_A:2},2,3,2,6,2],[{SERVICE_A:2,SERVICE_B:4,SERVICE_C:3},2,3,2,4,3]];
         const cResults=[];for(const [edits,cap,wait,a,b,c] of countCases)cResults.push(await check(9,ch9[1],edits,countingOracle(cap,wait,a,b,c),'synchronization-summary'));assert.notEqual(cResults[0].elfHash,cResults[1].elfHash);
         const count=baseline(9,ch9[1]);const missing=count.replace('lab_event(83, id, r->returned, r->success);','if (id != 101) lab_event(83, id, r->returned, r->success);');assert.notEqual(missing,count);await incomplete(missing,'synchronization-summary');
         await open(9,ch9[2]);
