@@ -71,7 +71,7 @@ jobs:
         run: node tests/browser/offline.mjs
       - name: Independently verify the offline-built firmware with pinned picotool
         run: |
-          for dest in test-results/pico2-offline-firmware test-results/pico2-offline-firmware/ch89; do
+          for dest in test-results/pico2-offline-firmware test-results/pico2-offline-firmware/ch89 test-results/pico2-offline-firmware/ch1011; do
             python3 tests/firmware/verify_rv32.py \
               "$dest/firmware.elf" "$dest/firmware.uf2" actual \
               --source "$dest/lesson.c" \
