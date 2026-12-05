@@ -84,7 +84,7 @@
     {
       "id": "event-group-any-or-all",
       "title": "Wait for any or all shared conditions",
-      "goal": "Wait on two flags in one shared event group. Change `WAIT_ALL` from 1 to 0.",
+      "goal": "Wait on two shared flags (an event group). Change `WAIT_ALL` from 1 to 0.",
       "firstRun": "Build & run. Compare the Wait return tick and mask, then look at the final group bits.",
       "minutes": 11,
       "mode": "freertos-browser",
@@ -110,7 +110,7 @@
       "taskLabels": {"0": "Idle", "1": "Waiter", "2": "Setter", "3": "Observer"},
       "prediction": "Start with WAIT_ALL = 1, CLEAR_ON_EXIT = 1 and WAIT_TICKS = 5. Waiter requests mask 3. At tick 2 only SAMPLE is set. Is the all condition satisfied? What must happen before Waiter finishes, and what group bits should remain after the final set?",
       "run": "Build & run. In waiter locate the actual xEventGroupWaitBits call. The code tests its returned bits using & with the wanted mask and the chosen any/all condition, rather than comparing the return to pdPASS. In set_bits find the actual xEventGroupSetBits return and later xEventGroupGetBits sample. Read Console.",
-      "inspect": "Compare the Wait call/return ticks and mask with the three Set lines and Final group bits. At tick 1 the Observer samples Waiter Blocked and group bits 0. The optional Trace shows actual returned masks, separate later sampled group masks and task-state observations. The setter may be preempted by an unblocked waiter before it records its own return; do not assume its returned or sampled mask is exactly the offered mask.",
+      "inspect": "Compare the Wait call/return ticks and mask with the three Set lines and Final group bits. At tick 1 the Observer samples Waiter Blocked and group bits 0. The optional Trace shows actual returned masks, separate later sampled group masks and task-state observations. Setting bits can satisfy waiting tasks and the kernel applies their requested clears before the set returns. A woken task may also run before the setter's return record or later query. Distinguish the offered set mask, actual API return mask and separately sampled group bits.",
       "edit": "Change only #define WAIT_ALL 1 to #define WAIT_ALL 0. Predict when the wanted condition becomes true, the returned mask and the final group flags after the other sets. Build & run and compare the actual observation.",
       "interpret": "The starter needs both wanted bits; the repeated SAMPLE set at tick 3 still leaves only SAMPLE, then STORAGE_READY at tick 4 satisfies the all condition. Waiter returns mask 3 at 4, and both wanted bits are cleared; final group bits are 0. In any mode Waiter finishes at tick 2 with mask 1, then the later sets at 3 and 4 remain visible: final group bits are 3. These are discrete API observations and fixed actual kernel scheduling, not continuous group state or measured hardware timing. A notification goes to a known task's own slot; an event group can represent conditions shared by different tasks.",
       "exercise": "Reset to starter and shorten WAIT_TICKS from 5 to 3, leaving WAIT_ALL = 1. Predict whether both conditions can arrive before the wait ends. Build & run: inspect the returned partial mask, whether the requested condition is met, and the final group bits. The later STORAGE_READY set cannot retrospectively turn the earlier wait into a match.",

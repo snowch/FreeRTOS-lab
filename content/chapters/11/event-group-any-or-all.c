@@ -70,7 +70,8 @@ static void set_bits(unsigned index, EventBits_t bits)
     r->snapshot = xEventGroupSetBits(conditions, bits);
     r->returned = xTaskGetTickCount();
     lab_event(112, id, r->returned, r->snapshot);
-    /* A waiter can process and clear the group before this setter returns. */
+    /* The set operation may clear matching waiters' requested bits before
+       returning. A woken task may run before this later sample. */
     r->sampled = xEventGroupGetBits(conditions);
     r->sampled_tick = xTaskGetTickCount();
     lab_event(115, id, r->sampled_tick, r->sampled);
