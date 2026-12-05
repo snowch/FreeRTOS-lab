@@ -113,6 +113,8 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             assert.equal(manifest.pico2.profiles.actual.kernelLinked,true);
             const memoryBoard=manifest.pico2.profiles['actual-memory'];assert.equal(memoryBoard.kernelLinked,true);
             for(const field of ['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark']){assert.equal(memoryBoard[field],true);for(const token of ['actual','model'])assert.equal(manifest.pico2.profiles[token][field],undefined);}
+            assert.equal(manifest.pico2.profiles.actual.configSha256,'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164');
+            assert.equal(manifest.pico2.profiles.model.configSha256,'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc');
             assert.equal(memoryBoard.configSha256,'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089');
             assert.notEqual(memoryBoard.configSha256,manifest.pico2.profiles.actual.configSha256);
             assert.equal(manifest.pico2.profiles.model.kernelLinked,false);
@@ -296,6 +298,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             const request={protocol:1,runId:1,scenario:'ch1-first-run',mode:'freertos-browser',source,
                 expectedManifestHash:manifestHash,baseUrl:root};
             const cases=[['mode',{...request,mode:'concept-model'}],['scenario',{...request,scenario:'ch1-unknown-lesson'}],
+                ['wrong-requested-profile',{...request,profile:'actual-memory'}],['wrong-memory-profile',{...request,scenario:'ch15-static-or-dynamic-queue',profile:'actual'}],
                 ['empty',{...request,source:''}],['oversize',{...request,source:' '.repeat(65537)+'x'}],
                 ['protocol',{...request,protocol:999}],['manifest',{...request,expectedManifestHash:'0'.repeat(64)}],
                 ['external-base',{...request,baseUrl:'https://unavailable.invalid/'}]];
@@ -311,6 +314,7 @@ export async function runPico2FirmwareTests(browser,base,options={}){
             return results;
         },{root:base.href,manifestHash,source});
         const reasons={mode:/Unqualified Pico 2 lesson or mode mismatch/,scenario:/Unqualified Pico 2 lesson or mode mismatch/,
+            'wrong-requested-profile':/Unqualified Pico 2 scenario\/profile mapping/,'wrong-memory-profile':/Unqualified Pico 2 scenario\/profile mapping/,
             empty:/Enter 1 to 65536 UTF-8 bytes/,oversize:/Enter 1 to 65536 UTF-8 bytes/,
             protocol:/Unsupported Pico 2 worker protocol/,manifest:/Asset manifest changed since editor load/,
             'external-base':/Invalid Pico 2 project base URL/,'blob-missing-base':/Blob worker requires a project base URL/,
