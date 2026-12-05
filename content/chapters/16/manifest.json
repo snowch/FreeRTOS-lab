@@ -1,0 +1,207 @@
+{
+  "chapter": 16,
+  "title": "Timing analysis",
+  "provenance": "Original FreeRTOS Lab timing experiments, bounded C calculators, explanations and assessments. The actual mutex experiment uses the pinned FreeRTOS Kernel V11.2.0 revision 0adc196d4bd52a2d91102b525b0aafc1e14a2386 and the existing fixed single-core 100 Hz preemptive browser profile. Relevant actual API implementation: https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c (finite mutex acquisition and release) and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c (task state, effective/base priority and scheduling). Actual application and immutable kernel records provide discrete emulated observations, not physical execution-demand measurements. The other two programs are original standalone C models of ideal one-core fixed-priority scheduling and response-time analysis, with explicit mathematical assumptions. They do not link FreeRTOS. All formulas are taught locally as standard analytical concepts, not a physical timing guarantee. Pico 2 firmware is independently built for the selected fixed board target; hardware timing, WCET and deadline assurance remain unverified.",
+  "lessons": [
+    {
+      "id": "observed-response-and-blocking",
+      "title": "Compare mutex delay with a deadline",
+      "goal": "Change when a mutex is released. Edit `HOLD_END_TICK` from 4 to 2.",
+      "firstRun": "Build & run. Find when High obtains the mutex, completes its work and meets or misses its deadline.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "meeting-deadlines",
+        "scheduling-time-milestone",
+        "shorten-mutex-hold",
+        "bounded-lock-cycle"
+      ],
+      "objectives": [
+        "Compare actual planned and observed release, mutex acquisition, completion and deadline checkpoints in an emulated run.",
+        "Use actual wait duration, effective priority and task state observations to explain the difference between the two bounded runs.",
+        "Distinguish sampled response times and elapsed synthetic work from conditional execution-demand and blocking budgets."
+      ],
+      "context": "An urgent monitoring job needs a resource already held by lower-priority work. Low (priority 1) acquires an ordinary mutex at the start and deliberately delays until offset 4 while holding it. This is a diagnostic arrangement, not a recommended long hold. High (priority 3) has one job with planned release at offset 1, requests the mutex with a finite eight-tick wait, gives it back after acquisition and performs a bounded one-elapsed-tick work demonstration. Observer (priority 4) sets the tick origin, samples before High's work at offset 2 and reports after both workers park at offset 9. High's relative deadline is three ticks after its planned release. The work loop also has an independent finite iteration cap; no other application task of equal or higher effective priority competes with High during that work interval in the calibrated browser capture.",
+      "definitions": [
+        {
+          "term": "Planned and actual release",
+          "meaning": "The planned release is when a job should become eligible; the actual-release checkpoint in this fixture is when High reaches its job code. It is not an independent measurement of an external arrival, and the two checkpoints need not coincide."
+        },
+        {
+          "term": "Relative deadline (D)",
+          "meaning": "An allowed interval added to the chosen release reference. Here the due tick is planned release plus three; a completion exactly at due is on time."
+        },
+        {
+          "term": "Response time (R)",
+          "meaning": "Completion minus release. We report both response from the planned release and from the actual checkpoint. The distinction matters when release or initial dispatch is delayed."
+        },
+        {
+          "term": "Execution-demand budget (C)",
+          "meaning": "An analytical allowance for CPU service needed by a job under stated assumptions, distinct from elapsed wall time, waiting, an iteration count or one observed emulated interval."
+        },
+        {
+          "term": "Blocking allowance (B)",
+          "meaning": "An analytical upper allowance for resource-related blocking under a specified protocol and workload. A single observed mutex call-to-return interval does not establish a worst-case B."
+        },
+        {
+          "term": "Work guard",
+          "meaning": "A separate finite iteration ceiling. The elapsed-tick work target must be checked as reached before the cap to count a completed work observation; guard exhaustion supplies incomplete timing evidence instead."
+        }
+      ],
+      "source": "observed-response-and-blocking.c",
+      "scenario": "ch16-observed-response-and-blocking",
+      "events": "observed-response",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Low",
+        "2": "High",
+        "3": "Observer"
+      },
+      "prediction": "Start with HOLD_END_TICK = 4. High's planned release is offset 1 and due is offset 4. If High obtains the mutex at 4 and then reaches its one-tick work target, predict completion and nominal response. Will inherited priority remove the remaining hold time?",
+      "run": "Build & run. Find the actual Take and Give calls in take_lock and give_lock; each records its return status. Low gives only an acquired mutex. High records its release, waits finitely for the resource, gives it back, and then counts an elapsed-tick work observation only if the separate target check succeeds before WORK_LIMIT. Observer reports saved checkpoints after both workers finish.",
+      "inspect": "Read High release, Low Give, High Take, Observer tick and High work in Console. In the starter, Low's Give call is at 4 and High's successful Take return is at 4, but Low's Give return is at 5 because High can run first. Console groups API lines by task; use Trace, timeline and metrics and Recorded events for capture order within a tick. At tick 2 Low has sampled base priority 1 and effective priority 3; High is Blocked. Compare completion and both response times with due, then verify the final mutex available count is 1. The sampled wait interval and elapsed work are observations, not a CPU budget or measured physical latency.",
+      "edit": "Change only #define HOLD_END_TICK 4 to #define HOLD_END_TICK 2. Build & run. Predict and compare High's actual Take return, observed wait interval, completion and deadline result, then check the final mutex count.",
+      "interpret": "In the starter browser run High releases at 1, waits until 4, reaches its elapsed work target at 5 and has nominal and actual-release response 4 ticks. Completion 5 exceeds due tick 4; response 4 also exceeds the relative deadline of 3. The priority inheritance sample shows a boosted Low, but cannot make its deliberate hold end earlier. With hold end 2, High obtains the resource at 2 and completes at 3, response 2 ticks, on time; Low is sampled Ready at 2 before its Give call. Consider a separate hypothetical highest-priority job model: if C <= 1, B <= 3, no other equal- or higher-priority application job competes during its work, and release jitter, extra interference and overhead are zero, then R <= C + B <= 4. That allowance does not establish a three-tick guarantee. If an independently justified B <= 1 is used, the conditional allowance becomes 2. These budgets are assumptions of the model, not established by the observed elapsed intervals. The Pico 2 has a distinct physical port, CPU, interrupt and workload behavior; this browser exercise does not measure its WCET (worst-case execution time) or deadlines.",
+      "exercise": "Reset to starter. Change HOLD_END_TICK from 4 to 3, predict the completion at due tick 4, then run and verify equality is on time. For the independent guard experiment, reset again and change WORK_LIMIT from 100000 to 1. Run: the guard can finish the diagnostic before the elapsed target is observed. Read the actual work end and incomplete response message; do not label it as a successful early completion. Reset afterward.",
+      "hint": "Use actual completion minus planned release for the nominal response, not Low's Give return. The deadline comparison tests completion greater than due, not greater than or equal. If a faster target reaches the iteration cap without the target check, no completed response is established.",
+      "assessment": {
+        "prompt": "A test shows High's Take call-to-return interval is one tick and its later work lasts one elapsed tick. Does adding those two observations establish a maximum response of two ticks for every release or on Pico 2? What assumptions would a conditional C+B allowance need?",
+        "answer": "No. A finite trace measures these checkpoints only. Establish a worst-case CPU-service budget C and a resource blocking bound B for the intended scheduling, lock and workload assumptions, account for any equal/higher-priority interference, overhead and release jitter, and use target-specific evidence. An inheritance sample does not bound all future resource holds."
+      },
+      "transfer": "For a monitor whose urgent job shares a peripheral buffer, propose preparing the reading outside the protected region to reduce B. State a hypothetical C and B allowance for the same highest-priority model, compare C+B with the relative deadline, and list what actual workload, resource holds, CPU/interrupt behavior and hardware evidence would be needed to justify those upper allowances."
+    },
+    {
+      "id": "utilization-and-response-calculator",
+      "title": "Test response bounds, not only utilization",
+      "goal": "Find a model deadline miss below full CPU use. Change `LOW_DEMAND` from 4 to 3.",
+      "firstRun": "Build & run the C model. Compare utilization, response-test candidates and the first L job's deadline.",
+      "minutes": 13,
+      "mode": "concept-model",
+      "profiles": [
+        "concept-model"
+      ],
+      "prerequisites": [
+        "observed-response-and-blocking",
+        "relative-vs-periodic",
+        "ready-priority-selection"
+      ],
+      "objectives": [
+        "Calculate exact utilization as the sum of task demand divided by period and distinguish capacity from a deadline test.",
+        "Apply a bounded fixed-priority response recurrence under explicit rate-monotonic, constrained-deadline assumptions.",
+        "Inspect a separate finite logical job schedule, distinguishing completed late jobs, overdue unfinished jobs and unfinished jobs whose deadlines are beyond the capture."
+      ],
+      "context": "Suppose two independent periodic tasks run on one ideal preemptive logical CPU. H (High) has shorter period 5 and demand 2 service slots per job; L (Low) has period 7 and demand 4. Both initially have relative deadline equal to period. Both release at 0 then at successive periods. Fixed rate-monotonic priorities put H above L, and the model charges exactly one unit of service per selected logical slot. It assumes constant known demand, no resource blocking, release jitter, interrupts, overhead or migration. No actual FreeRTOS kernel runs here. The C program first computes the response recurrence, then separately constructs a finite 35-slot schedule of distinct jobs to compare the analytical test and a model-observed result.",
+      "definitions": [
+        {
+          "term": "Period (T)",
+          "meaning": "The interval between releases of successive jobs of a periodic task (or an assumed minimum separation for a corresponding sporadic-task analysis)."
+        },
+        {
+          "term": "Demand (C), deadline (D), response (R)",
+          "meaning": "Here C is the number of CPU service slots needed by each job, D the allowed interval after release, and R the elapsed logical slots from release to completion. D <= T is a constrained deadline; D = T is an implicit deadline."
+        },
+        {
+          "term": "Utilization (U)",
+          "meaning": "Sum of the task ratios C/T, i.e. sustained demand as a fraction of the capacity of one ideal CPU. Above one implies overload under the assumptions, but below one alone is not a deadline proof."
+        },
+        {
+          "term": "Rate-monotonic priority assignment",
+          "meaning": "Assign a higher fixed priority to the task with the shorter period. These two tasks have distinct periods and H remains the higher-priority task."
+        },
+        {
+          "term": "Response recurrence",
+          "meaning": "For task i, start with R = C_i, then repeatedly use R_next = C_i + sum of ceil(R/T_h) times C_h for higher-priority tasks h. Ceil gives the smallest whole job count at least as large as the quotient. Under the model's fixed-priority assumptions, a stable value within D passes this test; exceeding D stops the test without claiming a passing bound."
+        },
+        {
+          "term": "Unfinished and overdue",
+          "meaning": "An unfinished job can still have a due time beyond the finite capture (right-censored) or may already be overdue if due is at or before the horizon. Neither is a completed-late job."
+        }
+      ],
+      "source": "utilization-and-response-calculator.c",
+      "scenario": "ch16-utilization-and-response-calculator",
+      "events": "response-calculator",
+      "prediction": "With starter H(T=5,C=2,D=5), L(T=7,C=4,D=7), compute 2/5 + 4/7 = 34/35. Start L's candidate at 4. How many H jobs can interfere over four logical slots? Compute the next candidate, then repeat. Predict whether the first L job finishes by slot boundary 7.",
+      "run": "Build & run. Read response_test: it computes each integer ceiling using division and remainder, checks the relative deadline and stops on a stable candidate or first exceedance. In the separate schedule loop find release_job and choose_job. It keeps older unfinished jobs instead of overwriting them when a new release arrives, chooses the higher-priority ready job then oldest job of that task, and spends a single service unit in [slot, slot+1). No actual CPU ticks or hardware work are measured.",
+      "inspect": "Compare Utilization, H and L test lines, Model slots and each Job line. Each character in Model slots is the task that receives service in that logical slot, or a dot for idle; job completion is the ending boundary of the last unit. The first L job (Job 2, release 0) receives slots 2, 3, 4 and 7; it completes at boundary 8, later than due 7. In the optional Trace, timeline and metrics, check the actual C model recurrence and logical job/slot records rather than a kernel trace. The summary separates completed late from the two kinds of unfinished jobs.",
+      "edit": "Change only #define LOW_DEMAND 4 to #define LOW_DEMAND 3. Build & run. Predict the new utilization and L recurrence, then compare the first L completion and whole model summary with the starter.",
+      "interpret": "The starter utilization is 34/35, below full capacity, but the L candidates are 4 → 6 → 8, so its response test fails at D = 7. The separate model records its first job completing at 8; that is a modeled missed deadline, not a physical measurement. With L demand 3, utilization is 29/35, L candidates 3 → 5 → 5 pass, the first L completion is 5 and both task tests pass under these assumptions. For independent fully preemptible periodic tasks with implicit deadlines, no blocking, jitter or overhead, the classic rate-monotonic sufficient utilization threshold for two tasks is 2 × (sqrt(2) − 1), about 0.8284. Being below it is sufficient under those assumptions; being above it is not proof of failure. The edited 29/35 is slightly above that threshold yet the response test passes. Do not apply that implicit-deadline threshold unchanged to constrained deadlines. The worst-case phasing assumption behind the fixed-priority test is not a claim about every observed schedule; a finite model schedule cannot establish general actual deadline behavior. The calculation uses logical demand, not prior measured tick or iteration values.",
+      "exercise": "Reset to starter, then set LOW_DEMAND to 3 and LOW_DEADLINE from 7 to 5. Predict whether a stable L response of 5 is within the shorter relative deadline, then run and inspect the first L completion exactly at due. This is a constrained deadline, so use the response test, not the classic implicit-deadline utilization threshold alone.",
+      "hint": "Ceil(4/5) = 1 and ceil(6/5) = 2. Each assumed H job adds two service slots. Test both H and L; a passing L calculation alone cannot establish the whole task set.",
+      "assessment": {
+        "prompt": "A workload has utilization below one and both task periods exceed their demands. Does that by itself prove that fixed priorities meet all deadlines? Why is a job still unfinished before its due boundary different from a completed late job?",
+        "answer": "No. The deadline, priority assignment and higher-priority interference matter; here U=34/35 still yields a modeled late completion. A constrained-deadline response test with stated workload assumptions supplies additional evidence. At a finite horizon an unfinished job whose due is later is right-censored; if due is reached or passed without completion it is overdue, but not a completed-late job."
+      },
+      "transfer": "Reset to starter and change HIGH_PERIOD from 5 to 6, keeping HIGH_DEADLINE at 5. Predict U=38/42 and the L recurrence, then run and compare both tests. Reset again and set HIGH_DEMAND to 3 and LOW_DEMAND to 5. Run the overloaded model: U=46/35 exceeds capacity, and observe late completions and unfinished overdue jobs. Explain why the finite model's exact counts cannot establish a real scheduler or deployment's timing guarantee.",
+      "taskLabels": {
+        "1": "High",
+        "2": "Low"
+      }
+    },
+    {
+      "id": "blocking-and-release-jitter-calculator",
+      "title": "Add blocking and release jitter to a bound",
+      "goal": "Compare allowances for release variability. Change `HIGH_JITTER` from 1 to 0.",
+      "firstRun": "Build & run the calculator. Compare each task's actual-release candidate, nominal allowance and deadline.",
+      "minutes": 11,
+      "mode": "concept-model",
+      "profiles": [
+        "concept-model"
+      ],
+      "prerequisites": [
+        "utilization-and-response-calculator",
+        "observed-response-and-blocking",
+        "bounded-heap-allocation-failure"
+      ],
+      "objectives": [
+        "Calculate a conditional response bound with a higher-priority release-jitter allowance and a bounded blocking allowance.",
+        "Distinguish response from actual release from response relative to nominal release; check each task against its own nominal deadline.",
+        "Recognize that a failed conservative calculation is not an observed miss and that both tasks and the model assumptions must be checked."
+      ],
+      "context": "Consider two analyzable tasks on one ideal fixed-priority preemptive CPU. H (High) has shorter nominal period 5, demand 2, nominal relative deadline 5 and release-jitter bound 1. L (Low) has nominal period 8, demand 2, nominal deadline 7, its own jitter bound 1 and a hypothetical blocking allowance of 1 from a lower-priority resource holder (represented only by this allowance). H has no blocking allowance. Actual release may be delayed by up to its own J after each nominal release. Use independent nominal periodic releases or nominal minimum-separated arrivals, constrained nominal deadlines, known bounded demand and blocking counted once. The interference bound includes the specified higher-priority release variability; assume no other carry-in, work, overhead, extra suspensions or changing priorities. A passing workload test requires both tasks to satisfy their own deadline allowance under these assumptions. No actual release sequence, task schedule or FreeRTOS kernel is run by this C calculator.",
+      "definitions": [
+        {
+          "term": "Release jitter (J)",
+          "meaning": "A bound on how far actual release may be delayed from nominal release in this model, not the delay measured in one capture. For this model each actual release offset is between zero and J."
+        },
+        {
+          "term": "Blocking allowance (B)",
+          "meaning": "A hypothetical upper budget for the resource-related delay from lower-priority work, assumed justified by its protocol. Include it once in the response recurrence; do not count the same blocking as extra CPU demand."
+        },
+        {
+          "term": "Conservative interference allowance",
+          "meaning": "For an actual-release response window of size R, count up to ceil((R+J_H)/T_H) higher-priority jobs. Each contributes C_H. This allowance accounts for release variability under the stated model, not an observed count of actual jobs."
+        },
+        {
+          "term": "Nominal response allowance",
+          "meaning": "Add the task's own J to the candidate R measured relative to its actual release, because the deadline interval D is measured from nominal release here. A passing stable allowance must satisfy R + J <= D."
+        },
+        {
+          "term": "Cannot certify",
+          "meaning": "This test cannot establish a deadline bound for the task set under its stated assumptions. It is not a measurement that a particular realized schedule missed a deadline."
+        }
+      ],
+      "source": "blocking-and-release-jitter-calculator.c",
+      "scenario": "ch16-blocking-and-release-jitter-calculator",
+      "events": "jitter-calculator",
+      "prediction": "Start with HIGH_JITTER = 1, LOW_JITTER = 1 and LOW_BLOCKING = 1. L begins at C+B = 3. Its next candidate includes ceil((3+1)/5) H jobs at two units each. Compute the next candidate, repeat and add L's own jitter before comparing with D = 7. Also check H's own C+J against its nominal deadline.",
+      "run": "Build & run. In response_test, the first candidate is demand plus blocking; the calculator stops if the nominal allowance exceeds that task's deadline. For L, update R using C_L + B_L + ceil((R+J_H)/T_H) times C_H. At convergence, the stable bound still has to satisfy R+J_L <= D_L. H has no higher-priority jobs, so its own C+J_H check is simpler. The program checks H and L separately, then combines the results. Only recurrence records are produced, not a job schedule.",
+      "inspect": "Read the two task input lines, candidate rows and both test lines. Find the actual-release candidate and nominal allowance in each task's result. The starter H allowance is 3 <= 5; L candidates 3, 5 and 7 produce nominal allowance 8 > 7. The Workload test says cannot certify both tasks. Optional Trace, timeline and metrics contains actual C calculator records only; there are no observed job releases or physical scheduling events.",
+      "edit": "Change only #define HIGH_JITTER 1 to #define HIGH_JITTER 0. Build & run. Predict the new candidate sequence and nominal allowance for L, and check both H and L pass under the assumptions.",
+      "interpret": "With high jitter 0, L candidates are 3 → 5 → 5; its own jitter is still 1, so nominal allowance 6 <= 7 passes. H allowance 2 <= 5 also passes. Increasing a higher-priority arrival allowance can increase modeled interference; the task's own delayed release consumes some of its nominal deadline budget. These are conservative conditional bounds with known input assumptions, not measured delays or predictions of every actual release pattern. A lower observed jitter in one run does not prove a smaller worst-case J. Do not use this small calculator as a universal guarantee for arbitrary deadlines, overlapping same-task jobs, unmodeled resource blocking, self-suspension, dynamic priorities, SMP or unbounded interference. WCET, resource-hold protocol and release bounds need independent justification on the real intended target.",
+      "exercise": "Reset to starter. Change LOW_BLOCKING from 1 to 0, leaving both jitter values at 1. Predict L candidate 2 and next updates; run and compare the nominal allowance and workload result. Why should this blocking allowance not also be counted as higher-priority CPU demand?",
+      "hint": "At R=5 with J_H=1, ceil((5+1)/5) is 2. Add L's own jitter to the candidate when checking its nominal deadline, not to the higher-priority task's demand. Always check H's own nominal allowance as well.",
+      "assessment": {
+        "prompt": "A conservative response test exceeds the nominal deadline, but one observed browser job finishes on time. Is that contradictory? If the L calculation passes, can you certify the workload without checking H's own nominal deadline and the assumptions?",
+        "answer": "No. The actual browser trace is one observed run, while the calculator uses worst-case input allowances and explicit assumptions. A failed conservative test does not mean every realized schedule misses; an on-time observation does not justify changing a bound. L's calculation alone cannot certify the task set: H must pass its own nominal deadline and all workload, priority, blocking, release and execution-demand assumptions must be defensible."
+      },
+      "transfer": "Reset to starter and set LOW_JITTER from 1 to 0. Predict the stable L bound against nominal deadline 7; run and check equality. For a separate edge case, reset and set HIGH_PERIOD to 3, HIGH_DEADLINE to 3, HIGH_JITTER to 2, LOW_DEMAND to 1, LOW_BLOCKING to 0 and LOW_JITTER to 0 (keep HIGH_DEMAND=2, LOW_PERIOD=8, LOW_DEADLINE=7). Predict L's candidates 1, 3, 5, 7, 7, then run: L passes its allowance of 7 but H's own nominal allowance is 4 > 3, so the workload cannot be certified. Explain how you would choose defensible demand, blocking, arrival and jitter budgets for a monitor and what physical target measurements/analysis remain necessary.",
+      "taskLabels": {
+        "1": "High",
+        "2": "Low"
+      }
+    }
+  ]
+}
