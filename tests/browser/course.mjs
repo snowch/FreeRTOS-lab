@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,setTheme} from './console.mjs';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,setTheme,assertPicoKit} from './console.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {inflateRawSync} from 'node:zlib';
@@ -245,7 +245,8 @@ export async function runCourseTests(browser, base) {
         ]);
         assert.equal(await readFile(await cDownload.path(),'utf8'),unseen);
         assert.match(await page.locator('#config-files').textContent(),/configTICK_RATE_HZ\s+100/);
-        console.log('PASS chapter1 first-run actual baseline/edit/unseen/replay; trace JSON and exact source/setup ZIP');
+        await assertPicoKit(page,base,readZip,unseen,'actual');
+        console.log('PASS chapter1 first-run actual baseline/edit/unseen/replay; trace JSON and exact source/setup and Pico 2 kit ZIP');
 
         await openLesson('two-task-timeline');
         const timeline = baseline('two-task-timeline');

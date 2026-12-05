@@ -5,7 +5,7 @@ import {resolve,extname,relative} from 'node:path';
 import {chromium} from 'playwright';
 import {runCourseTests} from './course.mjs';
 import {runCh23Tests} from './ch23.mjs';
-import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools} from './console.mjs';
+import {runConsoleTests,assertConsole,assertConsoleCleared,showTrace,editorTools,assertSealedOutput} from './console.mjs';
 
 // Exercise the static project subpath, not merely the web server root.
 // BASE_URL allows exactly the same browser assertions on GitHub Pages.
@@ -74,11 +74,13 @@ try{
     assert.equal(starter.stepCount,starter.stepLimit);
     assert.deepEqual(receive(starter).slice(0,3),[[2,2,1,37],[2,2,2,38],[2,2,3,39]]);
     assert.match(await page.locator('#result').innerText(),/First recorded receive value: 37/);
+    assert(starter.stdout.startsWith('receive 1: 37\nreceive 2: 38\nreceive 3: 39\n'));
     const starterEdited=starterSource.replace('37+count++','53+count++');
     assert.notEqual(starterEdited,starterSource);
     await edit(starterEdited);
     const editedStarter=await run();
     assert.deepEqual(receive(editedStarter).slice(0,3),[[2,2,1,53],[2,2,2,54],[2,2,3,55]]);
+    assert(editedStarter.stdout.startsWith('receive 1: 53\nreceive 2: 54\nreceive 3: 55\n'));
     assert.notEqual(starter.buildHash,editedStarter.buildHash);
     assert.notEqual(starter.elfHash,editedStarter.elfHash);
     assert.notEqual(starter.sourceHash,editedStarter.sourceHash);
@@ -92,6 +94,8 @@ try{
     assert.equal(ref.status,1);
     assert.deepEqual(checkpoint(ref),[1,2,3,4,5,6,7,8]);
     assert.deepEqual(ref.events.at(-1),[100,731,42,3]);
+    assertSealedOutput(ref);
+    assert.equal(ref.stdout,'queue value: 731\nretained local: 42\ncheckpoint order: 1 2 3 4 5 6 7 8\ncaptured through tick 3\n');
     const lowTaskId=ref.events.find(e=>e[0]===1&&e[3]===1)[1];
     const lowPriorities=ref.events.filter(e=>e[0]===1&&e[1]===lowTaskId).map(e=>e[3]);
     assert.deepEqual(lowPriorities,[1,3,1]);
@@ -99,6 +103,8 @@ try{
     await edit(refSource.replace('SENSOR_VALUE 731','SENSOR_VALUE 9927'));
     const changed=await run();
     assert.deepEqual(changed.events.at(-1),[100,9927,42,3]);
+    assertSealedOutput(changed);
+    assert.equal(changed.stdout,ref.stdout.replace('731','9927'));
     assert.notEqual(changed.elfHash,ref.elfHash);
     assert.notEqual(changed.buildHash,ref.buildHash);
     const replay=await run();
@@ -121,6 +127,8 @@ try{
     assert.deepEqual(busy.events.find(e=>e[0]===12),[12,0,1,0]);
     assert(busy.events.at(-1)[1]>0&&busy.events.at(-1)[2]>0);
     assert.equal(busy.events.at(-1)[3],3);
+    assertSealedOutput(busy);
+    assert.equal(busy.stdout,'busy0 iterations: '+busy.events.at(-1)[1]+'\nbusy1 iterations: '+busy.events.at(-1)[2]+'\nhigh task woke at tick 3\n');
     console.log('PASS equal-priority busy-loop preemption, actual MCAUSE=0x80000007, FromISR wake flag=1, counters',busy.events.at(-1));
 
     for(const width of [320,375,390,430,820,1280,1440]){

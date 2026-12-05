@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {readZip} from './course.mjs';
-import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools} from './console.mjs';
+import {assertConsole,assertConsoleCleared,assertSealedOutput,showTrace,editorTools,assertPicoKit} from './console.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const rows = (r,kind) => r.events.filter(e=>e[0]===kind);
@@ -310,6 +310,7 @@ export async function runCh23Tests(browser,base) {
         assert(![...zip.keys()].some(path=>path==='FreeRTOSConfig.h'||path.startsWith('kernel112/')),'Model archive excludes kernel inputs');
         assert.deepEqual(JSON.parse(zip.get('runtime-manifest.json')),manifest);
         assert.match(zip.get('README.txt'),/Concept model/i);
+        await assertPicoKit(page,base,readZip,modelEdit,'model');
         await reset(polling);
 
         // Model failure and malformed traces are actual runs, never fixtures

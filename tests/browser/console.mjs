@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 
 // Optional disclosures must be reached through the visible UI rather than
 // forcing their open state in evaluate().
@@ -197,4 +198,46 @@ export async function runConsoleTests(browser, base) {
         assert.deepEqual(errors,[]);
         console.log('PASS actual sealed trace/reporting separation, real Stop/no stale output, 320/390/820/1440 and keyboard runner controls');
     } finally {await page.close();}
+}
+
+// Download must contain the exact edited C (including a draft never run),
+// profile match, and the entire reviewed board kit. A network failure must
+// produce an honest error rather than a stale/cached or incomplete archive.
+export async function assertPicoKit(page,base,readZip,draft,profile) {
+    const route='hardware/pico2-kit.json';
+    const response=await page.request.get(new URL(route,base).href);
+    assert(response.ok());
+    const kit=await response.json();
+    assert.equal(kit.schema,1);
+    for(const name of ['README.md','build.sh','firmware/pico2/lesson/CMakeLists.txt',
+        'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h',
+        'tools/build-pico2-lesson.sh','runtime/rv32/model/lab_model.h']) {
+        assert.equal(typeof kit.files[name],'string',name+' supplied by kit');
+        assert(kit.files[name].length>0);
+    }
+    await openDisclosure(page,'hardware-tools');
+    const button=page.locator('#download-pico2');
+    const editor=page.locator('#code');
+    const current=draft+'\n/* exact draft exported before execution */\n';
+    await editor.fill(current);
+    await assertConsoleCleared(page);
+    assert.equal(await page.evaluate(()=>window.output),null);
+    assert(await button.isEnabled());
+    const [download]=await Promise.all([page.waitForEvent('download'),button.click()]);
+    assert.match(download.suggestedFilename(),new RegExp('pico2-'+profile+'\\.zip$'));
+    const zip=readZip(await readFile(await download.path()));
+    assert.deepEqual([...zip.keys()].sort(),[...Object.keys(kit.files),'lesson.c','profile.txt'].sort());
+    for(const [name,contents] of Object.entries(kit.files)) assert.equal(zip.get(name),contents);
+    assert.equal(zip.get('lesson.c'),current);
+    assert.equal(zip.get('profile.txt'),profile+'\n');
+    await page.route('**/'+route,route=>route.fulfill({status:503,body:'unavailable'}));
+    let unexpected=0;
+    const onDownload=()=>unexpected++;
+    page.on('download',onDownload);
+    await button.click();
+    await page.waitForFunction(()=>document.querySelector('#hardware-status')?.textContent.includes('Could not download'));
+    page.off('download',onDownload);
+    await page.unroute('**/'+route);
+    assert.equal(unexpected,0,'Failed kit fetch must not download a stale project');
+    await editor.fill(draft);
 }
