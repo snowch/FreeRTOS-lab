@@ -326,6 +326,22 @@ async function digestBytes(bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function validBuildCommands(commands) {
+  return commands && typeof commands==='object' && !Array.isArray(commands) &&
+    JSON.stringify(Object.keys(commands).sort())===JSON.stringify(['compile','link']) &&
+    [commands.compile,commands.link].every(args=>Array.isArray(args)&&args.length>=1&&args.length<=128&&
+      args.every(arg=>typeof arg==='string'&&/^[!-~]{1,240}$/.test(arg)));
+}
+function showBuildArguments(parent, target, prefix, commands) {
+  if (!validBuildCommands(commands)) return;
+  parent.append(element('h3', target));
+  for (const [kind,label] of [['compile','TinyCC RV32 compiler arguments'],['link','GNU ld linker arguments']]) {
+    const id=prefix+'-'+kind+'-arguments';
+    const pre=element('pre',commands[kind].join(' '),'build-arguments');
+    pre.id=id;pre.tabIndex=0;pre.setAttribute('aria-label',target+' — '+label);
+    parent.append(element('p',label,'hint'),pre);
+  }
+}
 function showProfile() {
   const item = starters[selected];
   const token = item.mode;
@@ -371,10 +387,20 @@ function showProfile() {
   ui['config-files'].append(verified);
   const config = element('p', 'Selected browser configuration: ' + profileLabel(profileId) + ' (' + profileId + '). Config SHA-256: ' + profile.configSha256, 'hint');
   ui['config-files'].append(config);
+  ui['config-files'].append(element('p','These are the fixed arguments passed to the browser compiler and linker, not a shell command to execute. Slash-prefixed paths are private compiler/linker filesystem paths. Scroll across to inspect all arguments. Only main.c is editable.','hint'));
+  showBuildArguments(ui['config-files'],'Browser guest build — '+profile.mode,'browser',verifiedManifest.buildCommands.browser[profileId]);
   for (const path of profile.setupPaths) {
     const section = element('details', '');
     section.append(element('summary', path.slice(1)), element('pre', sources[path]));
     ui['config-files'].append(section);
+  }
+  const board=firmwareProfileDescriptor();
+  if (board) {
+    ui['config-files'].append(element('p','Separate Pico 2 / RP2350 RISC-V build. Board profile: '+board.profile+
+      '. Config SHA-256: '+board.config.configSha256+'. Fixed headers: '+board.config.headers+
+      '; runtime object: '+board.config.runtime+'; linker script: '+board.config.script+
+      '. These arguments do not run firmware on the board or describe the separate native Arm build.','hint'));
+    showBuildArguments(ui['config-files'],'Physical-target firmware build (not hardware execution)','pico2',verifiedManifest.buildCommands.pico2[board.profile]);
   }
 }
 
@@ -404,6 +430,10 @@ async function load() {
       throw new Error('Source bundle integrity check failed. The runtime files may be from different releases.');
     }
     const data = JSON.parse(decoder.decode(sourceBytes));
+    const commands = manifest.buildCommands?.browser;
+    if(!commands || !manifest.profiles || JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(Object.keys(manifest.profiles).sort()) ||
+       !Object.values(commands).every(validBuildCommands))
+      throw new Error('Fixed browser build argument metadata unavailable or inconsistent.');
     const encoder = new TextEncoder();
     const profileIds = new Set();
     for (const item of Object.values(starters)) {
@@ -558,7 +588,8 @@ function firmwareProfileDescriptor() {
   if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
       board.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || config?.consoleStartPolicy !== board.consoleStartPolicy ||
       !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
-      !config || config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
+      !config || !validBuildCommands(verifiedManifest.buildCommands?.pico2?.[profile]) ||
+      config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
       BOARD_MEMORY_FIELDS.some(field=>profile==='actual-memory'?config[field]!==true:Object.hasOwn(config,field)) ||
       config.configPath !== (profile !== 'model' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
       (profile !== 'model' ? !validSha256(config.portAssemblySha256)||config.portAssemblySha256!==board.pins?.portPatch?.patchedSha256 : config.portAssemblySha256!==null) ||

@@ -3,7 +3,19 @@ const RAM_BASE=0x80000000;
 const RAM_BYTES=1048576;
 const STEP_LIMIT=1000000;
 const STDOUT_LIMIT=16384;
-const port='kernel112/portable/GCC/RISC-V';
+// Fixed command templates are the actual invocation source of truth. The
+// asset generator parses this JSON object for the read-only setup display;
+// the worker never accepts caller/manifest-supplied flags for execution.
+const BROWSER_BUILD_ARGV=Object.freeze({
+    "actualCompile":["-nostdinc","-I/headers","-I/","-I/kernel112/include","-I/kernel112/portable/GCC/RISC-V","-c","/main.c","-o","/main.o"],
+    "modelCompile":["-nostdinc","-I/headers","-I/model","-c","/main.c","-o","/main.o"],
+    "linkPrefix":["-melf32lriscv","--no-relax","--require-defined=_start","--require-defined=main","-T","/image.ld","-o","/out.elf"],
+    "linkSuffix":["/main.o"]
+});
+function browserBuildCommands(profile,kernelLinked){
+    return {compile:[...BROWSER_BUILD_ARGV[kernelLinked?'actualCompile':'modelCompile']],
+        link:[...BROWSER_BUILD_ARGV.linkPrefix,...profile.objects.map(name=>'/'+name),...BROWSER_BUILD_ARGV.linkSuffix]};
+}
 // Independent worker allowlist: alternate IDs are fixed full kernel builds,
 // not a request to override arbitrary FreeRTOSConfig.h definitions.
 const DEFAULT='freertos-browser';
@@ -179,6 +191,9 @@ self.onmessage=async({data})=>{
         if(manifest.version!==2)throw Error('Unsupported asset manifest');
         const {modeToken,scenario,profileId,profile}=selectProfile(manifest,data);
         const kernelLinked=modeToken==='freertos-browser';
+        const commands=browserBuildCommands(profile,kernelLinked);
+        if(JSON.stringify(manifest.buildCommands?.browser?.[profileId])!==JSON.stringify(commands))
+            throw Error('Browser build argument metadata mismatch');
         const [sourcesBytes,compilerBytes,linkerBytes,emulatorBytes,...objects]=await Promise.all(
             ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...profile.objects]
                 .map(n=>checkedAsset(manifest,n))
@@ -215,9 +230,7 @@ self.onmessage=async({data})=>{
         // path. Other profiles are not visible to this compiler instance.
         if(kernelLinked)write(compiler.FS,'/FreeRTOSConfig.h',sources[profile.configPath]);
         write(compiler.FS,'/main.c',data.source);
-        const includes=kernelLinked?['-I/headers','-I/','-I/kernel112/include','-I/'+port]
-            :['-I/headers','-I/model'];
-        let status=compiler.callMain(['-nostdinc',...includes,'-c','/main.c','-o','/main.o']);
+        let status=compiler.callMain(commands.compile);
         if(status)throw Error('Compiler exited '+status);
         const object=Uint8Array.from(compiler.FS.readFile('/main.o'));
         const od=new DataView(object.buffer,object.byteOffset,object.byteLength);
@@ -229,8 +242,7 @@ self.onmessage=async({data})=>{
         write(linker.FS,'/image.ld',sources['/image.ld']);
         profile.objects.forEach((name,i)=>write(linker.FS,'/'+name,objects[i]));
         write(linker.FS,'/main.o',object);
-        status=linker.callMain(['-melf32lriscv','--no-relax','--require-defined=_start','--require-defined=main',
-            '-T','/image.ld','-o','/out.elf',...profile.objects.map(n=>'/'+n),'/main.o']);
+        status=linker.callMain(commands.link);
         if(status)throw Error('Linker exited '+status);
         const elf=Uint8Array.from(linker.FS.readFile('/out.elf'));
         const elfHash=await sha256(elf);

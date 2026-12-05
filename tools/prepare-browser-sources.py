@@ -203,8 +203,40 @@ pico2 = {
     'builderSha256':digest(Path('site/pico2/build.js')),
     'converterSha256':digest(Path('site/pico2/uf2.js')),
 }
+# Read the JSON-compatible fixed templates directly from the actual
+# invocation code. No separate UI copy of the compiler/linker flags.
+def argv_template(path, name, keys):
+    text = Path(path).read_text(encoding='utf-8')
+    matches = re.findall(r'^const ' + name + r'=Object.freeze\((\{[\s\S]*?\})\);$', text, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError('Missing or duplicate fixed build argument template: ' + name)
+    template = json.loads(matches[0])
+    if (not isinstance(template, dict) or set(template) != set(keys) or
+            any(not isinstance(values, list) or not 1 <= len(values) <= 128 or
+                any(not isinstance(value, str) or not re.fullmatch(r'[!-~]{1,240}', value) for value in values)
+                for values in template.values())):
+        raise ValueError('Invalid fixed build argument template: ' + name)
+    return template
+
+guest_argv = argv_template('site/worker.js', 'BROWSER_BUILD_ARGV',
+                           ['actualCompile', 'modelCompile', 'linkPrefix', 'linkSuffix'])
+board_argv = argv_template('site/pico2/build.js', 'PICO2_BUILD_ARGV',
+                           ['compilePrefix', 'compileSuffix', 'linkPrefix', 'linkSuffix'])
+build_commands = {
+    'browser': {
+        id: {'compile': guest_argv['modelCompile' if profile['modeToken'] == MODEL else 'actualCompile'],
+             'link': guest_argv['linkPrefix'] + ['/' + name for name in profile['objects']] + guest_argv['linkSuffix']}
+        for id, profile in profiles.items()
+    },
+    'pico2': {
+        token: {'compile': board_argv['compilePrefix'] + ['-I' + path for path in profile['includePaths']] + board_argv['compileSuffix'],
+                'link': board_argv['linkPrefix'] + ['--wrap=' + name for name in profile['wrapSymbols']] + board_argv['linkSuffix']}
+        for token, profile in pico2_profiles.items()
+    }
+}
 manifest = {
     'pico2':pico2,
+    'buildCommands':build_commands,
     'version':2,
     'kernelRevision':revision,
     'emulatorRevision':emulator,

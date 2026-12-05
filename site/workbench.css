@@ -540,3 +540,9 @@ textarea:focus-visible { outline-offset: -3px; }
 .source-file-field input[type="file"] { display:block; max-width:100%; width:100%; min-width:0; }
 #source-import-status { overflow-wrap:anywhere; }
 #source-import-preview { white-space:pre; overflow-wrap:normal; overflow:auto; max-height:16rem; }
+
+
+/* Exact read-only argument lists use the private WASM filesystem paths.
+   No wrapping of flags/paths into misleading fragments. */
+#config-files .build-arguments { white-space:pre; overflow-wrap:normal; overflow:auto; max-height:8rem; }
+#config-files .hint { overflow-wrap:anywhere; }

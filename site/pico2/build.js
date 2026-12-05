@@ -10,6 +10,19 @@ const RAM_END = 0x20082000; // RP2350 SRAM incl. scratch banks
 const BOARD_CONFIG_SHA=Object.freeze({actual:'ce3df83281dcd5bfc38e3bc9d615e3b1020740fea413681ffcc79b3c52d9e164',model:'99f8b6ea135890fd0bbbd97e472ccbe0bde9d82086c55afc7f9f9b5560b436cc','actual-memory':'e9c3402af2785ed0bea9e8ac1c34bbb07d4f322f45bbc6b88bd2f1e54d4a4089'});
 const BOARD_MEMORY_FIELDS=['staticAllocation','kernelProvidedStaticMemory','mallocFailedHook','stackWatermark'];
 const WRAP_SYMBOLS=['__ctzdi2','malloc','calloc','realloc','free','sprintf','snprintf','vsnprintf','printf','vprintf','puts','putchar','getchar'];
+// Actual physical-target command templates; the asset generator publishes
+// these same arguments with the validated profile's includes and wraps.
+const PICO2_BUILD_ARGV=Object.freeze({
+    "compilePrefix":["-nostdinc"],
+    "compileSuffix":["-Dmain=lesson_main","-c","/lesson.c","-o","/lesson.o"],
+    "linkPrefix":["-melf32lriscv","--no-relax","-z","max-page-size=4096","--gc-sections","--require-defined=main","--require-defined=lesson_main"],
+    "linkSuffix":["-T","/runtime.ld","/lesson.o","/runtime.o","-o","/firmware.elf"]
+});
+export function boardBuildCommands(profile){
+    return {compile:[...PICO2_BUILD_ARGV.compilePrefix,...profile.includePaths.map(path=>'-I'+path),...PICO2_BUILD_ARGV.compileSuffix],
+        link:[...PICO2_BUILD_ARGV.linkPrefix,...profile.wrapSymbols.map(name=>'--wrap='+name),...PICO2_BUILD_ARGV.linkSuffix]};
+}
+
 
 export function validateProfile(profile, token) {
     if (!profile || !['actual','model','actual-memory'].includes(token)) throw Error('Unsupported Pico 2 build profile');
@@ -74,6 +87,7 @@ export async function buildBoardFirmware({source,profile,token,bytes,createTcc,c
     if(typeof source!=='string'||!source.trim()||new TextEncoder().encode(source).length>MAX_SOURCE)
         throw Error('Enter 1 to 65536 UTF-8 bytes of editable C.');
     validateProfile(profile, token);
+    const commands=boardBuildCommands(profile);
     // Factories imported from exact verified Blob bytes must not resolve
     // module-relative WASM URLs. The provided wasmBinary is authoritative.
     const options={noInitialRun:true,print:log,printErr:log,locateFile:name=>name};
@@ -90,7 +104,7 @@ export async function buildBoardFirmware({source,profile,token,bytes,createTcc,c
     write(compiler.FS,'/lesson.c',source);
     // The exact authored/edited C is written unchanged. The macro changes
     // only the entry symbol for the separate board startup/USB wrapper.
-    let status=compiler.callMain(['-nostdinc',...profile.includePaths.map(path=>'-I'+path),'-Dmain=lesson_main','-c','/lesson.c','-o','/lesson.o']);
+    let status=compiler.callMain(commands.compile);
     if(status)throw Error('Pico 2 C compiler exited '+status);
     const object=Uint8Array.from(compiler.FS.readFile('/lesson.o'));
     if(object.length<52||object.length>MAX_ELF)throw Error('Invalid Pico 2 compiler object size');
@@ -103,9 +117,7 @@ export async function buildBoardFirmware({source,profile,token,bytes,createTcc,c
     write(linker.FS,'/runtime.ld',bytes.script);
     write(linker.FS,'/runtime.o',bytes.runtime);
     write(linker.FS,'/lesson.o',object);
-    status=linker.callMain(['-melf32lriscv','--no-relax','-z','max-page-size=4096','--gc-sections',
-        '--require-defined=main','--require-defined=lesson_main',...profile.wrapSymbols.map(name=>'--wrap='+name),
-        '-T','/runtime.ld','/lesson.o','/runtime.o','-o','/firmware.elf']);
+    status=linker.callMain(commands.link);
     if(status)throw Error('Pico 2 linker exited '+status);
     const elf=Uint8Array.from(linker.FS.readFile('/firmware.elf'));
     const layout=validateBoardElf(elf);

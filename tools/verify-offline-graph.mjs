@@ -15,6 +15,15 @@ const json = (bytes,name) => {
   try { const value=JSON.parse(bytes); if(!object(value)) throw Error(); return value; }
   catch { fail('invalid JSON object '+name); }
 };
+function argvTemplate(text,name,keys){
+  const matches=[...text.matchAll(new RegExp('^const '+name+'=Object\\.freeze\\((\\{[\\s\\S]*?\\})\\);$','gm'))];
+  if(matches.length!==1)fail('missing or duplicate fixed build argument template '+name);
+  const template=json(matches[0][1],name);
+  if(JSON.stringify(Object.keys(template).sort())!==JSON.stringify([...keys].sort())||
+     Object.values(template).some(values=>!Array.isArray(values)||values.length<1||values.length>128||
+       values.some(value=>typeof value!=='string'||!/^[!-~]{1,240}$/.test(value))))fail('invalid fixed build argument template '+name);
+  return template;
+}
 const sharedRuntimeAssets = ['sources.json','tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','emulator.wasm','pico2-kit.json'];
 const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zip.js','source-import.js','workbench.js','workbench.css',
   'worker.js','pico2-worker.js','pico2/build.js','pico2/uf2.js','course-inventory.json','index.html','playground/index.html','experiment/index.html'];
@@ -139,11 +148,18 @@ export async function verifyLearnerGraph({names,read}) {
     must('assets/'+name);
   };
   for(const name of sharedRuntimeAssets) needAsset(name);
+  const guestArgv=argvTemplate((await read('worker.js')).toString('utf8'),'BROWSER_BUILD_ARGV',['actualCompile','modelCompile','linkPrefix','linkSuffix']);
+  const boardArgv=argvTemplate((await read('pico2/build.js')).toString('utf8'),'PICO2_BUILD_ARGV',['compilePrefix','compileSuffix','linkPrefix','linkSuffix']);
+  const commands=runtime.buildCommands;
+  if(!object(commands)||JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(['browser','pico2'])||
+     !object(commands.browser)||!object(commands.pico2))fail('missing fixed build argument metadata');
   const sources=await jsonFile('assets/sources.json');
   const needSource=name=>{if(typeof name!=='string'||!name.startsWith('/')||!relativePath(name.slice(1))||!textMember(sources,name)) fail('missing source/config '+String(name));};
   for(const name of coreSourcePaths) needSource(name);
   for(const fixed of [...fixedActualProfiles,'concept-model']) if(!own(runtime.profiles,fixed)) fail('missing fixed profile '+fixed);
   if(Object.keys(runtime.profiles).length!==fixedActualProfiles.length+1) fail('unexpected fixed profile set');
+  if(JSON.stringify(Object.keys(commands.browser).sort())!==JSON.stringify(Object.keys(runtime.profiles).sort()))
+    fail('browser build argument profile coverage mismatch');
   for (const [id,profile] of Object.entries(runtime.profiles)) {
     if(!token(id)||!object(profile)||!['freertos-browser','concept-model'].includes(profile.modeToken)||
         !list(profile.objects)||!list(profile.setupPaths)||!profile.setupPaths.includes(profile.configPath)) fail('invalid profile '+id);
@@ -161,6 +177,9 @@ export async function verifyLearnerGraph({names,read}) {
     const setup=[config,model?'/model/start.S':'/start.S',model?'/model/support.c':'/support.c','/image.ld','/console.c'];
     if(profile.configPath!==config || JSON.stringify(profile.objects)!==JSON.stringify(objects) ||
         JSON.stringify(profile.setupPaths)!==JSON.stringify(setup)) fail('incomplete fixed profile '+id);
+    const expectedCommands={compile:guestArgv[model?'modelCompile':'actualCompile'],
+      link:[...guestArgv.linkPrefix,...objects.map(name=>'/'+name),...guestArgv.linkSuffix]};
+    if(JSON.stringify(commands.browser[id])!==JSON.stringify(expectedCommands))fail('browser build argument metadata mismatch '+id);
     if(sha(sources[profile.configPath])!==profile.configSha256) fail('profile config mismatch '+id);
     if(memoryFields.some(field=>id===memoryProfile?profile[field]!==true:own(profile,field)))
       fail('memory profile metadata mismatch '+id);
@@ -196,6 +215,8 @@ export async function verifyLearnerGraph({names,read}) {
      board.profiles.actual?.portAssemblySha256!==patch.patchedSha256||board.profiles['actual-memory']?.portAssemblySha256!==patch.patchedSha256||board.profiles.model?.portAssemblySha256!==null)
     fail('board pinned port source identity mismatch');
   if(Object.keys(board.profiles).length!==boardTokens.length||boardTokens.some(id=>!own(board.profiles,id))) fail('unexpected fixed board profile set');
+  if(JSON.stringify(Object.keys(commands.pico2).sort())!==JSON.stringify([...boardTokens].sort()))
+    fail('Pico 2 build argument profile coverage mismatch');
   for(const id of boardTokens) {
     const profile=board.profiles[id];
     if(!object(profile) || profile.kernelLinked!==(id!=='model')) fail('invalid board profile '+id);
@@ -204,6 +225,9 @@ export async function verifyLearnerGraph({names,read}) {
     if(profile.configPath!==(id==='model'?'/model/lab_model.h':'/FreeRTOSConfig.h')||
         JSON.stringify(profile.includePaths)!==JSON.stringify(id==='model'?['/headers','/model']:['/headers','/FreeRTOS/include','/port','/'])||
         JSON.stringify(profile.wrapSymbols)!==JSON.stringify(boardWrapSymbols)) fail('board profile config/include mismatch '+id);
+    const expectedCommands={compile:[...boardArgv.compilePrefix,...profile.includePaths.map(name=>'-I'+name),...boardArgv.compileSuffix],
+      link:[...boardArgv.linkPrefix,...profile.wrapSymbols.map(name=>'--wrap='+name),...boardArgv.linkSuffix]};
+    if(JSON.stringify(commands.pico2[id])!==JSON.stringify(expectedCommands))fail('Pico 2 build argument metadata mismatch '+id);
     for(const [field,filename] of [['headers','headers.json'],['runtime','runtime.o'],['script','runtime.ld']]) {
       if(profile[field]!=='pico2-rv32/'+id+'/'+filename) fail('board profile path mismatch '+id+' '+field);
       needAsset(profile[field]);
