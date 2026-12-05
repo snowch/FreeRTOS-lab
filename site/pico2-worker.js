@@ -6,8 +6,22 @@ const diagnostics=[];
 const encoder=new TextEncoder();
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 function log(line){if(diagnostics.length<300)diagnostics.push(String(line).slice(0,1000));}
+let baseUrl;
+function resolveBase(requested) {
+    const script=new URL(self.location.href);
+    // A Blob URL cannot resolve relative files. The verified worker launched
+    // by the editor carries the original same-origin project directory.
+    if(requested===undefined && script.protocol==='blob:')throw Error('Pico 2 Blob worker requires a project base URL');
+    if(requested!==undefined && typeof requested!=='string')throw Error('Invalid Pico 2 project base URL');
+    const base=requested===undefined?new URL('.',script):new URL(requested);
+    if(!['https:','http:'].includes(base.protocol)||base.origin!==script.origin||base.username||base.password||
+        base.search||base.hash||!base.pathname.endsWith('/'))throw Error('Invalid Pico 2 project base URL');
+    return base;
+}
 async function fetchBytes(path,maxBytes) {
-    const response=await fetch(path);
+    const url=new URL(path,baseUrl);
+    if(url.origin!==baseUrl.origin||!url.pathname.startsWith(baseUrl.pathname))throw Error('Asset path outside Pico 2 project');
+    const response=await fetch(url,{redirect:'error'});
     if(!response.ok)throw Error(`Could not load ${path} (HTTP ${response.status})`);
     // Bound received assets even when Content-Length is absent or describes
     // compressed transport bytes rather than decoded asset length.
@@ -63,6 +77,7 @@ self.onmessage=async({data})=>{
     const send=(message,transfer=[])=>self.postMessage({protocol:PROTOCOL,runId:data?.runId,sequence:sequence++,...message},transfer);
     try {
         if(data?.protocol!==PROTOCOL)throw Error('Unsupported Pico 2 worker protocol');
+        baseUrl=resolveBase(data.baseUrl);
         if(typeof data.source!=='string'||!data.source.trim()||encoder.encode(data.source).length>65536)
             throw Error('Enter 1 to 65536 UTF-8 bytes of editable C.');
         const manifestBytes=await fetchBytes('assets/manifest.json',262144);
