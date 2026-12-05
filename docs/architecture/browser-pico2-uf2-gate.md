@@ -1,0 +1,45 @@
+# Browser-built Pico 2 UF2 qualification (#15)
+
+The owner requested an optional no-install firmware path, including from an
+Android phone. This follows the console-first course gate (#12). The relevant
+reference is [Pico Embedded Lab at 3204390](https://github.com/snowch/pico-embedded-lab/tree/3204390144a83b2b142367d231aa943b90c448bf): its
+separate physical-target build compiles editable C with the local WASM compiler,
+links a pinned SDK relocatable with GNU ld and packages the actual board ELF as
+UF2. Its browser emulator ELF is not a flash image.
+
+## Target separation
+
+- **Build & run:** actual FreeRTOS on the qualified virtual RV32 CPU (or a
+  separate standalone conceptual program). This is the primary course path.
+- **Build Pico 2 firmware:** a separate compile/link for physical RP2350 RISC-V,
+  using the same edited C with the pinned Pico SDK startup, board adapter and
+  actual RP2350 RISC-V community FreeRTOS port for kernel lessons. Model firmware
+  must remain kernel-free. A UF2 is only a build candidate; no emulated output is
+  represented as physical output.
+- **Source project ZIP:** existing independently qualified native Arm Secure
+  project remains an advanced alternative. Different cores, ports, SDK timers,
+  clocks, and USB output transport make physical behavior a separate domain.
+
+The RISC-V community port at the existing pin documents limitations, including
+no Hazard3 IRQ preemption. This does not mean there is no FreeRTOS task
+preemption; validate supported port behavior separately and do not assume
+browser interrupt timing transfers to board hardware.
+
+## Qualification contract
+
+No remote C compiler, fixed prebuilt learner UF2 or emulator ELF conversion.
+Compile current learner C in a disposable worker, hash-bind static inputs and
+program/build identity, revoke stale firmware on source change or failure, and
+validate real linked ELF/UF2 against independent native SDK builds and pinned
+picotool conversion. Keep SDK, kernel/port, compiler, linker and converter
+sources, licences and reproducible build recipes available. Require actual
+starter and meaningful edited firmware for every published applicable activity,
+mobile/desktop regression, independent exact-head review, CI and public proof.
+
+If a USB-host-capable Android device mounts the Pico 2's BOOTSEL mass-storage
+volume via a data-capable USB cable or OTG adapter, its file manager can copy a
+downloaded UF2 to the volume. Browser code should download the verified file,
+not assume it can mount or program a USB device directly. Board reset/USB serial
+observation, transfer on a physical Android device, and physical firmware timing
+remain **unverified** until recorded actual hardware evidence is supplied. A
+successful file copy alone is not evidence of program behavior.
