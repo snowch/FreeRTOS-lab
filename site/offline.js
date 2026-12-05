@@ -226,7 +226,7 @@
     })().finally(() => { connecting = null; });
     return connecting;
   }
-  async function request(action, id, expectedBytes) {
+  async function request(action, id, expectedBytes, expectedManifestSha256) {
     const worker = await connect();
     return new Promise((resolve, reject) => {
       const channel = new MessageChannel();
@@ -249,7 +249,7 @@
       };
       channel.port1.onmessageerror = () => finish(new Error('Could not read offline worker response.'));
       arm();
-      try { worker.postMessage({schema:1, action, ...(id ? {id} : {}), ...(action === 'save' ? {expectedBytes} : {})}, [channel.port2]); }
+      try { worker.postMessage({schema:1, action, ...(id ? {id} : {}), ...(action === 'save' ? {expectedBytes, expectedManifestSha256} : {})}, [channel.port2]); }
       catch (error) { finish(error); }
     });
   }
@@ -276,9 +276,14 @@
       for (const chunk of chunks) { bytes.set(chunk, cursor); cursor += chunk.length; }
       const metadata = JSON.parse(new TextDecoder().decode(bytes));
       if (metadata?.schema !== 1 || !HASH.test(metadata.id || '') || !Array.isArray(metadata.files) || metadata.files.length === 0 || !Number.isSafeInteger(metadata.bytes) || metadata.bytes < 1 || metadata.bytes > 128 * 1048576 || metadata.files.some(file => !Number.isSafeInteger(file.bytes) || file.bytes < 0) || metadata.files.reduce((sum,file)=>sum+file.bytes,0) !== metadata.bytes) throw new Error('Invalid release metadata.');
-      // The worker separately validates every path, size and digest before
-      // fetching and promoting; this small metadata is only the UI estimate.
-      return {id:metadata.id, bytes:metadata.bytes};
+      // The canonical pointer can list retained releases; immutable release
+      // metadata has an empty retained list and the builder's exact JSON format.
+      // Bind consent to these exact bytes (and size), not merely the release ID.
+      if (!Array.isArray(metadata.retainedReleases)) throw new Error('Invalid release metadata.');
+      const immutable = new TextEncoder().encode(JSON.stringify({...metadata,retainedReleases:[]},null,2)+'\n');
+      const digest = await crypto.subtle.digest('SHA-256', immutable);
+      const manifestSha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+      return {id:metadata.id, bytes:metadata.bytes, manifestSha256};
     } finally { clearTimeout(timeout); }
   }
   function setSnapshot(value) {
@@ -301,7 +306,7 @@
     await online;
     if (generation === checkNumber) { checking = false; render(); }
   }
-  async function mutate(action, id, expectedBytes) {
+  async function mutate(action, id, expectedBytes, expectedManifestSha256) {
     if (!supported || pending || checking) return;
     pending = action;
     operationError = '';
@@ -312,7 +317,7 @@
       // Persistent storage is a best-effort permission request, not a
       // promise. It is made only following explicit download consent.
       if (action === 'save' && navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-      const result = await request(action, id, expectedBytes);
+      const result = await request(action, id, expectedBytes, expectedManifestSha256);
       if (result.status) setSnapshot(result.status);
       if (!result.ok) operationError = result.error || 'Offline operation failed.';
       else if (result.status) connectionError = '';
@@ -339,7 +344,7 @@
     const focused = document.activeElement;
     if (!dialog.open && (!focused || focused === document.body || dialog.contains(focused))) button.focus();
   });
-  $('offline-save').addEventListener('click', () => { const target = targetRelease(); if (target && latest?.id === target && Number.isSafeInteger(latest.bytes)) mutate('save', target, latest.bytes); });
+  $('offline-save').addEventListener('click', () => { const target = targetRelease(); if (target && latest?.id === target && Number.isSafeInteger(latest.bytes)) mutate('save', target, latest.bytes, latest.manifestSha256); });
   $('offline-cancel').addEventListener('click', cancel);
   $('offline-check').addEventListener('click', () => { operationError = ''; refresh(true); });
   $('offline-verify').addEventListener('click', () => { operationError = ''; refresh(false); });
