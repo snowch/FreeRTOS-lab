@@ -1055,3 +1055,109 @@ callback deadline/physical latency or guaranteed count under arbitrary
 overload. Timer command acceptance is not execution. All statements
 remain local qualification pending integrated exact chapter, CI, whole
 course Offline and publicly verified deployment.
+
+## Chapter 14 bounded liveness and overload qualification (#32)
+
+Independent probes in `tests/runtime-probes/ch14/` execute the unchanged
+pinned V11.2.0 kernel (`0adc196d4bd52a2d91102b525b0aafc1e14a2386`)
+on the existing default single-core RV32 preemptive/time-slicing profile.
+No new runtime or board configuration is introduced. This is a finite
+experiment, not a proof of liveness for arbitrary scheduling or a physical
+Pico 2 timing guarantee. The probes are independent complete C applications,
+not the published lesson sources.
+
+Pinned semantics: ordinary
+[semaphore/mutex take](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1655-L1867),
+[single-kernel inheritance/disinherit implementation](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L6639-L6826),
+and [length-one overwrite contract](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/queue.h#L519-L597).
+Only two distinct ordinary mutexes, checked same-owner releases and finite
+waits are exercised; no recursive/repeated take, wrong-owner give,
+permanent deadlock or general nested-priority-inheritance algorithm is
+demonstrated. The first-lock holding delay is diagnostic.
+
+With the actual generated asset manifest SHA-256
+`c0bff735876164294ff93b78ede9c53968b4bfa4100e24d2ed2bfdc73efde94e`,
+the standalone probe runner passed **16 actual browser executions**, each
+with a distinct ELF hash, 98,058–181,032 emulator steps, below the
+1,000,000-step bound, actual stdout/checkpoints and exact submitted source,
+config, manifest, build identity and linked-object list:
+
+- Opposite first-lock order produces actual overlapping first holds and
+  second requests. A requests R2 at 2 with wait 3, B requests R1 at 2
+  with wait 5; A fails at 5, releases its R1, B succeeds at 5 and gives
+  both. With B's wait 2, B fails at 4 and returns R2, A succeeds at 4.
+  With a common R1-before-R2 order, B requests R1 at 1 without holding
+  anything, A takes R2 at 2 and releases both, B obtains R1/R2 and both
+  complete. Both mutexes end available in every case. Observer's two
+  Blocked samples at tick 3 require the acquisition brackets to explain
+  the cycle; parked tasks can also be Blocked after a successful run.
+  Equal second budgets 2/2 and 4/4 both yield A's timeout and B's success
+  at tick 4 or 6 respectively in this specific fixed profile; raw record
+  order establishes this boundary case, not a universal same-tick rule.
+- In the bounded tight zero-wait retry, High remains eligible and sees no
+  signal, ends at tick 6, and Low first runs and gives at 6. The final
+  signal count is 1. The count of unsuccessful attempts is an observed
+  compiler/application-specific count, not a CPU-demand prediction.
+  Actual delayed retry at gap 1 permits Low to give at 2 and High obtains
+  at 3; gap 2 obtains at 4. A single positive wait obtains at 2.
+  Successful modes consume the token with final count 0. This finite
+  capture shows a missed opportunity for Low, not indefinite starvation
+  or a guarantee of progress after timeout.
+- On a real length-one queue, zero-wait drop-newest at producer gap 1
+  accepts 1,2,5 and rejects 3,4; consumer receives 1,2,5. Overwrite accepts
+  all five calls yet consumer receives 1,4,5. Gap 2 yields drop 1,2,3,5
+  (4 rejected) vs overwrite 1,2,4,5 (all accepted). At aligned gap 3,
+  producer runs before consumer at each equal-tick service boundary in
+  this fixture; both policies deliver all five. Actual full payloads
+  remain copied despite modifying the sender's original buffer; zero-wait
+  failures do not supply data. The finite known five offers allow leading,
+  internal and trailing gap checks. A live unknown-length stream cannot
+  generally detect trailing omissions, and an accepted overwrite is not
+  an observation of which prior item was replaced. Absolute snapshots
+  permit resynchronization; do not apply a missing delta or silently
+  replace must-deliver commands.
+
+Reproduce using built actual assets (not synthesized results):
+
+```sh
+bash tools/prepare-browser-runtime.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+# separate terminal, optional PLAYWRIGHT_EXECUTABLE for local Chromium
+PROBE_BOARD_EVIDENCE=/tmp/ch14-board node tests/runtime-probes/ch14/run.mjs http://127.0.0.1:8000/
+tests/native/run.sh
+```
+
+Every actual probe separately compiles the exact edited C to an RP2350
+RISC-V ELF/UF2 using the existing fixed qualified board build assets.
+All 16 distinct UF2 files were independently checked against the exact
+ELF load segments, pinned native picotool conversion and negative
+corruption probes. For each exported evidence directory, use
+`tests/firmware/verify_rv32.py firmware.elf firmware.uf2 actual
+--source lesson.c --expected-source-hash <sha256> --prefix <pinned
+RISC-V tools prefix> --picotool <pinned picotool>`. Independently
+compiled native SDK GCC RISC-V and Arm secure baseline/edited probe
+applications also passed (six variants each, twelve builds); the six
+native RISC-V ELFs independently matched native UF2 conversion. The
+native Arm source-project build uses `tools/build-pico2-lesson.sh`;
+the independent RISC-V SDK build uses `firmware/pico2/browser-rv32`
+with the same pinned SDK, kernel, community port, toolchain and exact
+`LAB_SOURCE` CMake input. Board configuration and timing differ; no
+physical execution/USB/Android or measured rate claim is established by
+these artifacts.
+
+The independent native POSIX suite adds eight actual kernel cases,
+checking finite two-lock rollback both directions, common order,
+bounded retry/yield/direct wait, binary token conservation, and
+length-one drop/overwrite on copied complete records with observed
+sender-buffer mutation and coordinated bursts. Test-local lock-free
+C11 atomics are host reference bookkeeping only. The full native
+suite, prior teaching models and watchdog test passed. Host tick values
+are not asserted equal to browser or hardware times.
+
+A draft probe using `id && LOCK_ORDER == 0` with the constant-false
+right branch reproduced the known TinyCC constant-fold short-circuit
+code-generation trap. The equivalent nested conditions in the
+published probe pass all variants; no compiler patch or general ban
+on logical conjunction is asserted. All Chapter 14 evidence here is
+local qualification pending independently reviewed exact authored
+lesson integration, Offline regression, CI and public verification.

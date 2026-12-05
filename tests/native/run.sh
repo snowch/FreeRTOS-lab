@@ -115,6 +115,21 @@ for case in 2 3 4; do
   done
 done
 
+# Bounded distinct-mutex recovery, finite retry and length-one snapshot
+# copy/overwrite on the independent native POSIX kernel. Validate actual
+# outcomes and phase ordering without assuming browser numerical ticks.
+for edit in 0 1 2; do
+  compile liveness-overload liveness-overload -DCASE=0 -DEDIT="$edit"
+  a=$((edit!=0)); b=$((edit!=2))
+  run_bounded 10s "$build/liveness-overload" | grep -Fx "PASS: native lock order edit=$edit; completed=$a/$b; checked same-owner rollback and both mutexes restored"
+  compile liveness-overload liveness-overload -DCASE=1 -DEDIT="$edit"
+  run_bounded 10s "$build/liveness-overload" | grep -Fx "PASS: native finite retry mode=$edit; producer before high completion=$((edit!=0)); final signal=$((edit==0))"
+done
+for edit in 0 1; do
+  compile liveness-overload liveness-overload -DCASE=2 -DEDIT="$edit"
+  run_bounded 10s "$build/liveness-overload" | grep -Fx "PASS: native length-one policy=$edit; accepted=$((3+2*edit)); copied received=1,$((2+2*edit)),5; missing=2"
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"
