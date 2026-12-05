@@ -142,10 +142,11 @@ static void reporter(void *parameter)
                r->call, r->returned, r->accepted ? "accepted" : "failed");
         printf("Timer %u callbacks: %u; active at final sample: %u\n",
                i + 1, counts[i], final[i]);
-        complete = complete && r->accepted;
+        complete = complete && r->accepted && counts[i] > 0 &&
+                   (timers[i].auto_reload || counts[i] == 1);
     }
     printf("Capture ended at tick %u\n", horizon);
-    if (!complete) puts("Capture incomplete: command failure, context mismatch or log overflow.");
+    if (!complete) puts("Capture incomplete: command, callback, context or log evidence did not match.");
     configASSERT(complete);
     lab_event(100, accepted, callback_count, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
