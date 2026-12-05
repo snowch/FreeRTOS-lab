@@ -305,6 +305,8 @@ function detailList(data, localSourceHash) {
 }
 
 function render(data, source, scenario, localSourceHash) {
+  const item = starters[scenario];
+  const model = item.mode === 'concept-model';
   ui.result.replaceChildren();
   const rows = Array.isArray(data.events) ? data.events.filter(row =>
     Array.isArray(row) && row.length === 4 && row.every(value => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff)
@@ -314,7 +316,7 @@ function render(data, source, scenario, localSourceHash) {
   if (typeof data.error === 'string') {
     description = 'The worker reported a build or runtime failure. No successful result is available: ' + data.error;
   } else if (data.status === 1) {
-    description = 'The application emitted its completion marker.';
+    description = model ? 'The original C model emitted its completion marker.' : 'The application emitted its completion marker.';
   } else if (data.status === 0) {
     description = 'The emulation step limit was reached. This is a partial trace, not application completion.';
   } else if (data.truncated) {
@@ -337,9 +339,7 @@ function render(data, source, scenario, localSourceHash) {
     if (irq) ui.result.append(element('p', 'Timer-hook checkpoint at tick ' + irq[2] + ' (mcause ' + hex(irq[3]) + ').'));
     if (woken) ui.result.append(element('p', 'Recorded higher-priority-task-woken flag: ' + woken[2] + '.'));
   }
-  const item = starters[scenario];
   const schema = item.events;
-  const model = item.mode === 'concept-model';
   const trace = CourseObservations.traceContext(rows, item);
   const end = rows.findLast?.(row => row[0] === 100) || [...rows].reverse().find(row => row[0] === 100);
   if (schema === 'experiment' && data.status === 1 && end) {

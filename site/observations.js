@@ -99,9 +99,9 @@
       case 40: return ['Application task-handle mapping', 'Not logged', lifeLabel(life, id) + ' → ' + tagName(item, a)];
       case 41: return ['Kernel delete hook', time + a, lifeLabel(life, id) + ' · priority ' + b];
       case 42: return ['Kernel create hook', time + a, lifeLabel(life, id) + ' · priority ' + b];
-      case 50: return [waiting ? 'Wait start checkpoint' : 'Conversion start checkpoint', time + a, tagName(item, id) + ' · requested wait ' + b + ' ' + units];
+      case 50: return [waiting ? 'Wait start checkpoint' : 'Conversion start checkpoint', time + a, tagName(item, id) + (waiting ? ' · configured wait ' : ' · configured conversion/work duration ') + b + ' ' + units];
       case 51: return [waiting ? 'Wait completion checkpoint' : 'Conversion completion checkpoint', time + a, tagName(item, id)];
-      case 52: return ['Synthetic button pending', time + a, tagName(item, id) + ' · modeled input, not an interrupt'];
+      case 52: return ['Synthetic button pending', time + a, tagName(item, id) + (model ? ' · synthetic model input, not an interrupt' : ' · synthetic input, not a separate button/peripheral IRQ')];
       case 53: return ['Button observation checkpoint', time + a, tagName(item, id)];
       case 54: return ['Model dispatch / poll', time + a, tagName(item, id) + ' · modeled duration ' + b + ' slots'];
       case 55: return ['Model state transition', time + a, tagName(item, id) + ' → ' + (b === 1 ? 'WAITING' : b === 2 ? 'DONE' : 'State ' + b)];
@@ -286,7 +286,7 @@
     const delay = input ? observed.row[2] - pending.row[2] : null;
     const waitTicks = conversion ? completion.row[2] - start.row[2] : null;
     const status = rows.filter(row => row[0] === 21 && tick(row[2]));
-    const statusBeforeCompletion = conversion ? status.filter(row => row[2] < completion.row[2]).length : null;
+    const statusBeforeCompletion = conversion ? rows.slice(0, completion.index).filter(row => row[0] === 21 && tick(row[2]) && row[2] < completion.row[2]).length : null;
     let consistent = horizon !== null && rows.at(-1)[1] === 1 && conversion;
     if (waiting) consistent = consistent && status.every(row => row[2] <= horizon);
     else consistent = consistent && input && rows.at(-1)[2] === delay;
