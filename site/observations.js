@@ -1086,14 +1086,16 @@
     const setup=observeOne(entries,93,0),work=observeOne(entries,94,0);
     const observed=entries.filter(e=>e.row[0]===91||e.row[0]===92);
     let valid=horizon!==null&&!trace.inconsistent&&setup&&work&&entries.length===10&&
-      [0,1].includes(setup.row[3])&&setup.index<work.index&&work.index<(observed[0]?.index??-1)&&
+      setup.row[2]<=1000&&[0,1].includes(setup.row[3])&&work.row[2]>=10&&work.row[2]<=6000&&work.row[3]>=1&&work.row[3]<=4&&
+      setup.index<work.index&&work.index<(observed[0]?.index??-1)&&
       marker[1]===2&&[1,2].every(tag=>{
         const group=observed.filter(e=>e.row[1]===tag);
         return knownTag(item,trace,tag)&&group.length===4&&group[0].row[0]===91&&group[0].row[3]===1&&
           group[1].row[0]===92&&group[1].row[2]===1&&group[2].row[0]===92&&group[2].row[2]===2&&
           group[3].row[0]===91&&group[3].row[3]===2&&group[0].row[2]<=group[3].row[2]&&group[3].row[2]<=horizon&&
           group[2].row[3]===((group[1].row[3]+1)>>>0)&&
-          (setup.row[3]===0||!observed.some(e=>e.row[1]!==tag&&e.index>group[1].index&&e.index<group[2].index&&e.row[0]===92));
+          (setup.row[3]===0||(!observed.some(e=>e.row[1]!==tag&&e.index>group[1].index&&e.index<group[2].index&&e.row[0]===92)&&
+            !rows.some((row,index)=>row[0]===1&&index>group[1].index&&index<group[2].index&&trace.contexts[index]?.tag!==tag)));
       });
     let final=marker?.[2];
     if (valid) {
@@ -1140,12 +1142,15 @@
     const [before,entered,finished,returned]=low, high=highs[0];
     const mode=setup?.row[3];
     let valid=horizon!==null&&!trace.inconsistent&&setup&&params&&entries.length===7&&marker[1]===2&&
-      Object.hasOwn(PROTECTION_MODES,mode)&&[1,2].every(tag=>knownTag(item,trace,tag))&&low.length===4&&highs.length===1&&
+      Object.hasOwn(PROTECTION_MODES,mode)&&setup.row[2]>=10&&setup.row[2]<=6000&&params.row[2]>=1&&params.row[2]<=4&&params.row[3]===20&&horizon>=params.row[3]&&
+      [1,2].every(tag=>knownTag(item,trace,tag))&&low.length===4&&highs.length===1&&
       before.row[0]===91&&before.row[3]===1&&entered.row[0]===92&&entered.row[2]===1&&finished.row[0]===92&&finished.row[2]===2&&returned.row[0]===91&&returned.row[3]===2&&
       high.row[0]===91&&high.row[3]===3&&setup.index<params.index&&params.index<observed[0].index&&
-      before.row[2]<=returned.row[2]&&returned.row[2]<=horizon&&high.row[2]<=horizon&&entered.row[3]<=finished.row[3];
+      before.row[2]<=returned.row[2]&&returned.row[2]<=horizon&&high.row[2]<=horizon&&entered.row[3]<=finished.row[3]&&finished.row[3]<10000;
     const delta=valid?finished.row[3]-entered.row[3]:null;
-    if (valid&&(delta!==marker[2]||(mode===1&&delta!==0)||(mode!==2&&high.index>entered.index&&high.index<finished.index))) valid=false;
+    if (valid&&(delta!==marker[2]||(mode===1&&delta!==0)||(mode!==2&&(
+      high.index>entered.index&&high.index<finished.index||
+      rows.some((row,index)=>row[0]===1&&index>entered.index&&index<finished.index&&trace.contexts[index]?.tag!==1))))) valid=false;
     const section=summarySection(container,'protection-summary','Observed protection-region checkpoints','Hook-count values are sampled inside the region without reading kernel ticks there. A zero delta alone does not prove a timer opportunity occurred. A reschedule may happen before the suspend/critical API returns; no exact mask duration or physical latency is inferred.',horizon,valid,{mode,hookDelta:valid?delta:null});
     if (valid) {
       metrics(section,[['Region choice',PROTECTION_MODES[mode]],['Hook count just inside entry',entered.row[3]],['Hook count before exit',finished.row[3]],['Observed hook-count change',delta]]);
@@ -1175,7 +1180,7 @@
     if (valid) {
       for (const tag of [1,2]) {
         const plan=observeOne(setup,110,tag),actual=observeOne(subtotals,96,tag),group=items.filter(op=>Math.floor(op.id/10)===tag).sort((a,b)=>a.call.index-b.call.index);
-        if (!group.length||plan.row[2]!==group.length||actual.row[2]!==group.length||plan.index>=group[0].call.index||
+        if (!group.length||plan.row[2]<1||plan.row[2]>3||plan.row[3]<1||plan.row[3]>100||plan.row[2]!==group.length||actual.row[2]!==group.length||plan.index>=group[0].call.index||
             actual.index<=group.at(-1).returned.index||!group.every((op,i)=>op.id%10===i+1&&op.call.row[3]===plan.row[3]&&
               (!i||group[i-1].returned.index<op.call.index&&group[i-1].received.index<op.received.index))||
             actual.row[3]!==group.reduce((sum,op)=>(sum+op.received.row[3])>>>0,0)) valid=false;
