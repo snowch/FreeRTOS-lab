@@ -1217,7 +1217,7 @@
     const binary=item.scenario.endsWith('-binary-semaphore-signal'),mutex=item.scenario.endsWith('-mutex-ownership-and-timeout');
     const maximum=capacity?.row[3],first=samples[0],last=samples.at(-1);
     let valid=horizon!==null&&!trace.inconsistent&&capacity&&entries.filter(e=>e.row[0]===87).length===1&&maximum>0&&
-      (!(binary||mutex)||maximum===1)&&capacity.row[2]<=horizon&&samples.length>=2&&
+      ((binary||mutex)?maximum===1:maximum>=2&&maximum<=3)&&capacity.row[2]<=horizon&&horizon-capacity.row[2]>=10&&samples.length>=2&&
       samples.every(e=>e.row[1]===0&&e.row[2]<=horizon&&e.row[3]<=maximum&&e.index>capacity.index)&&
       ops.length===marker[1]&&ops.length>0&&ops.every(op=>{
         const {group,call,returned,sample}=op;
@@ -1242,7 +1242,8 @@
       const participants=mutex||binary?[1,2]:[1,2,3];
       if(tags.length!==participants.length||!participants.every(tag=>tags.includes(tag)))valid=false;
       if(binary&&(ops.length!==6||ops.filter(op=>op.tag===1&&op.operation===2).length!==3||
-          ops.filter(op=>op.tag===2&&op.operation===1).length!==3))valid=false;
+          ops.filter(op=>op.tag===2&&op.operation===1).length!==3||
+          !ops.every(op=>op.tag!==1||(op.ordinal===1?op.wait===4:op.ordinal===2?op.wait===0:op.wait>=1&&op.wait<=2))))valid=false;
     }
     if (valid) for(const tag of tags) {
       const group=ops.filter(op=>op.tag===tag);
@@ -1252,7 +1253,8 @@
       if (!binary&&(group[0].operation!==2||group.length!==(group[0].returned.row[3]===1?2:1)||
           (group.length===2&&(group[1].operation!==1||group[1].returned.row[3]!==1)))) valid=false;
     }
-    if (valid&&!binary&&last.row[3]!==maximum) valid=false;
+    if (valid&&!binary&&(last.row[3]!==maximum||!ops.every(op=>op.operation!==2||
+        (mutex&&op.tag===1?op.wait===0&&op.returned.row[3]===1:op.wait>=1&&op.wait<=5)))) valid=false;
     if (valid&&mutex) {
       // The application logs record values under its own successful take.
       // Validate paired observations and transfer ordering; do not claim
@@ -1265,7 +1267,9 @@
         const give=gives.find(op=>op.tag===take.tag),before=observeOne(recordSamples,95,take.id),after=give&&observeOne(recordSamples,95,give.id);
         if(!give||!before||!after||take.sample.index>=before.index||before.index>=after.index||after.index>=give.call.index||
            (previousGive&&previousGive.call.index>=take.returned.index)||
-           (previousValues&&(before.row[2]!==previousValues.row[2]||before.row[3]!==previousValues.row[3]))){valid=false;break;}
+           (!previousValues&&before.row[2]!==0)||
+           (previousValues&&(before.row[2]!==previousValues.row[2]||before.row[3]!==previousValues.row[3]))||
+           after.row[2]-before.row[2]<1||after.row[2]-before.row[2]>8){valid=false;break;}
         previousGive=give;previousValues=after;
       }
       if(!previousValues||!final||final.row[2]!==previousValues.row[2]||final.row[3]!==previousValues.row[3])valid=false;
