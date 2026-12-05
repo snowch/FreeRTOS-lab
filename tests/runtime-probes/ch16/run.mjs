@@ -11,6 +11,12 @@ import {chromium} from 'playwright';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8000/');
 if(!base.pathname.endsWith('/'))base.pathname+='/';
 const evidence=process.env.PROBE_SOURCE_EVIDENCE;
+// Historical prequalification did not yet have Chapter 16 lesson routes.
+// Reproduce it only by explicit option; current candidates must expose the
+// correct canonical routes rather than silently falling back.
+const historical=process.argv[3]==='--historical-baseline';
+if(process.argv.length>4||(process.argv[3]&&!historical))
+    throw Error('usage: node run.mjs STAGE_URL [--historical-baseline]');
 const work=await mkdtemp(join(tmpdir(),'ch16-reference-'));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const edit=(source,edits)=>Object.entries(edits).reduce((s,[name,value])=>{
@@ -23,6 +29,7 @@ const fixtures={
         ['period-transfer',{HIGH_PERIOD:6}],['overload',{HIGH_DEMAND:3,LOW_DEMAND:5}],
         ['due-unfinished',{HORIZON:7}],['right-censored',{HORIZON:6}],
         ['high-saturates',{HIGH_PERIOD:2,HIGH_DEMAND:2,HIGH_DEADLINE:2,HORIZON:12}],
+        ['unseen-unequal-constrained',{HIGH_PERIOD:4,HIGH_DEMAND:2,HIGH_DEADLINE:3,LOW_PERIOD:9,LOW_DEMAND:4,LOW_DEADLINE:8,HORIZON:32}],
         ['invalid-period',{HIGH_PERIOD:0}],['invalid-demand',{HIGH_DEMAND:0}],
         ['invalid-horizon',{HORIZON:61}],['invalid-deadline',{LOW_DEADLINE:0}]
     ]},
@@ -30,6 +37,10 @@ const fixtures={
         ['baseline',{}],['named',{HIGH_JITTER:0}],['no-blocking',{LOW_BLOCKING:0}],['no-own-jitter',{LOW_JITTER:0}],
         ['higher-jitter',{HIGH_JITTER:2}],['early-budget-fail',{LOW_BLOCKING:5,LOW_DEADLINE:4}],
         ['high-budget-fail',{HIGH_DEMAND:4,HIGH_DEADLINE:4}],
+        // The lower recurrence can pass arithmetically despite H violating
+        // its nominal budget and non-overlapping-job premise. Do not
+        // interpret these two per-recurrence results as system certification.
+        ['unseen-overlap-premise',{HIGH_PERIOD:3,HIGH_DEMAND:2,HIGH_DEADLINE:3,HIGH_JITTER:2,LOW_PERIOD:7,LOW_DEMAND:1,LOW_DEADLINE:7,LOW_JITTER:0,LOW_BLOCKING:0}],
         ['invalid-period',{HIGH_PERIOD:0}],['invalid-high-jitter',{HIGH_JITTER:5}],
         ['invalid-own-jitter',{LOW_JITTER:-1}],['invalid-blocking',{LOW_BLOCKING:-1}]
     ]}
@@ -44,14 +55,23 @@ try{
     await page.goto(base.href);
     const resp=await context.request.get(new URL('assets/manifest.json',base).href);assert(resp.ok());
     const bytes=await resp.body(),manifest=JSON.parse(bytes),manifestHash=sha(bytes);
-    const scenarioFor=mode=>mode===actual?'ch1-first-run':'ch2-polling-superloop';
-    assert.deepEqual(manifest.scenarioProfiles[scenarioFor(actual)],[actual]);
-    assert.deepEqual(manifest.scenarioProfiles[scenarioFor(model)],[model]);
-    assert.equal(manifest.pico2.scenarioProfiles[scenarioFor(actual)],'actual');
-    assert.equal(manifest.pico2.scenarioProfiles[scenarioFor(model)],'model');
+    const scenarios=historical?{
+        observed:'ch1-first-run',utilization:'ch2-polling-superloop',jitter:'ch2-polling-superloop',
+    }:{
+        observed:'ch16-observed-response-and-blocking',
+        utilization:'ch16-utilization-and-response-calculator',
+        jitter:'ch16-blocking-and-release-jitter-calculator',
+    };
+    for(const [kind,scenario] of Object.entries(scenarios)){
+        const mode=kind==='observed'?actual:model, boardProfile=mode===actual?'actual':'model';
+        assert.equal(manifest.scenarios[scenario],mode);
+        assert.deepEqual(manifest.scenarioProfiles[scenario],[mode]);
+        assert.equal(manifest.pico2.scenarios[scenario],mode);
+        assert.equal(manifest.pico2.scenarioProfiles[scenario],boardProfile);
+    }
     assert.equal(manifest.kernelRevision,'0adc196d4bd52a2d91102b525b0aafc1e14a2386');
-    async function run(name,source,mode,board=false,invalid=false){
-        const scenario=scenarioFor(mode),token=mode===actual?'actual':'model';
+    async function run(kind,name,source,mode,board=false,invalid=false){
+        const scenario=scenarios[kind],token=mode===actual?'actual':'model';
         const req={protocol:1,runId:1,scenario,mode,profileId:mode,profile:token,source,expectedManifestHash:manifestHash,baseUrl:base.href};
         const r=await page.evaluate(async({url,req,board})=>await new Promise((resolve,reject)=>{
             const w=new Worker(url,{type:'module'}),timer=setTimeout(()=>{w.terminate();reject(Error('timeout'));},60000);
@@ -92,7 +112,7 @@ try{
     const src=await readFile(new URL('observed.c',import.meta.url),'utf8');
     for(const [hold,limit] of [[4,100000],[2,100000],[3,100000],[5,100000],[4,1],[2,1]]){
         const name='hold-'+hold+'-'+limit,source=edit(src,{HOLD_END_TICK:hold,WORK_LIMIT:limit});
-        const r=await run(name,source,actual);
+        const r=await run('observed',name,source,actual);
         const reached=limit===1?0:1,end=hold+reached,due=4;
         const rows=k=>r.events.filter(e=>e[0]===k),idx=e=>r.events.indexOf(e);
         assert.deepEqual(rows(254),[[254,2,1,1]]);
@@ -114,7 +134,7 @@ try{
         if(reached)assert(r.stdout.includes('completion='+end+' response nominal='+(end-1)+' actual='+(end-1)+' miss='+Number(end>due)));
         else {assert(r.stdout.includes('guard exhausted; response incomplete'));assert(!r.stdout.includes('completion='));}
         console.log('ACTUAL',name,r.elfHash,r.stdout.trim().replaceAll('\n',' | '));
-        await run(name,source,actual,true);
+        await run('observed',name,source,actual,true);
     }
     for(const [kind,f] of Object.entries(fixtures)){
         const template=await readFile(new URL(f.file,import.meta.url),'utf8');
@@ -122,7 +142,7 @@ try{
             const values=f.keys.map((k,i)=>edits[k]??f.defaults[i]),name=kind+'-'+key,source=edit(template,edits);
             const host=spawnSync(join(work,'oracle'),[kind,...values.map(String)],{encoding:'utf8'});
             assert.equal(host.status,key.startsWith('invalid')?1:0,host.stderr);
-            const r=await run(name,source,model,false,host.status===1);
+            const r=await run(kind,name,source,model,false,host.status===1);
             assert.equal(r.stdout,host.stdout,name);
             const expect=[];let step=0;
             for(const line of host.stdout.trim().split('\n')){
@@ -144,10 +164,10 @@ try{
             if(host.status===1){assert.equal(r.completionReason,'main-return');assert.equal(r.exitCode,1);}
             else assert.equal(r.completionReason,'capture-terminal');
             console.log('MODEL',name,r.elfHash,r.stdout.trim().split('\n').filter(s=>s.startsWith('U ')||s.startsWith('R-final')||s.startsWith('SUM')||s.startsWith('INVALID')).join(' | '));
-            if(host.status===0)await run(name,source,model,true);
+            if(host.status===0)await run(kind,name,source,model,true);
         }
     }
-    assert.equal(runs,29);assert.equal(boardRuns,21);
+    assert.equal(runs,31);assert.equal(boardRuns,23);
     assert.equal(elfs.size,runs);assert.equal(boardElfs.size,boardRuns);
-    console.log('PASS',runs,'genuine runtime C variants (6 actual, 23 model incl invalid),',boardRuns,'same-source board builds; physical unverified');
+    console.log('PASS',runs,'genuine runtime C variants (6 actual, 25 model incl invalid),',boardRuns,'same-source board builds; physical unverified');
 }finally{await browser.close();await rm(work,{recursive:true,force:true});}

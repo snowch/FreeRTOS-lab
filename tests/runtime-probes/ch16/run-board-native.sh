@@ -24,7 +24,7 @@ PY
 picotool="$tools/picotool/picotool/picotool"
 rp="$tools/riscv/bin/riscv32-pico-elf-"
 ap="$arm/bin/arm-none-eabi-"
-[[ "$(find "$evidence/board" -mindepth 1 -maxdepth 1 -type d | wc -l)" == 21 ]]
+[[ "$(find "$evidence/board" -mindepth 1 -maxdepth 1 -type d | wc -l)" == 23 ]]
 for d in "$evidence"/board/*; do
   name="$(basename "$d")"
   token="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["profile"])' "$d/receipt.json")"
@@ -59,4 +59,4 @@ for d in "$evidence"/board/*; do
     fi
   done
 done
-echo "PASS 21 independent browser + 42 native Arm/RISC-V board build checks; physical unverified"
+echo "PASS 23 independent browser + 46 native Arm/RISC-V board build checks; physical unverified"

@@ -4,8 +4,12 @@ Private independent fixture against the unchanged #39/Ch15 candidate
 stage at source commit `57d6e08815904d8d48bdc5383ed9b4a1103a232e`,
 pinned FreeRTOS V11.2.0 kernel
 `0adc196d4bd52a2d91102b525b0aafc1e14a2386`. This is supporting
-qualification for #40, not authored chapter content, a public release,
-or physical measurements. No new execution profile, kernel flags,
+qualification for #40, not authored chapter content, its public acceptance,
+or physical measurements. An independent rerun against Ch15 final
+reviewed stage `4aca70142a65965f38ce5cf134e2197fbfec6629` (immutable
+release `614e99a6941d0dc953037ed231196576d2ffe5ff73bffe966baeeb9a03ae21f2`)
+used the identical runtime manifest SHA256
+`e2a37a4748b3e23fdb751b1cb11062cb3888aba79d39d5483158132dda6715fc`. No new execution profile, kernel flags,
 board mapping, linker/compiler, emulator or production route.
 
 The actual probe selects the existing default `freertos-browser`
@@ -14,7 +18,11 @@ The separate C models select the existing `concept-model` profile only
 (no kernel objects or task hooks). Qualification uses already authorized
 canonical actual/model scenarios in the generated artifact, passing
 independently edited C as learners can do. It does not modify or spoof
-their manifests. Board builds use their existing distinct actual/model
+their manifests. The integrated probe defaults to the three new canonical
+Chapter 16 scenarios and checks each exact mode, only allowed browser
+profile and board profile. The explicit `--historical-baseline` option
+reproduces prequalification on the pre-Ch16 stage; missing new routes
+otherwise fail closed, without a silent fallback. Board builds use their existing distinct actual/model
 tokens, actual port repair and wait-for-USB-CDC-DTR startup. No board
 executed or flashed.
 
@@ -48,7 +56,8 @@ status and kernel selection records verified):
 
 High sampled Blocked in all cases at offset2. Low base priority 1 and
 effective 3 are actual bounded samples, not a claim about its entire
-continuous schedule or mutex owner state. In all six captures the
+continuous schedule or mutex owner state. These are separate API samples,
+not a simultaneous atomic snapshot. In all six captures the
 actual call/return statuses are successful. Low's Give **call** is at
 the planned hold end, but actual return occurs after High's selected
 work/checkpoint and park (5, 3, 4, 6 for completed variants; same hold
@@ -100,6 +109,7 @@ oracle.
 |Starter horizon7|34/35|4,6,8|fails D7|3 / 2 / 0 / 1 / 0 / 0|
 |Starter horizon6|34/35|4,6,8|fails D7|3 / 1 / 0 / 0 / 2 / 0|
 |H T2 C2 D2, horizon12|22/14|4,8|fails D7|8 / 6 / 0 / 1 / 1 / 0|
+|H(4,2,3), L(9,4,8), horizon32 (independent unseen)|34/36|4,6,8,8|passes D8|12 / 11 / 0 / 0 / 1 / 1|
 
 The recurrence stops at the first exceedance, or at stable within
 deadline; failed analysis is not a measured response. Starter first
@@ -126,7 +136,11 @@ overheads/carry-in outside interference allowance. Use
 `ceil((R+J_H)/T_H)` higher-priority arrival bound; R starts at C+B,
 final comparison is R+own J <= D. A computed failure to certify does not
 imply every realized release pattern misses. Model does not simulate
-a physical resource holder or real queue.
+a physical resource holder or real queue. Both task requirements must
+pass and the stated assumptions must hold to certify the two-task
+workload; if H fails its nominal requirement, a passing L recurrence
+may only establish the arithmetic of that recurrence, not a guarantee
+for the workload.
 
 | Input change | L candidates | Low nominal allowance / due | Conditional result |
 |---|---|---|---|
@@ -138,6 +152,12 @@ a physical resource holder or real queue.
 |L B5 D4|7 (initial allowance)|8 / 4|fails before recurrence|
 
 Unseen H C4 D4 J1: H's nominal allowance5>4 fails, independent of L.
+The independent additional valid-input edge H(T3,C2,D3,J2),
+L(T7,C1,D7,J0,B0) gives H allowance4>3 (failed) and L recurrence
+1,3,5,7,7 (arithmetic equality at 7). Since H C+J exceeds T here,
+non-overlapping same-task jobs are not guaranteed. The lower result
+**does not certify the workload**; production lesson output and tests
+must preserve that distinction.
 Invalid period, excessive high jitter, negative own jitter/blocking
 return diagnostic without a successful result. Actual invalid receiver
 status2/error8 is the existing emulator's real nonzero main-return
@@ -157,16 +177,23 @@ large archive duplication is required.
 python3 -m http.server 8397 --bind 127.0.0.1 --directory GENERATED_STAGE
 # In the checkout, in another shell:
 PROBE_SOURCE_EVIDENCE=/tmp/ch16-receipts node tests/runtime-probes/ch16/run.mjs http://127.0.0.1:8397/
+# Historical prequalification only: append --historical-baseline to the above.
 bash tests/runtime-probes/ch16/run-native.sh VERIFIED_KERNEL_CHECKOUT
 bash tests/runtime-probes/ch16/run-board-native.sh /tmp/ch16-receipts VERIFIED_BOARD_CACHE PREPARED_ARM_TOOLCHAIN PREPARED_RV32_TOOLS /tmp/ch16-native-board
 ```
 
 The runtime probe compiles a separately original host oracle, then
-checks 29 real browser C variants (6 actual, 23 model including eight
-invalid), 29 distinct ELFs and 21 distinct same-source browser board
+checks 31 real browser C variants (6 actual, 25 model including eight
+invalid), 31 distinct ELFs and 23 distinct same-source browser board
 ELFs/UF2s, actual profile/source/manifest/config/build identities.
+Original prequalification checked 29 variants, 21 same-source browser
+board builds and 42 native Arm/RISC-V SDK builds. Independent exact
+Ch15-stage rerun reproduced all original observations plus the two
+unseen valid cases above, including all 23 independent browser-built
+ELF/UF2 checks with pinned picotool, and six actual host kernel cases.
 The board verifier uses exact captured sources, target-specific
-native SDK builds and independent binary/UF2/port/console checks.
+native SDK builds (46 on the extended matrix) and independent
+binary/UF2/port/console checks; these do not execute the binaries.
 No stage mutation or external learner resource. Stop the local server
 after the tests.
 

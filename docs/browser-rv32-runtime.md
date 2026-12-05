@@ -1214,3 +1214,30 @@ safe calibrated stack watermarks. Numeric stack high-water readings can
 differ across compilers; they are scanned unused words, not exact
 current free bytes or proven worst-case headroom. Physical board memory
 and stack behavior are not implied by emulated execution.
+
+### Chapter 16 timing-analysis feasibility (#40)
+
+Chapter 16 adds no new kernel, profile, runtime object, or board
+configuration. The actual ordinary mutex/finite delay fixture uses
+only the existing default `freertos-browser` emulator profile. Actual
+API call/return brackets, sampled base/effective priority and task
+selection/state evidence distinguish planned release, observed release,
+lock blocking, and nominal versus actual response. The cap on the
+synthetic elapsed-tick loop is independent of its time target; an
+exhausted cap is an incomplete observation, not a completed response.
+No iteration count or elapsed tick window establishes C or WCET.
+
+The other two programs are kernel-free bounded C models using exact
+integer arithmetic and logical service units. The first separates
+utilization, fixed-priority response-time analysis and a finite FIFO
+job schedule; late completion, overdue unfinished and right-censored
+jobs are distinct outcomes. The second separates blocking allowance,
+higher-priority jitter and nominal deadline comparison. A per-task
+arithmetic result outside the assumed workload premises does not
+certify the system, and a failed conservative test is not necessarily
+a witnessed miss. See [independent prequalification evidence and
+reproduction](architecture/ch16-timing-prequalification.md). Actual
+native POSIX kernel order/API checks and independent board ELF/UF2
+build verification are separate evidence domains. The authored
+Chapter 16 public qualification remains subject to exact-head review,
+CI and deployed verification.
