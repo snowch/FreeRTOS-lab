@@ -29,7 +29,7 @@ async function ready(page,base,path,{offline=false}={}){
     assert(response?.ok());if(offline)assert(response.fromServiceWorker());
     await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');return page.locator('#code').inputValue();
 }
-async function openImport(page){await editorTools(page);await openDisclosure(page,'source-import');assert(await page.locator('#source-import-file').isVisible());}
+async function openImport(page){await editorTools(page);await openDisclosure(page,'source-import');assert(await page.getByLabel('Choose local C file').isVisible());assert(await page.locator('#source-import-file').isVisible());}
 async function pick(page,bytes,name='main.c'){
     await page.locator('#source-import-file').setInputFiles({name,mimeType:'text/x-c',buffer:Buffer.from(bytes)});
 }
@@ -38,8 +38,9 @@ async function preview(page,text){
     assert.equal(await page.locator('#source-import-preview').textContent(),text);
     assert(await page.locator('#source-import-apply').isEnabled());
 }
-async function apply(page,text){
-    await page.locator('#source-import-apply').click();assert.equal(await page.locator('#code').inputValue(),text);
+async function apply(page,text,{keyboard=false}={}){
+    if(keyboard){await page.locator('#source-import-apply').focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>document.activeElement.id),'source-import-file');}
+    else await page.locator('#source-import-apply').click();assert.equal(await page.locator('#code').inputValue(),text);
     assert(!await page.locator('#source-import-review').isVisible());
     assert.equal(await page.evaluate(()=>window.output),null,'Import is a normal source edit, not Run');
     await assertConsoleCleared(page);
@@ -179,14 +180,14 @@ export async function runSourceImportTests(browser,base){
         // A normal cancelled picker never erases the current draft/result.
         await page.locator('#source-import-file').setInputFiles([]);assert.deepEqual(await snapshot(page),before);
         for(const [name,value,reason] of [
-            ['bad.zip',Buffer.from(edited),/\.c|C file/i],['empty.c',Buffer.alloc(0),/empty|1.*65536|size/i],
+            ['bad.zip',Buffer.from(edited),/\.c|C file/i],['empty.c',Buffer.alloc(0),/empty|1.*65,?536|size/i],
             ['whitespace.c',Buffer.from(' \r\n\t'),/empty|blank|whitespace|no source text/i],
             ['invalid-utf8.c',Buffer.from([0x63,0xc0,0x80,0x0a]),/UTF-8|encoding/i],
             ['binary.c',Buffer.from([0x63,0,0x0a]),/binary|control|NUL/i],
             ['control.c',Buffer.from([0x63,0x01,0x0a]),/binary|control/i],
             ['too-large.c',Buffer.alloc(65537,0x61),/65,?536|size|large/i],
         ]){
-            await pick(page,value,name);await page.waitForFunction(reason=>new RegExp(reason,'i').test(document.querySelector('#source-import-status').textContent),reason.source);
+            await pick(page,value,name);await page.waitForFunction(reason=>new RegExp(reason,'i').test(document.querySelector('#source-import-status').textContent),reason.source).catch(async error=>{throw Error(name+': '+await page.locator('#source-import-status').textContent(),{cause:error});});
             assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before,name+' rejected without changing state');
         }
         // Exact raw byte limit before decoding, including BOM. Observe an
@@ -205,10 +206,14 @@ export async function runSourceImportTests(browser,base){
         try{
             for(const name of ['unreadable.c','short.c']){await pick(page,bytes,name);await page.waitForFunction(()=>/read|size|length|file/i.test(document.querySelector('#source-import-status').textContent)&&!/Reading/i.test(document.querySelector('#source-import-status').textContent));assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before);}
         }finally{await page.evaluate(()=>window.__qaRestoreRead());}
+        const inert=edited+'\n/* <img src="https://example.invalid/local-file" onerror="window.__qaFileHtml=true"> */\n';
+        await pick(page,Buffer.from(inert),'inert-<b>.c');await preview(page,inert);assert.equal(await page.locator('#source-import-preview img').count(),0);assert.equal(await page.evaluate(()=>window.__qaFileHtml),undefined);await cancel(page);
+        // One initial BOM is normalized, not arbitrary U+FEFF characters.
+        await pick(page,Buffer.concat([Buffer.from([0xef,0xbb,0xbf,0xef,0xbb,0xbf]),Buffer.from(edited)]),'double-bom.c');await preview(page,'\ufeff'+edited);await cancel(page);
         await pick(page,mixedEncoding(original),'same.c');await page.waitForFunction(()=>/same|identical|already/i.test(document.querySelector('#source-import-status').textContent));
         assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before);
         // Explicit Replace only; old artifacts and Console must be gone.
-        await pick(page,bytes,'lesson-é.C');await preview(page,edited);await apply(page,edited);
+        await pick(page,bytes,'lesson-é.C');await preview(page,edited);await apply(page,edited,{keyboard:true});
         assert.equal(workers.length,workerCount);assert(await page.locator('#restore-draft').isVisible());assert(await page.locator('#run').isEnabled());
         const imported=await run(page,edited,manifest,hash);assert.deepEqual(imported.events.filter(e=>e[0]===20),[0,4,8,12].map((t,i)=>[20,i+1,t,263+i]));assert.match(imported.stdout,/Sensor reading 1: tick 0, value 263/);assert.notEqual(imported.elfHash,initial.elfHash);
         await setup(page,manifest);assert.equal(sha(await rebuildDisplayed(page,base,manifest,edited)),imported.elfHash);
@@ -221,11 +226,14 @@ export async function runSourceImportTests(browser,base){
         // A pending local read cannot overwrite a later editor edit; a
         // newer choice wins over a delayed older File.arrayBuffer.
         await openImport(page);
-        let read=await holdRead(page,'slow-draft.c');await pick(page,bytes,'slow-draft.c');await read.started();
+        let read=await holdRead(page,'slow-cancel.c');await pick(page,bytes,'slow-cancel.c');await read.started();await cancel(page);await read.finish();
+        assert(!await page.locator('#source-import-review').isVisible());assert.equal(await page.locator('#code').inputValue(),original);
+        read=await holdRead(page,'slow-draft.c');await pick(page,bytes,'slow-draft.c');await read.started();
         const manual=edit(original,'READING_BASE',47);await page.locator('#code').fill(manual);await read.finish();
         assert.equal(await page.locator('#code').inputValue(),manual);assert(!await page.locator('#source-import-review').isVisible());
         read=await holdRead(page,'older.c');await pick(page,bytes,'older.c');await read.started();
         const newer=edit(original,'READING_BASE',283);await pick(page,Buffer.from(newer),'newer.c');await preview(page,newer);await read.finish();await preview(page,newer);await apply(page,newer);
+        await pick(page,bytes,'restore-preview.c');await preview(page,edited);await page.locator('#restore-draft').click();assert.equal(await page.locator('#code').inputValue(),manual);assert(!await page.locator('#source-import-review').isVisible());
         // A visible preview is invalidated by a later edit or Reset.
         await pick(page,bytes,'stale-preview.c');await preview(page,edited);await page.locator('#code').fill(manual);assert(!await page.locator('#source-import-review').isVisible());
         await pick(page,bytes,'reset-preview.c');await preview(page,edited);await page.locator('#reset').click();assert.equal(await page.locator('#code').inputValue(),original);assert(!await page.locator('#source-import-review').isVisible());
@@ -313,11 +321,23 @@ export async function runSourceImportTests(browser,base){
         }
         const changedBrowser=structuredClone(manifest);changedBrowser.buildCommands.browser[defaultProfile].compile.unshift('-DQA_FORGED=1');await badWorker(false,changedBrowser);
         const changedBoard=structuredClone(manifest);changedBoard.buildCommands.pico2.actual.link=changedBoard.buildCommands.pico2.actual.link.filter(s=>s!=='--require-defined=lesson_main');await badWorker(true,changedBoard);
-        for(const changed of [changedBrowser,changedBoard]){
-            const body=Buffer.from(JSON.stringify(changed));await page.route('**/assets/manifest.json',route=>route.fulfill({status:200,contentType:'application/json',body}));
-            try{await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#retry')&&!document.querySelector('#retry').hidden);assert(await page.locator('#run').isDisabled());assert(await page.locator('#build-pico2').isDisabled());assert(await page.locator('#download-uf2').isDisabled());assert.equal(await page.evaluate(()=>window.output),null);}
-            finally{await page.unroute('**/assets/manifest.json');}
-        }
+        const guestBytes=Buffer.from(JSON.stringify(changedBrowser));
+        await page.route('**/assets/manifest.json',route=>route.fulfill({status:200,contentType:'application/json',body:guestBytes}));
+        try{
+            await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#retry')&&!document.querySelector('#retry').hidden);
+            assert(await page.locator('#run').isDisabled());assert(await page.locator('#build-pico2').isDisabled());assert(await page.locator('#download-uf2').isDisabled());assert.equal(await page.evaluate(()=>window.output),null);
+            assert.equal(await page.locator('#browser-compile-arguments').count(),0,'Do not show false guest arguments');
+        }finally{await page.unroute('**/assets/manifest.json');}
+        const boardBytes=Buffer.from(JSON.stringify(changedBoard)),boardHash=sha(boardBytes);
+        await page.route('**/assets/manifest.json',route=>route.fulfill({status:200,contentType:'application/json',body:boardBytes}));
+        try{
+            await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
+            await editorTools(page);const h=page.locator('#setup-heading');if(!await h.locator('xpath=..').evaluate(e=>e.open))await h.click();
+            assert.equal(await page.locator('#browser-compile-arguments').textContent(),expectedBrowser(manifest.profiles[defaultProfile]).compile.join(' '));
+            assert.equal(await page.locator('#pico2-compile-arguments').count(),0,'Do not show false board arguments');assert.equal(await page.locator('#pico2-link-arguments').count(),0);
+            assert(await page.locator('#build-pico2').isDisabled());assert(await page.locator('#download-uf2').isDisabled());
+            const legitimate=await run(page,edited,changedBoard,boardHash);assert.match(legitimate.stdout,/value 263/);
+        }finally{await page.unroute('**/assets/manifest.json');}
         assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
         console.log('PASS local UTF-8 C import, validation/cancel/race/replace, current real compiler and board artifacts, exact displayed argv reconstruction, profile/scenario/route storage and forged setup fail-closed');
     }finally{await context.close();}
@@ -329,9 +349,9 @@ export async function runSourceImportTests(browser,base){
         await noStorage.addInitScript(()=>{
             const get=Storage.prototype.getItem,set=Storage.prototype.setItem,remove=Storage.prototype.removeItem;
             const denied=k=>String(k).startsWith('freertos-lab:draft:');
-            Storage.prototype.getItem=function(k){if(denied(k))throw DOMException('QA disabled draft storage','SecurityError');return get.call(this,k);};
-            Storage.prototype.setItem=function(k,v){if(denied(k))throw DOMException('QA disabled draft storage','SecurityError');return set.call(this,k,v);};
-            Storage.prototype.removeItem=function(k){if(denied(k))throw DOMException('QA disabled draft storage','SecurityError');return remove.call(this,k);};
+            Storage.prototype.getItem=function(k){if(denied(k))throw new DOMException('QA disabled draft storage','SecurityError');return get.call(this,k);};
+            Storage.prototype.setItem=function(k,v){if(denied(k))throw new DOMException('QA disabled draft storage','SecurityError');return set.call(this,k,v);};
+            Storage.prototype.removeItem=function(k){if(denied(k))throw new DOMException('QA disabled draft storage','SecurityError');return remove.call(this,k);};
         });
         const page=await noStorage.newPage(),source=await ready(page,base,'chapters/01/first-run/'),{manifest,hash}=await manifestOf(page,base),draft=edit(source,'READING_BASE',157);
         await openImport(page);await pick(page,Buffer.from(draft),'memory-only.c');await preview(page,draft);await apply(page,draft);assert.match(await page.locator('#draft-status').innerText(),/Storage is unavailable.*memory/i);
