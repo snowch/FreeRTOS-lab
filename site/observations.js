@@ -1370,7 +1370,8 @@
       if(!lowSwitches.length||lowSwitches.some(e=>![1,3].includes(e.row[3]))||
         (!canInherit&&(inherited.length||samples.some(s=>s.row[3]!==1)))||
         inherited.some(e=>e.index<=high[0].index||e.index>=low[2].index)||
-        samples.some(s=>s.row[3]===3&&(s.index<=high[0].index||s.index>=high[1].index||!inherited.length)))valid=false;
+        samples.some(s=>s.row[3]===3&&(s.index<=high[0].index||s.index>=high[1].index||!inherited.length))||
+        (canInherit&&highWait>0&&samples.some(s=>s.row[1]>high[0].row[2]&&s.index>high[0].index&&s.index<Math.min(low[2].index,high[1].index)&&s.row[3]!==3)))valid=false;
       if(!hold&&(work.length||records.length||entries.some(e=>[125,126].includes(e.row[0]))||marker[2]!==mode))valid=false;
       if(hold){
         const prep=work.filter(e=>e.row[1]===1&&e.row[3]!==3),commits=work.filter(e=>e.row[3]===3);
@@ -1378,7 +1379,7 @@
         if(work.length!==4||work.some(e=>e.row[2]>horizon)||prep.length!==2||prep[0].row[3]!==1||prep[1].row[3]!==2||prep[1].row[2]<prep[0].row[2]||
           prep[1].row[2]-prep[0].row[2]<delay||(mode===1?(prep[0].index<=low[1].index||prep[1].index>=low[2].index||prep[0].row[2]<low[1].row[2]||prep[1].row[2]>low[2].row[2]):prep[1].index>=low[0].index||prep[1].row[2]>low[0].row[2])||
           commits.length!==2||!plan||!completion||entries.filter(e=>[125,126].includes(e.row[0])).length!==2||plan.row[2]!==origin+1||plan.row[3]!==origin+3||
-          plan.index>=high[0].index||completion.index<=high[3].index||completion.row[2]<high[3].row[2]||completion.row[2]>horizon||completion.row[3]!==Number(completion.row[2]<=plan.row[3])||
+          plan.index>=high[0].index||completion.index<=high[3].index||completion.row[2]!==high[3].row[2]||completion.row[2]>horizon||completion.row[3]!==Number(completion.row[2]<=plan.row[3])||
           records.length!==3||!final||final.index<=Math.max(low[3].index,high[3].index,medium[1].index)||final.row[2]!==marker[2]||records.some(e=>e.row[3]!==2*e.row[2]))valid=false;
         if(valid){
           let previous=0;
@@ -1431,6 +1432,7 @@
         const {call,ret,args,payload,sample,operation,wait,result,list}=op;
         if(!call||!ret||op.queue!==0||!op.ordinal||call.index>=ret.index||call.row[2]>ret.row[2]||ret.row[2]>horizon||
           (args&&args.index>=call.index)||([1,2].includes(operation)&&wait!==0)||
+          ([3,4].includes(operation)&&!matched(op)&&ret.row[2]-call.row[2]<wait)||
           list.length!==2+Number(Boolean(args))+Number(Boolean(payload))+Number(Boolean(sample)))return false;
         if(group){
           if(!args||payload||result>maskMax)return false;
@@ -1465,8 +1467,18 @@
         for(const op of ops){const offered=sends.filter(s=>s.call.index<(op.ret?.index??-1)).reduce((mask,s)=>mask|s.args.row[2],0);if(op.result&~offered)valid=false;}
         for(const sample of samples){const offered=sends.filter(s=>s.call.index<sample.index).reduce((mask,s)=>mask|s.args.row[2],0);if(sample.row[3]&~offered)valid=false;}
         if(!shared&&sends.map(s=>s.args.row[2]).join(',')!=='1,1,2')valid=false;
-        if(shared&&(waits.some(op=>op.args.row[3]!==waits[0].args.row[3])||
-          sends.length===2&&waits.filter(op=>op.ordinal===1).some(op=>op.ret.index>=sends[1].call.index)))valid=false;
+        if(shared){
+          const firstWaits=waits.filter(op=>op.ordinal===1),firstSet=sends[0];
+          // In this bounded authored example both first waiters have begun
+          // and are sampled Blocked before the single common Set. The Set
+          // occurs before their wait budgets expire, and both return the
+          // matching snapshot even with collective clear-on-match.
+          if(waits.some(op=>op.args.row[3]!==waits[0].args.row[3])||firstWaits.length!==2||
+            firstWaits.some(op=>op.call.index>=firstSet.call.index||op.ret.index<=firstSet.call.index||
+              firstSet.call.row[2]>=op.call.row[2]+op.wait||!matched(op)||
+              !states.some(st=>trace.contexts[st.index]?.tag===op.tag&&st.row[3]===2&&op.call.index<st.index&&st.index<firstSet.call.index&&st.row[2]<firstSet.call.row[2]))||
+            sends.length===2&&firstWaits.some(op=>op.ret.index>=sends[1].call.index))valid=false;
+        }
         // All operations have finished at the final sample. If a bit was
         // cleared on a matching wait, only a later Set can make it present
         // again. Use recorded Set calls (not their possibly delayed return).
