@@ -3,6 +3,7 @@
  * complement (not replace) the broader online chapter-specific test variants.
  * New lesson routes MUST add an explicit oracle here and in firmware matrix. */
 import assert from 'node:assert/strict';
+import {inversionOracle,holdOracle,countNotifyOracle,bitNotifyOracle,eventAnyOracle,sharedFlagsOracle} from './ch1011.mjs';
 import {modelOracle,updateOracle,protectionOracle,ownerOracle,binaryOracle,countingOracle,mutexOracle} from './ch89.mjs';
 
 const rows=(r,k)=>r.events.filter(e=>e[0]===k);
@@ -83,4 +84,10 @@ export const OFFLINE_ORACLES={
  'binary-semaphore-signal':(r,e)=>binaryOracle(e?7:4,2)(r),
  'counting-semaphore-permits':(r,e)=>countingOracle(2,e?5:3,4,6,2)(r),
  'mutex-ownership-and-timeout':(r,e)=>mutexOracle(4,e?5:2,2,3)(r),
+ 'priority-inversion-comparison':(r,e)=>inversionOracle(e?2:1,3,6)(r),
+ 'shorten-mutex-hold':(r,e)=>holdOracle(e?0:1,4)(r),
+ 'notification-burst-count':(r,e)=>countNotifyOracle(3,e?0:1)(r),
+ 'notification-bit-flags':(r,e)=>bitNotifyOracle(e?1:3,2)(r),
+ 'event-group-any-or-all':(r,e)=>eventAnyOracle(e?0:1,1,5)(r),
+ 'event-group-shared-flags':(r,e)=>sharedFlagsOracle(e?0:1,0)(r),
 };
