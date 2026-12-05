@@ -1,0 +1,84 @@
+{
+  "chapter": 12,
+  "title": "Interrupts and deferred processing",
+  "provenance": "Original FreeRTOS Lab explanations, C programs and exercises. Actual timer-handler and ISR-safe API behavior refers to FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V/portASM.S#L350-L366 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L4880-L4920 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L8209-L8333 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1160-L1327. Optional upstream citations only. Local exact excerpts include the upstream MIT notice.",
+  "lessons": [
+    {
+      "id": "tick-isr-wake-task",
+      "title": "Wake a task from a timer interrupt",
+      "goal": "Signal a waiting task from the tick hook (timer interrupt callback). Change `WORKER_PRIORITY` from 3 to 1.",
+      "firstRun": "Build & run. Find the injection tick, wake flag and Worker return tick in the Console. After the edit, compare all three.",
+      "minutes": 12,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["notification-burst-count", "preemption-at-a-release", "scheduler-lock-vs-interrupts"],
+      "objectives": [
+        "Distinguish an actual timer interrupt and a synthetic application input from an external hardware edge.",
+        "Use an ISR-safe notification to make Worker eligible, then perform work in task context.",
+        "Compare the actual higher-priority-task-woken flag, task-state samples and kernel selection order."
+      ],
+      "context": "Imagine a sensor reports that a result is available. Its interrupt handler should be brief and let an ordinary task do the processing. Here the machine timer really interrupts the emulated CPU. The program injects a single authored request at a known tick inside the kernel's actual tick hook, not a GPIO edge. Observer (priority 4) establishes tick origin and briefly arms the fixture in a balanced critical section after every task handle exists. Worker waits for a notification from tick 0. Background (priority 2) begins eligible work at 1 and stops at target 6 or an independent iteration limit. All reports are printed after the bounded work finishes.",
+      "definitions": [
+        {"term": "Interrupt and interrupt service routine (ISR)", "meaning": "An interrupt requests CPU attention. An ISR is code invoked to handle it; an interrupted task need not be the next task selected when the handler returns."},
+        {"term": "Tick hook", "meaning": "vApplicationTickHook is a configured callback invoked by the kernel's tick processing. In this selected running timer fixture it executes in the actual timer interrupt context. The input we inject there is authored, not an external peripheral."},
+        {"term": "ISR-safe call", "meaning": "An API permitted in interrupt context under the selected port's rules. xTaskGetTickCountFromISR and vTaskNotifyGiveFromISR are used here, not the usual task-context calls."},
+        {"term": "Deferred processing", "meaning": "Signal or copy a little information in an ISR, then do the application work later in a task. This hook does not wait, allocate, print or take a mutex."},
+        {"term": "Higher-priority-task-woken flag", "meaning": "A variable initialized to pdFALSE before the ISR-safe call. The kernel sets it to pdTRUE if that call makes a higher-priority task ready to run. A false flag does not mean a signal was lost."}
+      ],
+      "source": "tick-isr-wake-task.c",
+      "scenario": "ch12-tick-isr-wake-task",
+      "events": "isr-deferred",
+      "taskLabels": {"0": "Idle", "1": "Worker", "2": "Background", "3": "Observer"},
+      "prediction": "Keep WORKER_PRIORITY = 3 and EVENT_TICK = 2. Worker is blocked on ulTaskNotifyTake from 0; Background is running at 2. Which task should be selected when the notification makes Worker Ready? Will Worker have to wait for Background to finish?",
+      "run": "Build & run. Locate vApplicationTickHook. When armed at the designated offset it records the synthetic input, calls the actual vTaskNotifyGiveFromISR once, records the flag, and disarms itself. The small bounded lab_event helper is a diagnostic, not ordinary console or peripheral I/O. Worker uses a normal bounded ulTaskNotifyTake in task context and computes the returned count + 100 only there. Read the Console.",
+      "inspect": "Find Worker Blocked at the observer's tick 1 sample, the injection tick and higher-priority-task-woken flag, Worker take return/count and processing tick, and Background finish. In Trace, timeline and metrics, compare the actual hook checkpoints with the kernel switch-in selection and Worker's return. A hook checkpoint is not the physical interrupt arrival or completion instant; equal tick labels do not mean zero latency.",
+      "edit": "Change only `#define WORKER_PRIORITY 3` to `#define WORKER_PRIORITY 1`. Build & run again. Compare the actual flag, the Observer's tick 3 Worker state, the take return and result. Does a zero flag mean the notification failed?",
+      "interpret": "In the starter the injection occurs at tick 2 and woken is 1. The actual kernel selects Worker before Background ends at 6; Worker returns count 1 and processes result 101 at tick 2, then parks. With priority 1, the same interrupt input occurs at 2 but woken is 0: Worker is Ready at 3, not selected over Background. Worker returns the same count and computes the same result at 6. The flag describes a scheduling request, not delivery success or immediate execution. In this particular tick hook the enclosing timer handler processes the pending kernel switch decision: it calls xTaskIncrementTick, which calls the hook and checks xYieldPendings, then the RV32 handler conditionally calls vTaskSwitchContext from that return value. No second yield is needed inside this callback. Inspect the local pinned source excerpts below, or revisit the Runtime qualification experiment's Timer and preemption fixture (machine timer cause 0x80000007) for the actual port evidence. A different external ISR must obey its own port's yield-request contract, often portYIELD_FROM_ISR. This lesson does not qualify external IRQ injection or nested interrupts.",
+      "exercise": "Reset to starter. Change EVENT_TICK from 2 to 4. Predict Worker's return and processing tick, run, and compare the hook flag. The sample at 3 is now before the injection, so it should still show Worker blocked.",
+      "hint": "Compare task priorities when the input arrives. A task made Ready can run only when the scheduler selects it. The observer samples selected points, not a continuously visible task state.",
+      "assessment": {
+        "prompt": "Worker receives a notification from the ISR but the higher-priority-task-woken flag stays false. Can the notification still be delivered? Where should a slow operation run?",
+        "answer": "Yes. The notified task may become Ready at a lower priority than the interrupted task; it can receive the count later. Keep the interrupt handler brief, and perform slow, blocking or console work in ordinary task context under the proper synchronization rules."
+      },
+      "transfer": "Try WORKER_PRIORITY = 1 with BACKGROUND_END_TICK = 4 and EVENT_TICK = 2. Predict and run: how long does Worker remain ready before the result is processed? For real hardware, follow the exact selected port's ISR priority and yield contract. For example the optional Pico 2 Arm adapter uses the encoded NVIC configMAX_SYSCALL_INTERRUPT_PRIORITY value 16 (not a task priority; smaller NVIC numbers mean higher urgency). ISR-safe calls may only be made from interrupts at the permitted urgency for that Arm profile, not numbers below the encoded threshold. The RV32 port is different; the selected Hazard3 board port does not support IRQ preemption. Do not select arbitrary IRQ priorities. The same C can build for Pico 2's independent profile and timer hook, but this is not GPIO measurement or verified physical latency."
+    },
+    {
+      "id": "isr-queue-deferred-work",
+      "title": "Defer a burst of events through a queue",
+      "goal": "Copy small event records from the tick hook to a task. Change queue capacity: `QUEUE_DEPTH` 2 → 3.",
+      "firstRun": "Build & run. Find the rejected third send and failed receive in the Console. After the edit, compare the processed results.",
+      "minutes": 12,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["tick-isr-wake-task", "queue-copy-and-capacity", "queue-backpressure-and-loss"],
+      "objectives": [
+        "Use real xQueueSendFromISR to offer bounded copied event records without waiting.",
+        "Compare offered, accepted, rejected and processed counts, and observe order and actual payloads.",
+        "Explain why an accumulated wake flag does not mean that every send succeeded."
+      ],
+      "context": "A device may produce several small readings in quick succession. A queue lets a brief handler copy each record and defer processing to a task, but there is finite storage. This fixture injects three authored items (sequence 1, 2, 3; value 10, 20, 30) during one invocation of the actual timer tick hook at tick 2. Worker (priority 3) waits on the empty queue at 0; Background (2) is eligible from 1 until 6 or its bounded iteration limit. Observer (4) samples Worker's state and reports after both tasks have parked. All handles and queue storage exist before arming. The burst is deterministic input, not generated GPIO or a measured peripheral rate.",
+      "definitions": [
+        {"term": "Copied event record", "meaning": "A small Item structure containing sequence and value. xQueueSendFromISR copies the structure into the queue; it does not enqueue the address of the temporary local Item."},
+        {"term": "Accepted or rejected offer", "meaning": "The actual ISR-safe send succeeds (pdPASS) if the item fits, or returns failure without waiting when there is no space. A rejected offer is not an item for the receiver."},
+        {"term": "Accumulated wake flag", "meaning": "One pdFALSE-initialized variable is passed through all offers in the same hook. A send that makes a higher-priority task Ready can set it; later sends need not change it. It is not an acceptance count or a command to run a task after each item."},
+        {"term": "Task-context wait", "meaning": "xQueueReceive can request a bounded wait in an ordinary task. The first receive waits up to three ticks so it is still blocked when the hook sends at 2. Later receives wait at most two ticks. No positive wait is used in the ISR."}
+      ],
+      "source": "isr-queue-deferred-work.c",
+      "scenario": "ch12-isr-queue-deferred-work",
+      "events": "isr-deferred",
+      "taskLabels": {"0": "Idle", "1": "Worker", "2": "Background", "3": "Observer"},
+      "prediction": "Start with QUEUE_DEPTH = 2 and BURST_COUNT = 3. All offers occur in one hook before Worker can run. How many items can fit? Which sequence numbers and computed results will Worker receive?",
+      "run": "Build & run. Read the bounded loop in vApplicationTickHook: every offered record is copied via xQueueSendFromISR and its actual status is saved. No retry or wait happens in the ISR. Worker calls xQueueReceive three times; only a successful receive uses the copied Item and computes value + 100. All Console output is from the Observer after the tasks park.",
+      "inspect": "Compare each Send's sequence, value and status, the accumulated higher-priority-task-woken flag, the three Receive call/return ticks, and the final totals. Open Trace, timeline and metrics to see the actual hook begin/end and ordered offers followed by kernel selection and task-side receive/process records. The captured hook checkpoints and queue count are discrete observations, not continuous queue contents or physical IRQ duration.",
+      "edit": "Change only `#define QUEUE_DEPTH 2` to `#define QUEUE_DEPTH 3`. Build & run. Compare all three send statuses and receive results, the offered/accepted/rejected totals, and final queue count.",
+      "interpret": "The starter accepts items 1 and 2 at 2 and rejects item 3: the two-slot queue is full. The actual flag is 1 because the first send wakes the higher-priority Worker. Worker does not execute within the hook; after the hook it receives items 1 and 2 at tick 2 and processes 110 and 120. Its third receive returns failure at 4. Depth 3 accepts all three, so all three receives succeed at 2, producing 110, 120, 130. The queue is empty at the end in both cases. The first wait budget of 3 is deliberate: with a budget of 2 the real tick processing can expire the wait before this same-tick hook, so a ready Worker could still receive an item while the ISR wake flag stays 0. The chosen fixture demonstrates the ISR-triggered wake without conflating it with timeout. No direct switch request is added inside this tick hook; the enclosing port handler processes the pending decision.",
+      "exercise": "Reset to starter. Change BURST_COUNT from 3 to 2. Predict the three receives and send rejections, then run. Explain why the third receive still fails even though every offered item was accepted.",
+      "hint": "Distinguish a receive attempt from an offered event. With a two-item burst the third receive cannot find another item, but nothing was rejected by the ISR.",
+      "assessment": {
+        "prompt": "A burst of three copied records fills a two-slot queue before the task can run. Would spinning until one more slot becomes available be a safe response inside this ISR? Does the flag of 1 prove three successes?",
+        "answer": "No. Worker cannot run and free a slot during this hook. Handle the failure immediately with an explicit bounded policy. The flag of 1 says a higher-priority task was made ready, not that all three sends succeeded; inspect the actual send statuses."
+      },
+      "transfer": "Reset to starter, set QUEUE_DEPTH = 1 and keep BURST_COUNT = 3. Predict which sequences survive, and the later failed receive ticks. Run and explain a bounded loss-reporting or coalescing policy for your device. A notification may suit a signal to one task; a queue preserves actual payload identity for accepted items. Increasing capacity changes storage, not the guarantee that any real burst fits. Pico 2 firmware uses the same tick-hook fixture on its separate fixed port, not a real external IRQ or verified burst-rate measurement."
+    }
+  ]
+}

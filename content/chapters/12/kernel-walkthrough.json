@@ -1,0 +1,69 @@
+{
+  "kernelRevision": "0adc196d4bd52a2d91102b525b0aafc1e14a2386",
+  "notice": "/*\n * FreeRTOS Kernel V11.2.0\n * Copyright (C) 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.\n *\n * SPDX-License-Identifier: MIT\n *\n * Permission is hereby granted, free of charge, to any person obtaining a copy of\n * this software and associated documentation files (the \"Software\"), to deal in\n * the Software without restriction, including without limitation the rights to\n * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of\n * the Software, and to permit persons to whom the Software is furnished to do so,\n * subject to the following conditions:\n *\n * The above copyright notice and this permission notice shall be included in all\n * copies or substantial portions of the Software.\n *\n * THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS\n * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR\n * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER\n * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN\n * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n *\n * https://www.FreeRTOS.org\n * https://github.com/FreeRTOS\n *\n */\n",
+  "lessons": {
+    "tick-isr-wake-task": [
+      {
+        "path": "portable/GCC/RISC-V/portASM.S",
+        "firstLine": 350,
+        "lastLine": 365,
+        "lines": [
+          "handle_interrupt:",
+          "#if( portasmHAS_MTIME != 0 )",
+          "",
+          "    test_if_mtimer:                     /* If there is a CLINT then the mtimer is used to generate the tick interrupt. */",
+          "        addi t0, x0, 1",
+          "        slli t0, t0, __riscv_xlen - 1   /* LSB is already set, shift into MSB.  Shift 31 on 32-bit or 63 on 64-bit cores. */",
+          "        addi t1, t0, 7                  /* 0x8000[]0007 == machine timer interrupt. */",
+          "        bne a0, t1, application_interrupt_handler",
+          "",
+          "        portUPDATE_MTIMER_COMPARE_REGISTER",
+          "        call xTaskIncrementTick",
+          "        beqz a0, processed_source       /* Don't switch context if incrementing tick didn't unblock a task. */",
+          "        call vTaskSwitchContext",
+          "        j processed_source",
+          "",
+          "#endif /* portasmHAS_MTIME */"
+        ]
+      },
+      {
+        "path": "tasks.c",
+        "firstLine": 4894,
+        "lastLine": 4924,
+        "lines": [
+          "        #if ( configUSE_TICK_HOOK == 1 )",
+          "        {",
+          "            /* Guard against the tick hook being called when the pended tick",
+          "             * count is being unwound (when the scheduler is being unlocked). */",
+          "            if( xPendedTicks == ( TickType_t ) 0 )",
+          "            {",
+          "                vApplicationTickHook();",
+          "            }",
+          "            else",
+          "            {",
+          "                mtCOVERAGE_TEST_MARKER();",
+          "            }",
+          "        }",
+          "        #endif /* configUSE_TICK_HOOK */",
+          "",
+          "        #if ( configUSE_PREEMPTION == 1 )",
+          "        {",
+          "            #if ( configNUMBER_OF_CORES == 1 )",
+          "            {",
+          "                /* For single core the core ID is always 0. */",
+          "                if( xYieldPendings[ 0 ] != pdFALSE )",
+          "                {",
+          "                    xSwitchRequired = pdTRUE;",
+          "                }",
+          "                else",
+          "                {",
+          "                    mtCOVERAGE_TEST_MARKER();",
+          "                }",
+          "            }",
+          "            #else /* #if ( configNUMBER_OF_CORES == 1 ) */",
+          "            {"
+        ]
+      }
+    ]
+  }
+}
