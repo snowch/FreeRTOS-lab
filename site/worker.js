@@ -132,6 +132,10 @@ function loadElf(elf,memory) {
         if(d.getUint32(p,true)!==1)continue;
         const fileOff=d.getUint32(p+4,true),vaddr=d.getUint32(p+8,true),paddr=d.getUint32(p+12,true);
         const fileSize=d.getUint32(p+16,true),memorySize=d.getUint32(p+20,true);
+        // GNU ld can emit an explicit empty data PT_LOAD at address zero
+        // when a standalone C model has no data or BSS. It loads no bytes;
+        // all nonempty segments still require valid guest addresses/ranges.
+        if(fileSize===0&&memorySize===0)continue;
         const offset=vaddr-RAM_BASE;
         if(vaddr!==paddr||offset<0||memorySize<fileSize||offset+memorySize>RAM_BYTES-131072||
            fileOff+fileSize>elf.length||ranges.some(([a,b])=>offset<b&&offset+memorySize>a))

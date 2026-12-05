@@ -367,9 +367,28 @@ sets and the emulator, generates a profile/scenario manifest, copies
 compiler provenance, and exposes source downloads. Generated assets are untracked.
 The native GCC pointer-width warning in upstream `port.c` is from the
 portable 64-bit compare address cast on RV32; the fixed address fits RV32.
-Browser GNU ld may warn that the teaching RAM image uses a writable/
-executable LOAD segment: it is an emulated bare-metal guest with no memory
-protection or host access. Those warnings are not suppressed.
+The browser guest linker script defines separate read/execute code and
+read/write data LOAD segments, preserving the guest entry point and section
+addresses without adding alignment padding. This removes the former RWX LOAD
+segment warning for valid lesson builds by correcting the ELF flags, not by
+suppressing any diagnostics.
+The bare-metal emulator still uses flat guest RAM; ELF flags do not enforce
+write/execute protection or represent hardware memory protection. Pico 2
+firmware uses a separate SDK linker script and is unaffected.
+
+The ELF regression in `tests/browser/elf-segments.mjs` independently invokes
+the pinned browser TinyCC and GNU ld for a real lesson in every fixed profile.
+It compares the emitted ELF digest to the application worker's digest and
+checks the actual program-header flags and allocated section coverage.
+Qualification compared the old and new linked images with native
+`readelf`: the seven existing profiles retained allocated section virtual
+addresses, contents/sizes and symbol tables, and returned identical actual
+guest step counts, stdout and event records. The image hash necessarily
+changes because the ELF program headers change. Code-only standalone C
+can have an empty declared writable segment at address zero; the loader
+ignores only segments with both file and memory size zero and retains the
+entry-point and nonempty guest address checks. Compiler/linker error
+diagnostics remain available verbatim even for unsuccessful links.
 
 Qualifying tests must run from a Pages-compatible subpath and actual public
 deployment before qualification is claimed. Neither local browser results
