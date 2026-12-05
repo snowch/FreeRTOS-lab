@@ -12,6 +12,8 @@ runtime = Path('runtime/rv32')
 port = kernel / 'portable/GCC/RISC-V'
 browser_port = 'kernel112/portable/GCC/RISC-V'
 sources = {}
+scenario_modes = {}
+allowed_modes = {"freertos-browser", "concept-model"}
 
 def insert_tree(directory, prefix):
     for p in sorted(directory.rglob('*.h')):
@@ -25,7 +27,14 @@ for p in sorted(runtime.glob('*')):
         sources['/'+p.name]=p.read_text()
 for p in sorted((runtime/'programs').glob('*.c')):
     sources['/'+p.name]=p.read_text()
-# Include each canonical actual-kernel lesson under its stable workbench
+    scenario_modes[p.stem] = 'freertos-browser'
+for p in sorted((runtime/'model').glob('*')):
+    if p.is_file():
+        sources['/model/'+p.name] = p.read_text(encoding='utf-8')
+# A private qualification scenario in the standalone model profile.
+sources['/model_probe.c'] = sources['/model/probe.c']
+scenario_modes['model_probe'] = 'concept-model'
+# Include each canonical runnable lesson under its stable workbench
 # scenario key. A shared source file can intentionally seed two independent
 # lesson drafts; no learner starts from a hidden or separately copied program.
 # The course generator validates the wider manifest schema. Enforce the
@@ -39,8 +48,9 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         raise ValueError(f'Invalid chapter in {chapter_manifest}')
     chapter_dir = chapter_manifest.parent.resolve()
     for lesson in chapter_data['lessons']:
-        if lesson['mode'] != 'freertos-browser':
-            continue
+        mode = lesson['mode']
+        if mode not in allowed_modes:
+            raise ValueError(f'Unsupported browser lesson mode in {chapter_manifest}: {mode}')
         lesson_id = lesson['id']
         scenario = lesson['scenario']
         if (not isinstance(lesson_id, str)
@@ -60,6 +70,9 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         if key in sources:
             raise ValueError(f'Duplicate browser scenario source key: {key}')
         sources[key] = program
+        if scenario in scenario_modes:
+            raise ValueError(f'Duplicate browser scenario: {scenario}')
+        scenario_modes[scenario] = mode
 # For the application only: TinyCC does not support the port's GCC inline
 # assembly CSR syntax. Keep the actual upstream headers unchanged in source
 # packages and compile the kernel against them unchanged. The application-
@@ -81,15 +94,38 @@ def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 (assets/'sources.json').write_text(json.dumps(sources,sort_keys=True,separators=(',',':')))
 objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
-names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','emulator.wasm',*objects]
+model_objects=['model_start.o','model_support.o']
+names=['tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','sources.json','emulator.wasm',*objects,*model_objects]
+profiles={
+    'freertos-browser': {
+        'mode':'FreeRTOS (browser)',
+        'timeDomain':'virtual FreeRTOS ticks / emulated steps',
+        'configPath':'/FreeRTOSConfig.h',
+        'configSha256':digest(runtime/'FreeRTOSConfig.h'),
+        'objects':objects,
+        'setupPaths':['/FreeRTOSConfig.h','/start.S','/support.c','/image.ld'],
+    },
+    'concept-model': {
+        'mode':'Concept model',
+        'timeDomain':'logical model slots (not emulator steps or kernel ticks)',
+        'configPath':'/model/lab_model.h',
+        'configSha256':digest(runtime/'model/lab_model.h'),
+        'objects':model_objects,
+        'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld'],
+    },
+}
 manifest = {
-    'version':1,
+    'version':2,
     'kernelRevision':revision,
     'emulatorRevision':emulator,
     'kernelCompiler':'Debian GCC 14.2.0+19, GNU binutils 2.44-3+7+b1',
     'learnerCompiler':'TinyCC RV32 de6f179e17d804541d6984bb9f3237c7ec9a6b78 + Pico Embedded Lab patch',
     'linker':'GNU binutils 2.46.0.20260210 wasm linker from RISC-V Assembly Lab',
-    'configSha256': digest(runtime/'FreeRTOSConfig.h'),
+    # Legacy actual-mode aliases for inspecting the manifest; the worker
+    # always uses the selected profile rather than these aliases.
+    'configSha256': profiles['freertos-browser']['configSha256'],
+    'profiles':profiles,
+    'scenarios':scenario_modes,
     'workerSha256':digest(Path('site/worker.js')),
     'objects':objects,
     'assets':{name:{'sha256':digest(assets/name),'bytes':(assets/name).stat().st_size} for name in names},

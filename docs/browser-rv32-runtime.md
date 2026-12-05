@@ -1,12 +1,19 @@
-# Browser RV32 feasibility runtime — execution contract and provenance
+# Browser RV32 runtime — execution contract and provenance
 
-This is an **actual FreeRTOS (browser)** experiment, not a conceptual
-scheduler and not firmware for a physical Pico 2. The fixed target is one
-RV32IM machine-mode hart with 1 MiB RAM starting at `0x80000000` and a
-machine timer mapped at `0x1100bff8` (time) and `0x11004000` (compare).
-An upstream CPU interpreter runs as WebAssembly in an isolated browser
-module worker. It executes the actual compiled RV32 instructions, including
-kernel context save/restore, ECALL and MRET.
+The shared browser runtime has two explicitly different profiles. **FreeRTOS
+(browser)** executes edited learner C against the actual upstream pinned
+FreeRTOS kernel and architectural context switching. **Concept model**
+executes edited original freestanding C that defines its own logical
+model rules; it links no FreeRTOS kernel, port, or other RTOS
+implementation. Neither profile is physical Pico 2 firmware.
+
+Both profiles compile locally and execute actual RV32 instructions on an
+upstream CPU interpreter compiled to WebAssembly inside an isolated
+browser worker. The fixed guest is one RV32IM machine-mode hart with
+1 MiB RAM at `0x80000000`. The actual-kernel profile configures the
+machine timer at `0x1100bff8` (time) and `0x11004000` (compare), and
+uses the real upstream context save/restore, ECALL and MRET. The model
+profile does not configure the kernel or its timer.
 
 The relative source-download links below resolve in the generated site’s
 `sources/RUNTIME-PROVENANCE.md`. Direct corresponding-source downloads
@@ -20,7 +27,8 @@ are also available on the main experiment page.
   GCC/RISC-V `port.c` / `portASM.S` with the original MTIME/CLINT no-extension
   header are compiled for RV32IM_Zicsr_Zifencei, ILP32, O2, with relaxation
   and small-data disabled. The learner's just-compiled C object is linked
-  against these exact, immutable real kernel objects.
+  against these exact, immutable real kernel objects in the actual-kernel
+  profile only.
 - [mini-rv32ima CPU interpreter](https://github.com/cnlohr/mini-rv32ima/tree/84858f58cb41899705e2ff2d6ee3b2d5c0795bfe):
   [MIT license](mini-rv32ima-LICENSE), [unmodified header/source](mini-rv32ima-source.tar.gz).
   The surrounding adapter is original and uses the upstream memory-bus and
@@ -87,32 +95,43 @@ external peripheral IRQ support. One core only; no compressed, floating-point,
 SMP, real hardware timing, privilege transition, general IRQ controller,
 Pico boot or peripheral support.
 
-The trace comes from actual executing C and `traceTASK_SWITCHED_IN` in
-the actual kernel; the hook implementation is part of immutable support.o.
-The recorded task ID is the TCB RAM address, distinguishing concurrently
-existing tasks during their lifetimes. The address may be reused after
-deletion, and is not stable across builds; no deletion experiment is qualified. Effective priority
-is the actual field at the kernel hook. For each record the guest passes an
+The actual-kernel trace comes from executing C and three upstream hooks:
+`traceTASK_SWITCHED_IN`, `traceTASK_CREATE` and `traceTASK_DELETE`, whose
+implementation is part of immutable support.o. The recorded task ID is
+the TCB RAM address, distinguishing concurrently existing tasks during
+their lifetimes. An address may be reused after deletion and is not
+stable across builds; the creation record's sequence can distinguish
+separate lifetimes with the same address. The creation hook occurs before
+the new TCB is inserted into the ready list; deletion hook records the
+kernel's deletion operation, not the time at which TCB memory is freed.
+A self-deleted task's storage may be reclaimed later by idle. Never query
+or reuse a deleted task handle. Effective priority is the actual field
+at each kernel hook. For each record the guest passes an
 array address to a single MMIO word store. The host reads all four fields in
 that emulation step, preventing interleaving between records. Some event
 kinds are authored application markers, so arbitrary edited code can change
-their meaning. The public helper reserves kind 1 to the immutable kernel
-hook; however the guest can address raw MMIO, so raw traces are not security
-attestation or proof from an arbitrary self-reported marker.
+their meaning. Both profiles' public application event helper reserves
+kinds 1, 41 and 42 to actual immutable kernel hooks. The model worker
+additionally rejects raw model traces containing any reserved kernel-hook
+kind. The actual guest can still address raw MMIO, so actual raw traces
+are not security attestation or proof from arbitrary self-reported markers.
 Switch records alone cannot reconstruct every task's full state; missing
 ticks and end-of-capture are explicit.
 
 Trace schema v1: each record is a tuple of four unsigned 32-bit integers
 `[kind, idOrValue, valueA, valueB]`; array order is observed capture order.
 Kind 1 = kernel switch-in (TCB address, tick, effective priority);
+kind 41 = actual kernel task deletion hook (TCB address, tick, effective
+priority); kind 42 = actual kernel task creation hook (same fields);
 kind 2/3 = application receive / send-attempt (application task tag, count,
 value); kind 10 = application checkpoint (tag, ordinal, tick);
 kind 11 = timer-hook (tag, tick, actual MCAUSE);
 kind 12 = notification checkpoint (tag, higher-priority-woken, reserved);
 kind 99 = assertion (tag,line/code,extra); kind 100 = application
-completion (value A,value B,tick). Build identity hashes the selected
-scenario, submitted C bytes, fixed config digest and the manifest of all
-runtime/binary inputs. The separate ELF digest is the hash of linked
+completion (value A,value B,tick or logical slot, according to the
+selected mode). Build identity hashes the selected scenario, its mode
+token, submitted C bytes, selected fixed profile config digest and the
+manifest of all runtime/binary inputs. The separate ELF digest is the hash of linked
 machine-code artifact. The manifest contains the exact asset hashes and
 kernel, compiler, port, emulator identities. The editor checks the manifest
 and its source/config receipt; the worker checks the editor manifest and
@@ -135,8 +154,9 @@ certification are claimed.
 
 ## Measured local browser baseline
 
-A local Chromium on an x64 desktop-class cloud machine with a 375×800
-viewport ran the actual generated site at /FreeRTOS-lab/. The ordinary
+For the original public-runtime feasibility baseline, a local Chromium
+on an x64 desktop-class cloud machine with a 375×800 viewport ran the
+actual generated site at /FreeRTOS-lab/. The original ordinary
 runtime assets total approximately 6.2 MiB uncompressed (TinyCC WASM
 414 KiB, GNU linker WASM 4.8 MiB, emulator WASM about 5 KiB, source
 bundle 817 KiB, plus glue, kernel objects and manifest). Separately
@@ -164,8 +184,9 @@ python3 -m http.server 3000 --directory site
 
 The asset generator verifies exact downloads, pinned Git commit and clean
 checkout, extracts verified tool archives and pinned source into a fresh
-temporary directory for every build, compiles kernel and emulator, generates a manifest, copies compiler
-provenance, and exposes source downloads. Generated assets are untracked.
+temporary directory for every build, compiles both fixed profile object
+sets and the emulator, generates a profile/scenario manifest, copies
+compiler provenance, and exposes source downloads. Generated assets are untracked.
 The native GCC pointer-width warning in upstream `port.c` is from the
 portable 64-bit compare address cast on RV32; the fixed address fits RV32.
 Browser GNU ld may warn that the teaching RAM image uses a writable/
@@ -207,3 +228,108 @@ counted; missing completions do not imply success. The throughput
 definition for a valid complete capture is observed completed jobs /
 declared observed horizon ticks. Neither this modeled timer domain nor
 browser elapsed times are Pico 2 timings.
+
+## Chapters 2–3 profile and lifecycle extension (epic #1, #10)
+
+The pinned browser toolchain, linker script, emulator, worker protocol and
+resource bounds are shared. Mode selection is deliberate, not inferred
+from a learner's C text or toggled when compilation fails. The asset
+manifest is version 2 with a `scenarios` mapping from each registered
+scenario to its mode and a `profiles` mapping with exact allowed
+objects, configuration path and digest, time domain and visible setup
+paths. The worker validates scenario against the requested mode before
+compiling, validates the selected profile's fixed configuration and asset
+receipts, and returns mode token, linked fixed-object names, kernel-linked
+flag, scenario/build identities and explicitly different time domains.
+The actual-mode config and object aliases remain in the manifest for
+inspection, but the worker uses only the selected profile.
+
+| Mode token | Fixed configuration / public support | Fixed linked objects | Time domain |
+| --- | --- | --- | --- |
+| `freertos-browser` | `/FreeRTOSConfig.h`, actual kernel headers, startup and support | `start.o support.o tasks.o queue.o list.o heap_4.o port.o portASM.o` | virtual FreeRTOS ticks (emulator steps separately describe the resource bound) |
+| `concept-model` | `/model/lab_model.h`, standalone startup/support and freestanding integer headers; no FreeRTOS headers | `model_start.o model_support.o` | logical model slots (not emulator steps or kernel ticks) |
+
+Both profiles compile the exact submitted learner C to its own object
+then link it with only the selected fixed objects. The model startup
+sets a stack and unexpected-trap handler, calls learner `main` and
+requires a terminal application marker; a return without kind 100 is an
+assertion failure. Its support object provides only freestanding memory
+helpers and the bounded event sink. No kernel API, task dispatcher,
+tick configuration, context switch, or other scheduler implementation
+is included in the profile. Original C defines the simulated wait,
+polling, state transition or cooperative dispatch rules and explicitly
+advances logical slots. The model's machine instruction execution is
+real; the model assumptions are not observations of physical timing
+or operating-system scheduling. The model's result has
+`kernelLinked:false` and `kernelRevision:null`. A FreeRTOS header is
+absent from its compiler filesystem, and a direct reference to actual
+kernel APIs fails at link time.
+
+The actual config extension enables
+`INCLUDE_eTaskGetState`, `INCLUDE_vTaskDelete`,
+`INCLUDE_xTaskGetIdleTaskHandle` and explicitly
+`INCLUDE_xTaskGetCurrentTaskHandle`, keeping the prior configuration
+and pinned upstream source. Additional immutable creation/deletion hooks
+change instrumentation overhead, object identities and some busy-loop
+counts. These are a new fixed profile revision requiring requalification
+of the earlier named scenarios, not a claim that any previously
+unsupported API or configuration has automatically become qualified.
+In particular, no stack high-water, allocator reclamation timing,
+hardware interrupt, or continuous state-duration claim.
+
+| Kind | Fields after kind | Evidence |
+| --- | --- | --- |
+| 50 | application activity/tag, logical slot or kernel tick, declared work/wait | application conversion requested |
+| 51 | activity/tag, slot or tick, reserved | application conversion complete |
+| 52 | input tag, slot or tick, reserved | application synthetic input becomes pending (actual tick-hook input in actual waiting task example) |
+| 53 | input tag, slot or tick, reserved | application observes input |
+| 54 | activity tag, logical slot, declared duration | model poll / cooperative dispatch marker |
+| 55 | activity tag, logical slot, model-specific state | explicit C model state change; not a FreeRTOS task state |
+| 40 | TCB address, application tag, reserved | actual app handle mapping by convention (tag 0 may identify actual idle handle) |
+| 60 | application task tag, kernel tick, accumulator value | actual app checkpoint, persistent local state |
+| 61 | TCB address, kernel tick, eTaskState integer | app sample of actual `eTaskGetState` return, not a continuous state timeline |
+| 62 | TCB address, kernel tick, action (1 suspend, 2 resume, 3 self-delete request) | application intent marker, not a kernel state transition hook |
+| 63 | application task tag, kernel tick, phase | actual app checkpoint |
+| 41,42 | TCB address, kernel tick, effective priority | actual immutable delete/create hooks; generation determined by creation record sequence |
+
+`eTaskState` values in the pinned API are 0 running (self-query),
+1 ready, 2 blocked, 3 suspended, 4 deleted, 5 invalid. Some internal
+infinite waits may also be represented on the suspended list; only
+the stated actual state-sampling scenarios are qualified. There is no
+query of a dangling handle or inference of actual memory release from
+kind 41. App mapping and state samples should be interpreted with
+capture order and TCB lifetime, not names or address arithmetic alone.
+
+### Local mode and lifecycle qualification
+
+A Chromium 375×812 viewport on the local static prototype (new profile,
+pending exact integrated CI/public deployment) exercised the independent
+original probes `runtime/rv32/model/probe.c` and
+`runtime/rv32/programs/lifecycle_probe.c`. The model linked a 644-byte
+guest image, produced a logical observation at slot 3, and an actual
+learner edit to WAIT_SLOTS=7 moved it to slot 7 with a different ELF and
+build hash. Repeating the edit produced the same events and identities.
+A model attempt to include FreeRTOS.h failed its real compilation; a
+direct unresolved kernel call failed its real link. Unknown/mismatched
+mode, attempted reserved kernel-hook helper call, and raw model trace
+containing a reserved event were rejected. All model output remained
+labelled conceptual, never as a kernel result.
+
+The actual lifecycle probe created worker/controller/idle TCBs and
+recorded actual `eTaskGetState` returns running 0, ready 1, blocked 2,
+suspended 3, resumed-ready 1 at ticks 0,0,1,1,1. A volatile local
+accumulator retained 17→18 across blocking and suspension/resumption.
+The self-delete request preceded an actual kind 41 delete hook at tick 1;
+the controller completed at tick 2 with no dangling-handle query.
+Earlier actual reference (checkpoints 1–8 and inheritance), busy-loop
+timer IRQ, starter, Chapter 1 reading and deadline scenarios ran
+successfully on this local revised configuration. The additional trace
+instrumentation changed busy-loop counts (1937/975 in that run); only
+the actual priority/interrupt boundaries and nonzero counters, not
+exact instruction counts, are relevant qualified expectations.
+
+This is local evidence from actual browser compile/link/execute.
+Qualification for the new chapter batch additionally requires independent
+reviews, complete regression and native/model comparison tests, exact
+public deployment and corresponding source notices. No hardware
+verification is implied.

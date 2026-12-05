@@ -27,14 +27,20 @@ static void lab_emit(unsigned kind, unsigned task, unsigned a, unsigned b) {
 void lab_switch(const void *task,unsigned tick,unsigned priority) {
     lab_emit(1,(unsigned)task,tick,priority);
 }
+void lab_create(const void *task,unsigned tick,unsigned priority) {
+    lab_emit(42,(unsigned)task,tick,priority);
+}
+void lab_delete(const void *task,unsigned tick,unsigned priority) {
+    lab_emit(41,(unsigned)task,tick,priority);
+}
 void lab_assert(unsigned line) {
     lab_emit(99,0,line,0);
     for(;;) {}
 }
-/* The public helper reserves the kernel-switch record kind. The guest
+/* The public helper reserves all immutable kernel hook record kinds. The guest
  * can still write arbitrary MMIO; trace metadata is not attestation. */
 void lab_event(unsigned kind,unsigned task,unsigned a,unsigned b) {
-    if(kind==1)lab_assert(1002);
+    if(kind==1 || kind==41 || kind==42)lab_assert(1002);
     lab_emit(kind,task,a,b);
 }
 void freertos_risc_v_application_exception_handler(void) {lab_assert(1000);}

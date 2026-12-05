@@ -62,6 +62,11 @@ common=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0
 for source in "$runtime/start.S" "$runtime/support.c" "$kernel/tasks.c" "$kernel/queue.c" "$kernel/list.c" "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/portASM.S"; do
   "$CC" "${common[@]}" -c "$source" -o "$assets/$(basename "${source%.*}").o"
 done
+# The standalone model links only these two objects. Do not give its
+# support build any FreeRTOS include paths, kernel sources, or port objects.
+model_flags=(-march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -msmall-data-limit=0 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -O2 -I"$runtime/headers" -I"$runtime/model")
+"$CC" "${model_flags[@]}" -c "$runtime/model/start.S" -o "$assets/model_start.o"
+"$CC" "${model_flags[@]}" -c "$runtime/model/support.c" -o "$assets/model_support.o"
 "$WASI_CC" -I"$emulator/mini-rv32ima" -O2 -ffreestanding -fno-builtin -nostdlib -Wl,--no-entry \
   -Wl,--export=memory_ptr -Wl,--export=events_ptr -Wl,--export=events_count \
   -Wl,--export=emulator_init -Wl,--export=emulator_run -Wl,--export=emulator_error \
