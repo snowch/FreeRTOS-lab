@@ -285,6 +285,11 @@ export async function runCh45Tests(browser,base) {
         } finally {release();await page.unroute(holdPattern);}
         await clear();assert(await page.locator('#run').isEnabled());
         r=await run();complete(r);identity(r,quant,scenario(5,chapter5[0]),ACTUAL);quantOracle(37,100)(r);
+        await select(FAST);
+        await page.route(holdPattern,async route=>{const response=await route.fetch(),bytes=await response.body();bytes[bytes.length-1]^=1;await route.fulfill({response,body:bytes});});
+        try {const corrupted=await run();assert.match(corrupted.error,/integrity/i);assert(!corrupted.events,'Altered selected kernel object must fail before execution');await assertConsoleCleared(page);}
+        finally {await page.unroute(holdPattern);}
+        r=await run();complete(r);identity(r,quant,scenario(5,chapter5[0]),FAST);quantOracle(37,200)(r);
         await widths();await setTheme(page,'dark');await widths();
 
         // Real malformed lesson capture, not mock output. A success marker
@@ -302,8 +307,8 @@ export async function runCh45Tests(browser,base) {
             worker.onerror=e=>{clearTimeout(timer);worker.terminate();reject(Error(e.message));};
             worker.postMessage({protocol:1,runId:712,scenario:sc,mode,profileId:pid,source,expectedManifestHash:mhash});
         }),{url:local('worker.js?v='+mhash),sc,mode,pid,source,mhash});}
-        for(const [sc,mode,pid,source] of [[scenario(5,chapter5[0]),ACTUAL,COOP,quant],[scenario(5,chapter5[0]),ACTUAL,'unknown-profile',quant],[scenario(5,chapter5[3]),MODEL,FAST,baseline(5,chapter5[3])],[scenario(5,chapter5[0]),MODEL,FAST,quant]]){
-            const bad=await direct(sc,mode,pid,source);assert.match(bad.error,/profile|mode|scenario/i);assert(!bad.events,'Invalid request must not reach execution');
+        for(const [sc,mode,pid,source,reason] of [[scenario(5,chapter5[0]),ACTUAL,COOP,quant,/Scenario\/profile mismatch/i],[scenario(5,chapter5[0]),ACTUAL,'unknown-profile',quant,/Scenario\/profile mismatch/i],[scenario(5,chapter5[3]),MODEL,FAST,baseline(5,chapter5[3]),/Scenario\/profile mismatch/i],[scenario(5,chapter5[0]),MODEL,FAST,quant,/Scenario\/mode mismatch/i]]){
+            const bad=await direct(sc,mode,pid,source);assert.match(bad.error,reason);assert(!bad.events,'Invalid request must not reach execution');
         }
         const wrap32='#include <stdint.h>\n#include <stdio.h>\n#include "lab_model.h"\nint main(void) { uint32_t start=0xfffffffdu, now=3u; printf("Modular elapsed: %u\\n", (unsigned)(uint32_t)(now-start)); lab_event(100,1,0,0); return 0; }';
         const modular=await direct(scenario(5,chapter5[3]),MODEL,MODEL,wrap32);complete(modular);identity(modular,wrap32,scenario(5,chapter5[3]),MODEL);assert.equal(modular.stdout,'Modular elapsed: 6\n');
