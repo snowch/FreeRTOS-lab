@@ -69,6 +69,14 @@ def string(value: object, where: str) -> str:
     return value
 
 
+def learner_text(value: object, where: str) -> str:
+    """Required course instructions must not send a learner out to the web."""
+    text = string(value, where)
+    need(not re.search(r"https?://|\bwww\.|(?:^|[\s(])//[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#]|\b)", text, re.IGNORECASE),
+         where, "external references belong only in optional chapter provenance; provide required guidance locally")
+    return text
+
+
 def string_list(value: object, where: str, *, nonempty: bool = False) -> list[str]:
     need(isinstance(value, list), where, "expected a list")
     actual = [string(item, f"{where}[{i}]") for i, item in enumerate(value)]
@@ -99,7 +107,7 @@ def load_chapters() -> list[dict]:
         need(type(number) is int and 1 <= number <= 21, where, "chapter must be an integer from 1 to 21")
         need(path.parent.name == f"{number:02d}", where, "chapter number must match manifest directory")
         need(number == len(chapters) + 1, where, "chapters must be sequential from 1")
-        string(chapter.get("title"), f"{where}.title")
+        learner_text(chapter.get("title"), f"{where}.title")
         string(chapter.get("provenance"), f"{where}.provenance")
         lessons = chapter.get("lessons")
         need(isinstance(lessons, list) and bool(lessons), where, "lessons must be a nonempty list")
@@ -110,7 +118,7 @@ def load_chapters() -> list[dict]:
             need(bool(SLUG.fullmatch(ident)) and ident not in known_ids, loc, "invalid or duplicate lesson ID")
             scenario = string(lesson.get("scenario"), f"{loc}.scenario")
             need(scenario == f"ch{number}-{ident}" and scenario not in scenarios, loc, "invalid or duplicate scenario ID")
-            string(lesson.get("title"), f"{loc}.title")
+            learner_text(lesson.get("title"), f"{loc}.title")
             need(type(lesson.get("minutes")) is int and 1 <= lesson["minutes"] <= 120, loc, "invalid estimated minutes")
             mode = lesson.get("mode")
             need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
@@ -130,25 +138,26 @@ def load_chapters() -> list[dict]:
                 for key, name in labels.items():
                     need(bool(re.fullmatch(r"0|[1-9][0-9]*", key)) and int(key) <= 0xffffffff,
                          loc, "task label keys must be unsigned numeric tags")
-                    string(name, f"{loc}.taskLabels[{key}]")
+                    learner_text(name, f"{loc}.taskLabels[{key}]")
                 need(len(set(labels.values())) == len(labels), loc, "duplicate task labels")
             prerequisites = string_list(lesson.get("prerequisites"), f"{loc}.prerequisites")
             need(set(prerequisites) <= (known_ids | {"basic-c"}), loc, "prerequisites must be known earlier lesson IDs")
-            string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)
+            for i, objective in enumerate(string_list(lesson.get("objectives"), f"{loc}.objectives", nonempty=True)):
+                learner_text(objective, f"{loc}.objectives[{i}]")
             for field in TEXT_FIELDS:
-                string(lesson.get(field), f"{loc}.{field}")
+                learner_text(lesson.get(field), f"{loc}.{field}")
             definitions = lesson.get("definitions")
             need(isinstance(definitions, list) and bool(definitions), loc, "definitions must be nonempty")
             terms = []
             for i, definition in enumerate(definitions):
                 need(isinstance(definition, dict), loc, "definition must be an object")
-                terms.append(string(definition.get("term"), f"{loc}.definitions[{i}].term"))
-                string(definition.get("meaning"), f"{loc}.definitions[{i}].meaning")
+                terms.append(learner_text(definition.get("term"), f"{loc}.definitions[{i}].term"))
+                learner_text(definition.get("meaning"), f"{loc}.definitions[{i}].meaning")
             need(len(set(terms)) == len(terms), loc, "duplicate definitions")
             assessment = lesson.get("assessment")
             need(isinstance(assessment, dict), loc, "assessment is required")
-            string(assessment.get("prompt"), f"{loc}.assessment.prompt")
-            string(assessment.get("answer"), f"{loc}.assessment.answer")
+            learner_text(assessment.get("prompt"), f"{loc}.assessment.prompt")
+            learner_text(assessment.get("answer"), f"{loc}.assessment.answer")
             source = string(lesson.get("source"), f"{loc}.source")
             source_path = (path.parent / source).resolve()
             need(not Path(source).is_absolute() and source_path.is_relative_to(path.parent.resolve()),

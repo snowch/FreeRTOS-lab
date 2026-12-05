@@ -170,3 +170,24 @@ browser network is denied after explicit Offline save. Offline readiness
 means a fully verified learning release; optional large corresponding-source
 archives and external websites are clearly online-only. Profile changes and
 updates may never silently overwrite a draft or open another version's assets.
+
+## Self-contained learner content
+
+After one verified Offline save, every published lesson and its assessment,
+including a route never previously opened, must be readable and runnable
+without any network, external toolchain or account. Include necessary
+prerequisite guidance and explanations in the course, not external web pages.
+Use chapter provenance for optional upstream web references; the generator
+rejects external URLs in required learner text. This rule does not restrict
+source-code comments or licence notices. If learners must inspect a particular
+upstream code path, include the necessary exact pinned excerpts locally
+with path, revision, line ranges and licence/copyright. Follow the Chapter 6
+walkthrough example, with a build-time source comparison. Upstream links are
+supplemental only.
+
+Keep physical hardware and its local serial terminal optional; the cached
+Pico 2 browser UF2 builder needs no native SDK/compiler or connection. The
+advanced native Arm source ZIP can be exported offline, but its separate
+first-time host build may need network dependencies. Validate starter and
+meaningful named edits through the all-route offline CI matrix, including
+firmware and any selectable profiles.

@@ -109,11 +109,12 @@ tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root
   firmware/pico2/lesson firmware/pico2/browser-rv32 firmware/pico2/FreeRTOSConfig.h firmware/pico2/pins.json firmware/pico2/THIRD_PARTY.md \
   tools/package-pico2-lesson.py tools/build-pico2-lesson.sh tools/pico2-lesson-build-env.sh tools/prepare-pico2-build.sh tools/prepare-pico2-rv32-runtime.sh tools/prepare-pico2-rv32-assets.py tools/prepare-pico2-rv32-sources.sh \
   tests/firmware/verify_lesson.py tests/firmware/verify_artifacts.py tests/firmware/verify_rv32.py tests/firmware/verify_rv32_matrix.py tests/firmware/prepare-lesson-matrix.py tests/firmware/lesson-matrix.json \
-  site/pico2-worker.js site/pico2 site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/fonts site/icons site/offline.js site/offline.css site/offline-worker.js package.json package-lock.json tests/browser tests/runtime-probes/ch89 tests/native tests/model \
+  site/pico2-worker.js site/pico2 site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/fonts site/icons site/offline.js site/offline.css site/offline-worker.js package.json package-lock.json tests/browser tests/runtime-probes/ch89 tests/native tests/model tests/content \
   | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/package-pico2-lesson.py --kit "$assets/pico2-kit.json"
 python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision" "$configs"
 python3 tools/generate-course.py
 python3 tools/generate-course.py --check --kernel-source "$kernel" --kernel-revision "$kernel_revision"
+python3 -B tests/content/check-generator.py
 python3 tools/check-site.py
