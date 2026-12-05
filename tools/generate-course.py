@@ -227,7 +227,7 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 </dialog>
 <main id="main" class="shell">{body}
 <footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. Pico 2 projects are optional; physical board measurements are not verified.</p>
-<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a></p>
+<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}sources/pico-rv32-PROVENANCE.md">Pico 2 firmware sources and provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a></p>
 </footer>
 </main>
 {config}

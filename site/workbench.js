@@ -365,7 +365,7 @@ function firmwareProfileDescriptor() {
 }
 
 async function fetchFirmwareWorkerBytes(path, signal) {
-  const response = await fetch(new URL(path, assetBase), {cache:'no-store', signal});
+  const response = await fetch(new URL(path, assetBase), {cache:'no-store', redirect:'error', signal});
   if (!response.ok) throw new Error(path + ' (HTTP ' + response.status + ')');
   const reader = response.body?.getReader();
   if (!reader) throw new Error('Missing firmware worker response body.');
