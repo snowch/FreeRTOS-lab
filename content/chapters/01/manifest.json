@@ -6,6 +6,8 @@
     {
       "id": "first-run",
       "title": "Run your first two-task program",
+      "goal": "Run two tasks (independent activities), then change the sensor's `READING_BASE` from 37 to 53.",
+      "firstRun": "Choose Build & run. With the starter, Console shows Sensor readings 37 and 38. Look for Status updates too.",
       "minutes": 6,
       "mode": "freertos-browser",
       "prerequisites": [
@@ -69,6 +71,8 @@
     {
       "id": "two-task-timeline",
       "title": "See two activities share one CPU",
+      "goal": "See two activities share one CPU. Change `STATUS_PERIOD_TICKS` from 6 to 3 and compare their timing.",
+      "firstRun": "Build & run the starter. Console reports Sensor readings and Status updates at kernel ticks (emulated timer counts).",
       "minutes": 8,
       "mode": "freertos-browser",
       "prerequisites": [
@@ -120,6 +124,8 @@
     {
       "id": "meeting-deadlines",
       "title": "Meet a deadline, not just a throughput target",
+      "goal": "Compare meeting a deadline (a due time) with completing work. Change `WORK_TICKS` from 2 to 5.",
+      "firstRun": "Build & run. Compare each Job's completion tick with its due tick; read the misses count.",
       "minutes": 11,
       "mode": "freertos-browser",
       "prerequisites": [

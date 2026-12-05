@@ -6,6 +6,8 @@
     {
       "id": "queue-copy-and-capacity",
       "title": "Send copied items through a bounded queue",
+      "goal": "Observe items copied into a bounded queue (a waiting line). Increase `QUEUE_DEPTH` from 2 to 3.",
+      "firstRun": "Build & run. Compare Send 4's result and the values returned by successful receives.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": [
@@ -69,6 +71,8 @@
     {
       "id": "queue-block-wake-and-timeout",
       "title": "Wait for an item or space, with a timeout",
+      "goal": "Watch tasks wait for an item or room in a queue. Shorten `SEND_WAIT_TICKS` from 5 to 2.",
+      "firstRun": "Build & run. Compare Sender 3 and Receiver 3 return statuses and ticks, including the timeout after your edit.",
       "minutes": 11,
       "mode": "freertos-browser",
       "profiles": [
@@ -130,6 +134,8 @@
     {
       "id": "queue-backpressure-and-loss",
       "title": "Choose between dropping work and bounded backpressure",
+      "goal": "Compare dropping an item with waiting for queue space. Change `SEND_WAIT_TICKS` from 0 to 4.",
+      "firstRun": "Build & run. Compare accepted, dropped and delivered counts, then inspect Offer call/return ticks.",
       "minutes": 10,
       "mode": "freertos-browser",
       "profiles": [
@@ -192,6 +198,8 @@
     {
       "id": "pointer-queue-ownership",
       "title": "Pass ownership safely with pointer queues",
+      "goal": "Pass references to a fixed set of packet objects safely between tasks. Reduce `POOL_SIZE` from 2 to 1.",
+      "firstRun": "Build & run. Compare each producer's slot and consumer's value, then the verified count of distinct free slots.",
       "minutes": 10,
       "mode": "freertos-browser",
       "profiles": [

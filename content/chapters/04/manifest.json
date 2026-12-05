@@ -6,6 +6,8 @@
     {
       "id": "ready-priority-selection",
       "title": "Choose among ready tasks by priority",
+      "goal": "Compare the order in which eligible tasks are chosen. Change `B_PRIORITY` from 1 to 3.",
+      "firstRun": "Build & run. Read First checkpoint and Second checkpoint in Console; compare after the edit.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": [
@@ -63,6 +65,8 @@
     {
       "id": "preemption-at-a-release",
       "title": "See a higher-priority task become ready",
+      "goal": "Observe whether a newly ready high-priority task interrupts the low-priority task; compare the two Browser configurations.",
+      "firstRun": "Build & run the starter, then select Cooperative · time slicing off · 100 Hz and build again. Compare High job response ticks.",
       "minutes": 11,
       "mode": "freertos-browser",
       "profiles": [
@@ -120,6 +124,8 @@
     {
       "id": "equal-priority-time-slicing",
       "title": "Compare equal-priority task turns",
+      "goal": "See two ready tasks of equal scheduling priority share the CPU with time slicing on and off (turn-taking at ticks).",
+      "firstRun": "Build & run with the default configuration, then select Preemptive · time slicing off · 100 Hz and build again. Compare the Busy-loop checkpoints counts.",
       "minutes": 10,
       "mode": "freertos-browser",
       "profiles": [

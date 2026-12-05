@@ -6,6 +6,8 @@
     {
       "id": "tick-quantization",
       "title": "Convert milliseconds into kernel ticks",
+      "goal": "See how milliseconds become whole kernel ticks. Compare 100 Hz and 200 Hz, then change `REQUEST_MS` from 25 to 15.",
+      "firstRun": "Build & run. Read Tick rate, Requested delay and elapsed ticks. With 100 Hz selected, the starter converts 25 ms to 2 ticks.",
       "minutes": 7,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser", "freertos-preemptive-200hz"],
@@ -41,6 +43,8 @@
     {
       "id": "relative-vs-periodic",
       "title": "Keep periodic work on a planned phase",
+      "goal": "Compare waiting relative to each call with following a periodic schedule. Change `USE_ABSOLUTE` from 0 to 1.",
+      "firstRun": "Build & run. Compare Job start ticks and Start intervals in Console.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
@@ -77,6 +81,8 @@
     {
       "id": "late-periodic-job",
       "title": "Detect an overrun and a missed deadline",
+      "goal": "Observe work that finishes after its deadline. Change `SECOND_WORK` from 2 to 5.",
+      "firstRun": "Build & run. Check Job completion versus due ticks, misses and the Wait after job rows.",
       "minutes": 8,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
@@ -113,6 +119,8 @@
     {
       "id": "wrap-safe-elapsed",
       "title": "Measure elapsed time across counter wrap",
+      "goal": "Compare elapsed-time tests when a small model counter wraps back to zero. Change `WAIT_STEPS` from 8 to 4.",
+      "firstRun": "Build & run the standalone C model. Find First naive true and first safe true in Console (logical slots, not kernel ticks).",
       "minutes": 7,
       "mode": "concept-model",
       "profiles": ["concept-model"],
@@ -148,6 +156,8 @@
     {
       "id": "scheduling-time-milestone",
       "title": "Milestone: keep a periodic sample on time",
+      "goal": "Keep a periodic sample on time. Compare preemptive and cooperative scheduling, then shorten `LOW_WORK_TICKS` from 3 to 1.",
+      "firstRun": "Build & run, then select Cooperative · time slicing off · 100 Hz and build again. Compare High job starts, completions and misses.",
       "minutes": 9,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser", "freertos-cooperative-100hz"],
