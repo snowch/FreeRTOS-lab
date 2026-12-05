@@ -279,6 +279,31 @@ async function corruptRepair(page,base,manifest,server){
             assert.match(await brokenPage.locator('body').textContent(),/No complete verified offline copy/);assert.equal(await brokenPage.locator('#code').count(),0);
         }finally{await brokenPage.close();}
     }finally{server?.network(true);await page.context().setOffline(false);}
+    // Deterministic reconnect race: an earlier metadata check is still
+    // pending when the browser reports online. The first request genuinely
+    // fails; the queued refresh must fetch actual metadata again and expose
+    // known-size Repair. No cached or invented ready response is substituted.
+    if(server){
+        await openDisclosure(page,'offline-details');
+        const check=page.locator('#offline-check');
+        await waitUntil(async()=>await check.isEnabled(),'Status check settled before reconnect race');
+        const url=new URL('release.json',base).href;
+        let reached,release,calls=0;
+        const first=new Promise(resolve=>{reached=resolve;});
+        const blocked=new Promise(resolve=>{release=resolve;});
+        await page.route(url,async route=>{
+            calls++;
+            if(calls===1){reached();await blocked;await route.abort('failed');}
+            else await route.continue();
+        });
+        try{
+            await check.click();await Promise.race([first,sleep(15000).then(()=>{throw Error('Metadata request did not reach race');})]);
+            await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+            release();
+            await waitUntil(async()=>calls>=2 && await page.locator('#offline-save').isVisible() && await page.locator('#offline-save').isEnabled(),'Reconnect queues a real later metadata check',30000);
+        }finally{release();await page.unroute(url);}
+        console.log('PASS pending failed metadata check followed by online event rechecks exact release');
+    }
     // Repair is explicit. Never invoke a fake success message or bypass UI.
     await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
     await closeOffline(page);
