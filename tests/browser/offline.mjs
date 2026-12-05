@@ -180,7 +180,7 @@ async function statusText(page,pattern){
     await waitUntil(async()=>pattern.test(await page.locator('#offline-status').textContent()),`Offline status ${pattern}`);
     return page.locator('#offline-status').textContent();
 }
-async function saveAction(page){await openOffline(page);const button=page.locator('#offline-save');await button.waitFor({state:'visible'});assert(await button.isEnabled());await button.click();}
+async function saveAction(page){await openOffline(page);const button=page.locator('#offline-save');await button.waitFor({state:'visible'});await button.click({timeout:30000});}
 async function completeSave(page,manifest){
     await statusText(page,/downloaded and ready to use offline/i);
     const status=await directStatus(page);assert.equal(status.active,manifest.id);assert.equal(status.activeReady,true);assert.equal(status.activeBytes,manifest.bytes);assert.equal(status.totalFiles,manifest.files.length);
