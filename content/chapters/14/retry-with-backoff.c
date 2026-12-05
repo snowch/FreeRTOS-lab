@@ -109,11 +109,16 @@ static void observer(void *parameter)
     printf("Initial signal count: %u\n", initial);
     for (unsigned i = 0; i < 2; ++i) printf("Observer tick %u: Low %s\n", sampled[i], state_name(states[i]));
     printf("High: attempts %u; first call %u; last call %u; last return %u; exit %u\n", attempts, first_call, last_call, last_return, high_exit);
-    printf("High consumed signal: %u; complete retry window: %u; guard exhausted: %u\n", high_success, reached_window, attempts == ATTEMPT_LIMIT);
+    unsigned guard_exhausted = !high_success && attempts == ATTEMPT_LIMIT;
+    printf("High consumed signal: %u; complete retry window: %u; guard exhausted: %u\n", high_success, reached_window, guard_exhausted);
     printf("Low: start %u; Give call %u; return %u; %s\n", low_start, give_call, give_return, give_success ? "success" : "failure");
     printf("Final signal count: %u\n", final);
     printf("Capture ended at tick %u\n", horizon);
-    configASSERT(attempts > 0 && attempts < ATTEMPT_LIMIT && (high_success || reached_window));
+    /* A faster target may reach the attempt ceiling first. The capture
+       is incomplete for the retry-window question, but USB must remain
+       live and the actual bounded outcome must be reported. */
+    configASSERT(attempts > 0 && attempts <= ATTEMPT_LIMIT &&
+                 (high_success || reached_window || guard_exhausted));
     configASSERT(final + high_success == give_success);
     lab_event(100, attempts, high_success, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
