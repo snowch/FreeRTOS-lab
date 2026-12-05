@@ -461,7 +461,8 @@ export async function runCourseTests(browser, base) {
         const legend=await page.locator('#result').innerText();
         assert.match(legend,/TCB means task control block/i);
         assert.match(legend,/Effective priority is the priority currently used by the scheduler/i);
-        assert.match(legend,/Other switch-ins have no sensor\/status mapping/i);
+        assert.match(legend,/Other switch-ins have no application task-handle mapping/i);
+        assert.match(legend,/An address can be reused: lifetime numbers follow observed kernel creation\/deletion records/i);
         assert.match(legend,/idle task/i);
         await edit(first+'\n#error narrow_screen_diagnostic\n');
         assert(await inspectLink.isHidden(),'Edit invalidates result jump');
