@@ -2015,7 +2015,7 @@
     }
     const hook=next(241,0),hookDelta=hook?.row[2],guard=hook?.row[3],largestAfter=next(243,1);
     if(!attempts.length||attempts.length!==successes+failed||guard!==Number(!failed&&attempts.length===limit)||(!failed&&!guard)||hookDelta!==failed||
-      !largestValid(largestAfter,previous))valid=false;
+      !largestValid(largestAfter,previous)||largestAfter?.row[2]>largestBefore?.row[2])valid=false;
     for(let i=1;i<=successes;i++){
       const release=next(240,i);
       if(!heapSampleValid(release,previous)||release?.row[2]-(previous?.row[2]??0)!==attempts[i-1].delta)valid=false;
@@ -2094,7 +2094,7 @@
     const valid=horizon!==null&&app.length===6&&setup?.row[0]===244&&setup.index<switches[0]?.index&&stackWords>=384&&stackWords<=512&&localWords>=16&&localWords<=64&&wordBytes===4&&
       work?.row[0]===245&&work.row[1]===1&&checksum===localWords*(localWords+1)/2&&selectedSample(switches,trace,work,1,work.row[2])&&
       samples.every(({state,sample},i)=>state?.row[0]===61&&trace.contexts[state.index]?.tag===1&&state.row[3]===2&&sample?.row[0]===246&&sample.row[1]===i+1&&
-        state.row[2]===sample.row[2]&&sample.row[3]>0&&sample.row[3]<=stackWords&&selectedSample(switches,trace,state,2,state.row[2])&&selectedSample(switches,trace,sample,2,sample.row[2]))&&
+        state.row[2]===sample.row[2]&&sample.row[3]>0&&sample.row[3]<stackWords&&selectedSample(switches,trace,state,2,state.row[2])&&selectedSample(switches,trace,sample,2,sample.row[2]))&&
       before.row[2]>=1&&work.row[2]>=2&&before.row[2]<work.row[2]&&after.row[2]>=4&&work.row[2]<after.row[2]&&after.row[2]<=horizon&&
       after.row[3]<=before.row[3]&&marker?.[1]===before.row[3]&&marker[2]===after.row[3];
     return {horizon,valid:Boolean(valid),stackWords,localWords,wordBytes,checksum,samples};
