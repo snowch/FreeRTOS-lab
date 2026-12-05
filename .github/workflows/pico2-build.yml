@@ -1,0 +1,22 @@
+name: Pico 2 native build candidate
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firmware-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and inspect pinned actual FreeRTOS Pico 2 firmware
+        run: tests/firmware/run.sh "$RUNNER_TEMP/pico2-cache" "$RUNNER_TEMP/pico2-candidates"
+      - name: Upload build-only artifacts (not physical evidence)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pico2-arm-secure-physical-unverified-${{ github.sha }}
+          path: ${{ runner.temp }}/pico2-candidates
+          if-no-files-found: error
