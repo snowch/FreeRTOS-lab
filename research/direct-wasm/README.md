@@ -47,7 +47,7 @@ Chromium loaded all assets from localhost and reported `crossOriginIsolated=fals
 | Critical section | Receiver is ready but cannot preempt until outer exit | Sender checkpoints 1,2, receiver 42, sender 3, all tick 0 |
 | Virtual interrupt | ISR at t3, wakes blocked high via `xQueueSendFromISR` after simulated ISR boundary | Actual callback asserts higher priority woken; entry, exit, receiver got 99 at tick 3 |
 | Invalid C | Real compiler diagnostic, no success result | `lab/app.c:18:22: error: expected expression`; typed error without trace |
-| Non-yielding loop | Stop terminates worker | `stopped` after execution phase; loop cannot preempt |
+| Non-yielding loop in main before scheduler | Stop terminates worker | `stopped` after execution phase; loop has no virtual tick boundary; this is not a scheduled-task preemption test |
 | Native-reference equivalent, value 731 | Same 8-checkpoint order/API assertions as independent POSIX fixture | Order 1..8, receiver 731, retained local 42 |
 | Native-reference equivalent, unseen edit to 1937 | Changed compiled value; same order and retained local | Order 1..8, receiver 1937, retained local 42, changed build ID |
 | Excessive evidence | Terminate with actual diagnostic | `Trace event limit exceeded` on >1024 application records |
