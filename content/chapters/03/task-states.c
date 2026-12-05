@@ -1,12 +1,35 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
 #define WORKER_DELAY_TICKS 4
 #define CAPTURE_TICKS 8
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 
 static TaskHandle_t observer_handle, worker_handle;
+
+typedef struct {
+    const char *task;
+    unsigned tick;
+    eTaskState state;
+} StateSample;
+static StateSample samples[5];
+static unsigned sample_count;
+static unsigned worker_start, worker_continue;
+
+static const char *state_name(eTaskState state)
+{
+    switch (state) {
+        case eRunning: return "Running";
+        case eReady: return "Ready";
+        case eBlocked: return "Blocked";
+        case eSuspended: return "Suspended";
+        default: return "Other";
+    }
+}
 
 static void delay_until(TickType_t target)
 {
@@ -21,17 +44,23 @@ static void delay_until(TickType_t target)
 static void sample_state(TaskHandle_t task)
 {
     eTaskState state = eTaskGetState(task);
-    lab_event(61, (unsigned)task, xTaskGetTickCount(), (unsigned)state);
+    unsigned tick = xTaskGetTickCount();
+    configASSERT(sample_count < 5);
+    samples[sample_count++] =
+        (StateSample){task == observer_handle ? "Observer" : "Worker", tick, state};
+    lab_event(61, (unsigned)task, tick, (unsigned)state);
 }
 
 static void worker(void *parameter)
 {
     (void)parameter;
     /* Phase 1 means the worker reached its delay. */
-    lab_event(63, 4, xTaskGetTickCount(), 1);
+    worker_start = xTaskGetTickCount();
+    lab_event(63, 4, worker_start, 1);
     vTaskDelay(WORKER_DELAY_TICKS);
     /* Phase 2 means it is executing again after the delay. */
-    lab_event(63, 4, xTaskGetTickCount(), 2);
+    worker_continue = xTaskGetTickCount();
+    lab_event(63, 4, worker_continue, 2);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 
@@ -55,7 +84,16 @@ static void observer(void *parameter)
     sample_state(worker_handle);
 
     delay_until(CAPTURE_TICKS);
-    lab_event(100, 5, 0, xTaskGetTickCount());
+    unsigned horizon = xTaskGetTickCount();
+    lab_trace_seal(horizon);
+    for (unsigned i = 0; i < sample_count; ++i) {
+        StateSample sample = samples[i];
+        printf("%s at tick %u: %s\n", sample.task, sample.tick,
+               state_name(sample.state));
+    }
+    printf("Worker entered delay at tick %u, continued at tick %u\n",
+           worker_start, worker_continue);
+    lab_event(100, 5, 0, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 

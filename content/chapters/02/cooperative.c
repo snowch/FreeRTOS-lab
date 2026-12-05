@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "lab_model.h"
 
 #define SENSOR_WORK_STEPS 5
@@ -7,7 +8,7 @@
 
 struct SensorStep { unsigned remaining; };
 static struct SensorStep sensor;
-static unsigned slot, pending, observed, observed_at;
+static unsigned slot, pending, observed, observed_at, pending_at, conversion_done_at;
 
 /* The model clock keeps moving even while a step holds the dispatcher. */
 static void advance(unsigned steps)
@@ -15,6 +16,7 @@ static void advance(unsigned steps)
     for (unsigned i = 0; i < steps; ++i) {
         ++slot;
         if (slot == BUTTON_AT) {
+            pending_at = slot;
             pending = 1;
             lab_event(52, 2, slot, 0);
         }
@@ -29,8 +31,10 @@ static void sensor_step(void)
     lab_event(54, 1, slot, chunk);
     advance(chunk); /* This step holds the dispatcher until it returns. */
     sensor.remaining -= chunk;
-    if (sensor.remaining == 0)
+    if (sensor.remaining == 0) {
+        conversion_done_at = slot;
         lab_event(51, 1, slot, 0);
+    }
 }
 
 static void status_step(void)
@@ -60,6 +64,11 @@ int main(void)
             advance(1);
     }
     LAB_ASSERT(sensor.remaining == 0 && observed);
+    puts("Concept model (logical slots, not kernel ticks)");
+    printf("Conversion completed at slot %u\n", conversion_done_at);
+    printf("Button pending at slot %u, observed at slot %u\n",
+           pending_at, observed_at);
+    printf("Button observation delay: %u slots\n", observed_at - pending_at);
     lab_event(100, observed, observed_at - BUTTON_AT, slot);
     return 0;
 }

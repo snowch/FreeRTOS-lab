@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -5,7 +6,11 @@
 #define USE_BUSY_WAIT 0
 #define CAPTURE_TICKS 10
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
+
+static unsigned status_ticks[CAPTURE_TICKS], status_count;
 
 static void sensor(void *parameter)
 {
@@ -22,14 +27,27 @@ static void sensor(void *parameter)
     } else {
         vTaskDelay(WAIT_TICKS);
     }
-    lab_event(51, 1, xTaskGetTickCount(), 0);
+    TickType_t completion = xTaskGetTickCount();
+    lab_event(51, 1, completion, 0);
 
     TickType_t target = start + CAPTURE_TICKS;
     TickType_t now = xTaskGetTickCount();
     configASSERT(now < target);
     vTaskDelay(target - now);
     configASSERT(xTaskGetTickCount() == target);
-    lab_event(100, 1, 0, xTaskGetTickCount());
+    unsigned horizon = xTaskGetTickCount();
+    unsigned captured_status_count = status_count;
+    lab_trace_seal(horizon);
+    printf("Wait started at tick %u, completed at tick %u\n",
+           (unsigned)start, (unsigned)completion);
+    unsigned before = 0;
+    for (unsigned n = 0; n < captured_status_count; ++n) {
+        printf("Status update at tick %u\n", status_ticks[n]);
+        if (status_ticks[n] < completion)
+            ++before;
+    }
+    printf("Status updates before completion: %u\n", before);
+    lab_event(100, 1, 0, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 
@@ -37,7 +55,10 @@ static void status(void *parameter)
 {
     (void)parameter;
     for (unsigned n = 1;; ++n) {
-        lab_event(21, n, xTaskGetTickCount(), n % 2);
+        unsigned tick = xTaskGetTickCount();
+        if (status_count < CAPTURE_TICKS)
+            status_ticks[status_count++] = tick;
+        lab_event(21, n, tick, n % 2);
         vTaskDelay(1);
     }
 }

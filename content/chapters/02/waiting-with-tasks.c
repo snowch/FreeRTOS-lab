@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -5,6 +6,8 @@
 #define BUTTON_AT 1
 #define HORIZON_TICKS 10
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 
 /* One synthetic input, latched once by the fixed tick callback.
@@ -12,12 +15,13 @@ extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 static volatile unsigned button_pending;
 /* Status writes these once; sensor reads them at the final horizon.
    These flags are a narrow single-core fixture, not general synchronization. */
-static volatile unsigned button_observed, observed_at;
+static volatile unsigned button_observed, observed_at, pending_at;
 
 void vApplicationTickHook(void)
 {
     TickType_t now = xTaskGetTickCountFromISR();
     if (!button_pending && now == BUTTON_AT) {
+        pending_at = now;
         button_pending = 1;
         lab_event(52, 2, now, 0);
     }
@@ -30,12 +34,19 @@ static void sensor_task(void *parameter)
     lab_event(50, 1, start, CONVERSION_WAIT_TICKS);
     /* Represent a peripheral conversion wait by blocking this task. */
     vTaskDelay(CONVERSION_WAIT_TICKS);
-    lab_event(51, 1, xTaskGetTickCount(), 0);
+    TickType_t completion = xTaskGetTickCount();
+    lab_event(51, 1, completion, 0);
     TickType_t elapsed = xTaskGetTickCount() - start;
     configASSERT(elapsed < HORIZON_TICKS);
     vTaskDelay(HORIZON_TICKS - elapsed);
     configASSERT(button_observed);
-    lab_event(100, button_observed, observed_at - BUTTON_AT, xTaskGetTickCount());
+    unsigned horizon = xTaskGetTickCount();
+    lab_trace_seal(horizon);
+    printf("Conversion completed at tick %u\n", (unsigned)completion);
+    printf("Button pending at tick %u, observed at tick %u\n",
+           pending_at, observed_at);
+    printf("Button observation delay: %u ticks\n", observed_at - pending_at);
+    lab_event(100, button_observed, observed_at - BUTTON_AT, horizon);
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 

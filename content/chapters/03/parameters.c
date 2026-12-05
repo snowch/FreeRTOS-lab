@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -10,6 +11,8 @@
 #define SAMPLE_COUNT 3
 #define CAPTURE_TICKS 10
 
+/* Finish the timed capture before reporting its recorded values. */
+extern void lab_trace_seal(unsigned tick);
 extern void lab_event(unsigned kind, unsigned id, unsigned a, unsigned b);
 
 typedef struct {
@@ -22,6 +25,11 @@ typedef struct {
 /* These objects remain alive for the entire program. */
 static const TaskArgs args_a = {A_INITIAL, A_INCREMENT, A_PERIOD_TICKS, 1};
 static const TaskArgs args_b = {B_INITIAL, B_INCREMENT, B_PERIOD_TICKS, 2};
+
+typedef struct {
+    unsigned tick, value;
+} Sample;
+static Sample samples[2][SAMPLE_COUNT];
 
 static void delay_until(TickType_t target)
 {
@@ -46,14 +54,24 @@ static void worker(void *parameter)
     for (unsigned n = 0; n < SAMPLE_COUNT; ++n) {
         delay_until(origin + n * args->period);
         /* Accumulator checkpoint: task tag, tick, value. */
-        lab_event(60, args->id, xTaskGetTickCount(), value);
+        samples[args->id - 1][n] = (Sample){xTaskGetTickCount(), value};
+        lab_event(60, args->id, samples[args->id - 1][n].tick, value);
         value += args->increment;
     }
 
     if (args->id == 1) {
         delay_until(origin + CAPTURE_TICKS);
         /* End the browser capture after both tasks' samples. */
-        lab_event(100, 2 * SAMPLE_COUNT, 0, xTaskGetTickCount());
+        unsigned horizon = xTaskGetTickCount();
+        lab_trace_seal(horizon);
+        for (unsigned i = 0; i < 2; ++i) {
+            for (unsigned n = 0; n < SAMPLE_COUNT; ++n) {
+                Sample sample = samples[i][n];
+                printf("Task %c: tick %u, value %u\n",
+                       i == 0 ? 'A' : 'B', sample.tick, sample.value);
+            }
+        }
+        lab_event(100, 2 * SAMPLE_COUNT, 0, horizon);
     }
 
     /* Task entry functions must not return. */
