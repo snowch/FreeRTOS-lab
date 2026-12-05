@@ -412,6 +412,60 @@ export async function runCourseTests(browser, base) {
             await page.setViewportSize({width,height:800});
             assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Course page overflow at '+width);
         }
+        // Narrow-screen run feedback is beside the controls, not only at
+        // the bottom of the source panel. Running must not unexpectedly move
+        // the learner away from their program; navigation is an explicit link.
+        await page.setViewportSize({width:320,height:740});
+        await openLesson('first-run');
+        await reset(first);
+        const inspectLink=page.locator('#inspect-results');
+        assert(await inspectLink.isHidden(),'No jump to stale/absent results');
+        assert.equal(await status.getAttribute('role'),'status');
+        assert.equal(await status.getAttribute('aria-live'),'polite');
+        await page.locator('#run').scrollIntoViewIfNeeded();
+        await page.locator('#run').focus();
+        const beforeRun=await page.evaluate(()=>({scrollY, focus:document.activeElement?.id}));
+        assert.equal(beforeRun.focus,'run');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>window.output!==null,{}, {timeout:35000});
+        const narrowResult=await page.evaluate(()=>window.output);
+        await periodic(narrowResult,37,6,first,scenarioOf('first-run'));
+        assert.equal(await status.innerText(),'Completed');
+        assert.equal(await page.locator('#results-status').innerText(),'Completed');
+        assert.equal(await page.locator('#results-status').getAttribute('role'),null,'One live status region');
+        assert.equal(await page.locator('#results-status').getAttribute('aria-live'),null,'Mirror does not announce twice');
+        const afterRun=await page.evaluate(()=>({scrollY, focus:document.activeElement?.id, tag:document.activeElement?.tagName}));
+        assert(Math.abs(afterRun.scrollY-beforeRun.scrollY)<=24,'Run completion does not steal scroll');
+        assert(afterRun.focus==='run'||afterRun.tag==='BODY','No automatic focus jump to results');
+        const runBox=await page.locator('#run').boundingBox();
+        const statusBox=await status.boundingBox();
+        assert(runBox&&statusBox);
+        assert(statusBox.y>=runBox.y && statusBox.y-(runBox.y+runBox.height)<150,'Live completion cue near Run controls');
+        assert(statusBox.y>=0 && statusBox.y+statusBox.height<=740,'Completion cue is on screen after run');
+        assert(await inspectLink.isVisible());
+        assert.equal(await inspectLink.getAttribute('href'),'#results-heading');
+        assert.match(await inspectLink.innerText(),/inspect results/i);
+        await inspectLink.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>location.hash==='#results-heading');
+        assert(await page.locator('#results-heading').evaluate(e=>{
+            const rect=e.getBoundingClientRect();return rect.top>=0&&rect.top<innerHeight;
+        }),'Explicit keyboard navigation brings results into view');
+        assert.equal(await page.evaluate(()=>document.activeElement?.id),'results-heading','Fragment target accepts keyboard focus');
+        const legend=await page.locator('#result').innerText();
+        assert.match(legend,/TCB means task control block/i);
+        assert.match(legend,/Effective priority is the priority currently used by the scheduler/i);
+        assert.match(legend,/Other switch-ins have no sensor\/status mapping/i);
+        assert.match(legend,/idle task/i);
+        await edit(first+'\n#error narrow_screen_diagnostic\n');
+        assert(await inspectLink.isHidden(),'Edit invalidates result jump');
+        const narrowError=await run();
+        assert.equal(typeof narrowError.error,'string');
+        assert(await inspectLink.isVisible(),'Failure also offers explicit jump to details');
+        assert.match(await status.innerText(),/failed/i);
+        await reset(first);
+        console.log('PASS 320px nearby live run cue, no auto-scroll/focus, keyboard result jump, trace terminology and failure feedback');
+
         await page.locator('#theme-select').selectOption('light');
         const light=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
         await page.locator('#theme-select').selectOption('dark');
