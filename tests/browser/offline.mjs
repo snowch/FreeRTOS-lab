@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {runOfflineCourseMatrix} from './offline-course-matrix.mjs';
 import {countNotifyOracle,sharedFlagsOracle} from './ch1011.mjs';
+import {wakeIsrOracle,timerLoadOracle,DAEMON1,DAEMON3} from './ch1213.mjs';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile,stat,mkdtemp,mkdir,writeFile,cp,rm} from 'node:fs/promises';
@@ -162,10 +163,10 @@ async function buildBoard(page,source,scenario='ch5-tick-quantization'){
 }
 async function recordBoard(artifact,manifest,persistent=false,subdir=null){
     const explicit=persistent&&process.env.PICO2_OFFLINE_EVIDENCE_DIR;
-    assert(subdir===null||['ch89','ch1011'].includes(subdir),'Fixed evidence subdirectory only');
+    assert(subdir===null||['ch89','ch1011','ch1213'].includes(subdir),'Fixed evidence subdirectory only');
     const dest=explicit?resolve(explicit,...(subdir?[subdir]:[])):await mkdtemp(join(tmpdir(),'freertos-offline-uf2-'));
     if(explicit){await mkdir(dest,{recursive:true});const {readdir}=await import('node:fs/promises');const names=await readdir(dest);
-        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json',...(!subdir?['ch89','ch1011']:[])];
+        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json',...(!subdir?['ch89','ch1011','ch1213']:[])];
         assert(names.length===0||(names.includes(owned[0])&&names.every(n=>owned.includes(n))),'Offline evidence destination empty or prior test-owned');
         await writeFile(join(dest,owned[0]),'Generated offline browser QA artifacts; never flashed.\n');}
     try{
@@ -247,6 +248,24 @@ async function verifyFreshRun(page,base,manifest,{local}={}){
     await assertConsole(page,flagsResult);assert.equal(await page.evaluate(()=>window.output?.buildHash),flagsResult.buildHash);
     await recordBoard(flagsBoard,manifestHash,local,'ch1011');
     console.log('PASS offline Ch11 edited actual notification count and shared event-group flags plus same-source board UF2');
+    // Actual tick-hook and both new timer profiles must work from a single
+    // saved release without any additional external fetch. The board build
+    // uses the same draft but the separately fixed daemon4/queue8 profile.
+    await loaded(page,base,'chapters/12/tick-isr-wake-task/');await readyEditor(page);
+    const wake=await edit(page,[['#define WORKER_PRIORITY 3','#define WORKER_PRIORITY 1'],['#define BACKGROUND_END_TICK 6','#define BACKGROUND_END_TICK 5']]);
+    await run(page,wake,manifestHash,r=>wakeIsrOracle(1,2,5)(r));
+    await loaded(page,base,'chapters/13/timer-callback-under-load/');await readyEditor(page);
+    const timer=await edit(page,[['#define BACKGROUND_END_TICK 6','#define BACKGROUND_END_TICK 5']]);
+    assert.equal(await page.locator('#profile-select').inputValue(),DAEMON1);
+    const low=await run(page,timer,manifestHash,r=>timerLoadOracle(5,DAEMON1)(r));
+    await page.locator('#profile-select').selectOption(DAEMON3);assert.equal(await page.locator('#code').inputValue(),timer);assert.equal(await page.evaluate(()=>window.output),null);
+    const high=await run(page,timer,manifestHash,r=>timerLoadOracle(5,DAEMON3)(r));
+    assert.equal(low.sourceHash,high.sourceHash);assert.notEqual(low.configHash,high.configHash);assert.notEqual(low.buildHash,high.buildHash);
+    const timerBoard=await buildBoard(page,timer,'ch13-timer-callback-under-load');
+    assert.notEqual(timerBoard.fields['Board configuration SHA-256'],high.configHash);
+    await assertConsole(page,high);assert.equal(await page.evaluate(()=>window.output?.buildHash),high.buildHash);
+    await recordBoard(timerBoard,manifestHash,local,'ch1213');
+    console.log('PASS offline Ch12 tick-hook edited ISR wake and both real timer daemon presets, same-source fixed board UF2');
     return {quant,model};
 }
 async function visual(browser,base,inventory){
