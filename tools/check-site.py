@@ -53,7 +53,8 @@ def main():
     try:
         manifest = json.loads((SITE / "assets/manifest.json").read_text())
         board = manifest["pico2"]
-        assert board["target"] == "rp2350-riscv"
+        if board["target"] != "rp2350-riscv":
+            raise ValueError("Incorrect board firmware target")
         for name, path in (("workerSha256", "pico2-worker.js"),
                            ("builderSha256", "pico2/build.js"),
                            ("converterSha256", "pico2/uf2.js")):
@@ -68,7 +69,7 @@ def main():
                 data = target.read_bytes()
                 if manifest["assets"][name] != {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}:
                     raise ValueError(f"Stale Pico 2 asset {name}")
-    except (OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(f"Cannot validate browser Pico 2 firmware assets: {exc}")
     refs = 0
     for path, page in pages.items():
