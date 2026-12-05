@@ -1,16 +1,16 @@
 # Browser RV32 runtime — execution contract and provenance
 
-The shared browser runtime has two explicitly different profiles. **FreeRTOS
+The shared browser runtime has two explicitly different execution modes. **FreeRTOS
 (browser)** executes edited learner C against the actual upstream pinned
 FreeRTOS kernel and architectural context switching. **Concept model**
 executes edited original freestanding C that defines its own logical
 model rules; it links no FreeRTOS kernel, port, or other RTOS
-implementation. Neither profile is physical Pico 2 firmware.
+implementation. The actual-kernel mode has separately built, fixed scheduler/tick-rate profiles. Neither mode is physical Pico 2 firmware.
 
-Both profiles compile locally and execute actual RV32 instructions on an
+Both modes compile locally and execute actual RV32 instructions on an
 upstream CPU interpreter compiled to WebAssembly inside an isolated
 browser worker. The fixed guest is one RV32IM machine-mode hart with
-1 MiB RAM at `0x80000000`. The actual-kernel profile configures the
+1 MiB RAM at `0x80000000`. Each actual-kernel profile configures the
 machine timer at `0x1100bff8` (time) and `0x11004000` (compare), and
 uses the real upstream context save/restore, ECALL and MRET. The model
 profile does not configure the kernel or its timer.
@@ -79,12 +79,12 @@ qualified for course activities.
 ## Time and evidence
 
 The emulator increments its modeled timer once per CPU step (including
-exception boundary steps); the fixed kernel profile uses 10,000 modeled
-increments per tick. The upstream timer comparator triggers after exceeding
+exception boundary steps); the 100 Hz fixed profiles use 10,000 modeled
+increments per tick; the 200 Hz profile uses 5,000 increments per tick. The upstream timer comparator triggers after exceeding
 the match value, not on exact equality. These are deterministic *virtual*
 ticks and a functional model of interrupts, not cycle-accurate behavior,
 browser milliseconds or actual RP2350 microseconds. Timer, ECALL and MRET
-operate on the emulated RISC-V architectural state. This profile can
+operate on the emulated RISC-V architectural state. The preemptive profiles can
 preempt arbitrary supported RV32 busy loops at emulated machine-timer
 boundaries when MIE/MTIE is set, not only API-call boundaries.
 
@@ -132,7 +132,7 @@ kind 90 = capture seal (zero, captured tick or slot, zero);
 kind 99 = assertion (tag,line/code,extra); kind 100 = application
 completion (value A,value B,tick or logical slot, according to the
 selected mode). Build identity hashes the selected scenario, its mode
-token, submitted C bytes, selected fixed profile config digest and the
+token, explicit fixed profile ID, submitted C bytes, selected fixed profile config digest and the
 manifest of all runtime/binary inputs. The separate ELF digest is the hash of linked
 machine-code artifact. The manifest contains the exact asset hashes and
 kernel, compiler, port, emulator identities. The editor checks the manifest
@@ -154,6 +154,85 @@ errors return diagnostics without guest trace or stdout.
 A worker is disposed after completion, cancellation, timeout or editing.
 No physical measurements, mobile hardware performance or runtime safety
 certification are claimed.
+
+## Fixed browser configurations (#17)
+
+These are actual independent compilations of the same pinned 11.2.0
+kernel and upstream port, not an editable kernel macro or an application-
+side simulation of different scheduling policies. The site generator
+creates deterministic exact `FreeRTOSConfig.h` variants via
+`tools/browser_profiles.py`. GCC compiles all eight startup, support,
+kernel and port objects separately against each generated header; the
+manifest records each object and exact configuration digest. The same
+GCC console object is shared because it has no kernel dependency.
+
+| Fixed profile ID | Preemption | Equal-priority time slicing | Tick rate | Modeled increments/tick |
+| --- | --- | --- | --- | --- |
+| `freertos-browser` | on | on | 100 Hz | 10,000 |
+| `freertos-noslice-100hz` | on | off | 100 Hz | 10,000 |
+| `freertos-cooperative-100hz` | off | off | 100 Hz | 10,000 |
+| `freertos-preemptive-200hz` | on | on | 200 Hz | 5,000 |
+
+`concept-model` is the separate standalone C mode with null scheduler
+and tick-rate configuration fields, not another actual FreeRTOS profile.
+Every canonical scenario has a mode (`manifest.scenarios`) and a distinct
+ordered allowlist of fixed configuration IDs (`manifest.scenarioProfiles`),
+default first. Older scenarios default to their original mode ID; alternate
+profiles cannot be arbitrarily selected for unrelated lessons. The worker
+checks mode, scenario, profile ID, exact supported object list, config path,
+preemption, slicing and tick rate fields. It verifies all object and source
+bundle hashes, validates the selected config digest and installs only that
+header at `/FreeRTOSConfig.h` for TinyCC. The selected configuration ID and
+its digest are included in build identity separately from execution mode;
+all fields remain bound to the generated manifest. The exposed setup paths
+refer to the exact selected header (alternates under `/profiles/<id>/`).
+
+`INCLUDE_xTaskDelayUntil` is enabled. We qualified the real upstream API
+and the unmodified upstream `pdMS_TO_TICKS` macro for the bounded integer
+constant requests **25, 15, and 5 ms**. The macro uses 64-bit arithmetic;
+TinyCC constant-folds these specific conversion expressions. A dynamic
+`volatile unsigned request=25; pdMS_TO_TICKS(request)` is **not supported**
+by this compiler (actual diagnostic `implement me: gen_opil(<86>)`). Do not
+replace the actual macro with fabricated conversion output or imply arbitrary
+64-bit operations are qualified. Zero converted ticks is not a positive sleep.
+`xTaskDelayUntil` returns `pdFALSE` when the next target is already equal to
+or past the call-time tick; this alone does not prove a missed deadline.
+
+Local direct Chromium Worker qualification used the exact generated profile
+assets (a temporary isolated scenario allowlist for the probe only; old
+canonical learner scenario allowlists remain unchanged). The same edited C
+with a task using the actual APIs gave:
+
+| Profile | `pdMS_TO_TICKS(25/15/5)` | Actual tick before/after positive delay/end | Returns positive/equal/late |
+| --- | --- | --- | --- |
+| default 100 Hz | 2/1/0 | 0/2/2 | 1/0/0 |
+| no slicing 100 Hz | 2/1/0 | 0/2/2 | 1/0/0 |
+| cooperative 100 Hz | 2/1/0 | 0/2/2 | 1/0/0 |
+| preemptive 200 Hz | 5/3/1 | 0/2/2 | 1/0/0 |
+
+All completed with status 1, distinct config/build hashes; the 100 Hz
+probe executed 26,365 steps (default) versus 16,365 at 200 Hz for the
+same two-tick wait plus reporting. These observed emulated steps are not
+physical time. Equal-priority peers busy until tick 4, followed by a
+reporter at tick 5, produced first execution ticks 0/1 and loop counts
+719/724 on the default; on the no-slice build one peer ran in the busy
+window (0/-1, counts 1451/0). Which peer wins initially is not promised.
+A separately compiled high-priority task delayed one tick while a lower
+priority task stayed ready until tick 3: high task logged its start at
+tick 1 on the default, tick 3 on cooperative. These are actual observed
+kernel outcomes from the bounded programs, not scheduler rules inferred
+from a synthetic visualizer. Canonical chapter-specific integrated tests
+will verify all named source/profile variants and independent native
+references before publishing #17.
+
+The optional Pico 2 RP2350 RISC-V browser firmware build and native Arm
+fallback use their separately fixed **100 Hz preemptive/slicing** board
+configurations, independent of the selected emulated profile. The same
+constant conversion/periodic API probe compiled and linked to actual
+board-target RISC-V ELF/UF2; no physical test was performed. The SDK port
+and board timer-service task, target clock and interrupt setup differ.
+A board build is not evidence for the browser's alternate scheduler
+settings, emulated tick outcomes, or physical transfer/timing.
 
 ## Guest console and capture boundaries
 

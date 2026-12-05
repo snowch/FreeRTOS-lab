@@ -20,6 +20,7 @@
 #define configMTIME_BASE_ADDRESS 0x1100bff8
 #define configMTIMECMP_BASE_ADDRESS 0x11004000
 #define INCLUDE_vTaskDelay 1
+#define INCLUDE_xTaskDelayUntil 1
 #define INCLUDE_vTaskSuspend 1
 #define INCLUDE_vTaskDelete 1
 #define INCLUDE_eTaskGetState 1

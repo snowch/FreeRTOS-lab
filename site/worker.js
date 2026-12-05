@@ -4,35 +4,60 @@ const RAM_BYTES=1048576;
 const STEP_LIMIT=1000000;
 const STDOUT_LIMIT=16384;
 const port='kernel112/portable/GCC/RISC-V';
+// Independent worker allowlist: alternate IDs are fixed full kernel builds,
+// not a request to override arbitrary FreeRTOSConfig.h definitions.
+const DEFAULT='freertos-browser';
+const MODEL='concept-model';
+const BASE_OBJECTS=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o'];
+const actualProfiles={
+    [DEFAULT]:[true,true,100],
+    'freertos-noslice-100hz':[true,false,100],
+    'freertos-cooperative-100hz':[false,false,100],
+    'freertos-preemptive-200hz':[true,true,200],
+};
 const PROFILES=Object.freeze({
-    'freertos-browser': {
-        mode:'FreeRTOS (browser)', timeDomain:'virtual FreeRTOS ticks / emulated steps',
-        configPath:'/FreeRTOSConfig.h',
-        objects:['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']
-    },
-    'concept-model': {
-        mode:'Concept model', timeDomain:'logical model slots (not emulator steps or kernel ticks)',
+    ...Object.fromEntries(Object.entries(actualProfiles).map(([id,[preemption,timeSlicing,tickRateHz]])=>{
+        const prefix=id===DEFAULT?'':`profiles/${id}/`;
+        const configPath='/'+prefix+'FreeRTOSConfig.h';
+        return [id,{
+            mode:'FreeRTOS (browser)', modeToken:DEFAULT,
+            timeDomain:'virtual FreeRTOS ticks / emulated steps',
+            configPath, objects:[...BASE_OBJECTS.map(name=>prefix+name),'console.o'],
+            setupPaths:[configPath,'/start.S','/support.c','/image.ld','/console.c'],
+            preemption,timeSlicing,tickRateHz,timerIncrementsPerTick:1000000/tickRateHz,
+        }];
+    })),
+    [MODEL]:{
+        mode:'Concept model', modeToken:MODEL,
+        timeDomain:'logical model slots (not emulator steps or kernel ticks)',
         configPath:'/model/lab_model.h',
-        objects:['model_start.o','model_support.o','console.o']
+        objects:['model_start.o','model_support.o','console.o'],
+        setupPaths:['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
+        preemption:null,timeSlicing:null,tickRateHz:null,timerIncrementsPerTick:null,
     }
 });
 function selectProfile(manifest,data) {
-    // Older actual-only callers may omit mode, but no request can switch
-    // execution domains by changing a scenario label or manifest receipt.
-    const modeToken=data.mode===undefined?'freertos-browser':data.mode;
-    if(typeof modeToken!=='string'||!Object.hasOwn(PROFILES,modeToken))
-        throw Error('Unsupported execution mode');
+    // Older callers may omit mode/profileId and get the original default;
+    // the scenario remains separately bound to its execution domain.
+    const modeToken=data.mode===undefined?DEFAULT:data.mode;
+    if(modeToken!==DEFAULT&&modeToken!==MODEL)throw Error('Unsupported execution mode');
     const scenario=typeof data.scenario==='string'?data.scenario:'';
     if(!Object.hasOwn(manifest.scenarios||{},scenario)||manifest.scenarios[scenario]!==modeToken)
         throw Error('Scenario/mode mismatch: select a scenario in the requested execution mode');
-    const profile=manifest.profiles?.[modeToken];
-    const expected=PROFILES[modeToken];
-    if(!profile||profile.mode!==expected.mode||profile.timeDomain!==expected.timeDomain||
-        profile.configPath!==expected.configPath||
-        !/^[a-f0-9]{64}$/.test(profile.configSha256)||
-        JSON.stringify(profile.objects)!==JSON.stringify(expected.objects))
+    const profileId=data.profileId===undefined?modeToken:data.profileId;
+    const allowed=manifest.scenarioProfiles?.[scenario];
+    if(!Array.isArray(allowed)||!allowed.length||allowed[0]!==modeToken||
+        new Set(allowed).size!==allowed.length||
+        allowed.some(id=>typeof id!=='string'||!Object.hasOwn(PROFILES,id)||PROFILES[id].modeToken!==modeToken))
+        throw Error('Invalid fixed-profile availability in asset manifest');
+    if(typeof profileId!=='string'||!allowed.includes(profileId))
+        throw Error('Scenario/profile mismatch: select an allowed fixed configuration');
+    const profile=manifest.profiles?.[profileId];
+    const expected=PROFILES[profileId];
+    if(!profile||!/^[a-f0-9]{64}$/.test(profile.configSha256)||
+        Object.entries(expected).some(([key,value])=>JSON.stringify(profile[key])!==JSON.stringify(value)))
         throw Error('Invalid or unsupported profile in asset manifest');
-    return {modeToken,scenario,profile};
+    return {modeToken,scenario,profileId,profile};
 }
 const diagnostics=[];
 function log(line) {
@@ -120,7 +145,7 @@ self.onmessage=async({data})=>{
         }
         const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));
         if(manifest.version!==2)throw Error('Unsupported asset manifest');
-        const {modeToken,scenario,profile}=selectProfile(manifest,data);
+        const {modeToken,scenario,profileId,profile}=selectProfile(manifest,data);
         const kernelLinked=modeToken==='freertos-browser';
         const [sourcesBytes,compilerBytes,linkerBytes,emulatorBytes,...objects]=await Promise.all(
             ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...profile.objects]
@@ -139,7 +164,7 @@ self.onmessage=async({data})=>{
         // Full identity includes exact source, immutable config, and all generated
         // compiler, port, kernel, emulator and runtime identities. ELF hash is
         // separate because equivalent source may produce the same machine code.
-        const identity={protocol:PROTOCOL,scenario,mode:modeToken,sourceHash,manifestHash,configHash:profile.configSha256};
+        const identity={protocol:PROTOCOL,scenario,mode:modeToken,profileId,sourceHash,manifestHash,configHash:profile.configSha256};
         const buildHash=await sha256(new TextEncoder().encode(JSON.stringify(identity)));
         const loaded=performance.now();
         const toolOptions={noInitialRun:true,print:log,printErr:log};
@@ -148,10 +173,13 @@ self.onmessage=async({data})=>{
             // A conceptual model is not an alternate fake FreeRTOS port:
             // the actual kernel API/config headers are absent from its FS.
             const shared=name.startsWith('/headers/');
-            const actual=kernelLinked&&(name==='/FreeRTOSConfig.h'||name.startsWith('/kernel112/'));
+            const actual=kernelLinked&&name.startsWith('/kernel112/');
             const model=!kernelLinked&&name==='/model/lab_model.h';
             if(name.endsWith('.h')&&(shared||actual||model))write(compiler.FS,name,text);
         }
+        // Install only the selected kernel header at the canonical C include
+        // path. Other profiles are not visible to this compiler instance.
+        if(kernelLinked)write(compiler.FS,'/FreeRTOSConfig.h',sources[profile.configPath]);
         write(compiler.FS,'/main.c',data.source);
         const includes=kernelLinked?['-I/headers','-I/','-I/kernel112/include','-I/'+port]
             :['-I/headers','-I/model'];
@@ -196,7 +224,7 @@ self.onmessage=async({data})=>{
             throw Error('Concept model emitted a reserved kernel hook kind; no valid model trace is available');
         send({
             done:true, buildHash,elfHash,identity,sourceHash,configHash:profile.configSha256,
-            mode:profile.mode, modeToken, timeDomain:profile.timeDomain,
+            mode:profile.mode, modeToken, profileId, timeDomain:profile.timeDomain,
             kernelLinked, linkedObjects:profile.objects,
             kernelRevision:kernelLinked?manifest.kernelRevision:null,emulatorRevision:manifest.emulatorRevision,
             traceSchemaVersion:1, events:rows, status:result,error:e.emulator_error(),
