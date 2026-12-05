@@ -517,7 +517,7 @@
     const jobs = new Map();
     const conversions = [];
     for (const [index,[kind,id,time,extra]] of rows.entries()) {
-      if (kind === 70) { conversions.push({ms:id,start:time,ticks:extra}); continue; }
+      if (kind === 70) { conversions.push({ms:id,start:time,ticks:extra,sequence:index}); continue; }
       if (![30,31,32,71,72,74].includes(kind)) continue;
       if (!jobs.has(id)) jobs.set(id, {id, invalid:false});
       const job = jobs.get(id);
@@ -536,16 +536,27 @@
     let consistent = horizon !== null && ordered.length > 0 && ordered.length === marker[1] &&
       ordered.every((job,i) => {
         const pair = tick(job.start) && tick(job.completion) && job.startSequence < job.completionSequence && job.start <= job.completion && job.completion <= horizon;
-        if (job.invalid || !pair) return false;
-        if (quantization ? job.planned !== undefined : (!tick(job.planned) || job.planned > job.start || (withDue ? (!tick(job.due) || job.due < job.planned) : job.due !== undefined))) return false;
+        if (job.invalid || !pair || job.id !== i+1) return false;
+        if (quantization ? job.planned !== undefined : (!tick(job.planned) || job.plannedSequence >= job.startSequence || job.planned > job.start || (withDue ? (!tick(job.due) || job.due < job.planned) : job.due !== undefined))) return false;
+        // These lessons record a single task's sequential jobs. Equal tick
+        // values are legal, but completion must precede the next start in
+        // both capture order and nondecreasing tick time.
+        if (i > 0 && (ordered[i-1].completionSequence >= job.startSequence || ordered[i-1].completion > job.start)) return false;
         const expectsCall = quantization ? conversions[0]?.ticks > 0 : i < ordered.length-1;
         if (!expectsCall) return job.call === undefined && job.returned === undefined;
-        // A call's wake target can be in the past (absolute periodic API).
-        // The trace records observed call and return ticks separately.
-        return tick(job.call) && tick(job.returned) && tick(job.target) && job.callSequence < job.returnedSequence &&
-          job.call <= job.returned && job.returned <= horizon && (quantization ? job.call >= job.start && job.returned <= job.completion : job.call >= job.completion && job.returnedSequence < ordered[i+1].startSequence && job.returned <= ordered[i+1].start);
+        // Validate observed record order, not the kernel's internal call
+        // tick. In particular, an absolute pdFALSE return can legitimately
+        // occur when its wake target equals or predates the actual call.
+        const callAndReturn = tick(job.call) && tick(job.returned) && tick(job.target) &&
+          job.callSequence < job.returnedSequence && job.call <= job.returned && job.returned <= horizon &&
+          (job.returnCode === 0 || job.returned >= job.target);
+        if (!callAndReturn) return false;
+        if (quantization) return job.startSequence < job.callSequence && job.returnedSequence < job.completionSequence &&
+          job.call >= job.start && job.returned <= job.completion;
+        return job.completionSequence < job.callSequence && job.call >= job.completion &&
+          job.returnedSequence < ordered[i+1].startSequence && job.returned <= ordered[i+1].start;
       });
-    if (quantization) consistent = consistent && conversions.length === 1 && ordered.length === 1 && conversions[0].start === ordered[0].start && conversions[0].ticks === marker[2];
+    if (quantization) consistent = consistent && conversions.length === 1 && ordered.length === 1 && conversions[0].sequence < ordered[0].startSequence && conversions[0].start === ordered[0].start && conversions[0].ticks === marker[2];
     else if (withDue) consistent = consistent && conversions.length === 0 && ordered.filter(job => job.completion > job.due).length === marker[2];
     else consistent = consistent && conversions.length === 0 && marker[2] === 0;
     return {horizon, conversions, ordered, successfulCapture:Boolean(consistent), quantization, withDue};
