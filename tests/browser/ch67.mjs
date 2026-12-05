@@ -314,12 +314,25 @@ export async function runCh67Tests(browser,base) {
         assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
         await set(editDefines(source,{QUEUE_DEPTH:4}));const invalid=await run();assert.equal(invalid.status,2);assert.equal(invalid.error,99);assert.equal(rows(invalid,100).length,0);
         assert.equal(await page.locator('#queue-summary').getAttribute('data-successful-capture'),'false');
-        await set(source);await page.click('#run');await page.waitForFunction(()=>document.querySelector('#stop')&&!document.querySelector('#stop').disabled);await page.click('#stop');
+        // Hold a real verified kernel-object request to make cancellation
+        // deterministic even on a fast host, rather than racing completion.
+        await set(source);let release,observed;const held=new Promise(resolve=>{release=resolve;}),reached=new Promise(resolve=>{observed=resolve;});
+        const holdPattern='**/assets/tasks.o';await page.route(holdPattern,async route=>{observed();await held;await route.abort().catch(()=>{});});
+        try {
+            await page.click('#run');await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(Error('Actual queue kernel object request was not reached')),10000))]);
+            await page.click('#stop');
+        } finally {release();await page.unroute(holdPattern);}
         assert.equal(await page.evaluate(()=>window.output),null);await assertConsoleCleared(page);
         await set(editDefines(source,{QUEUE_DEPTH:3,THIRD_VALUE:91}));const final=await run();copyOracle(3,91)(final);identity(final,await editor.inputValue(),7,ch7[0]);
         await editorTools(page);const bundle=readZip(await download('#download-bundle'));
         assert.equal(bundle.get('main.c'),await editor.inputValue());
-        const config=manifest.profiles[ACTUAL].configPath;assert.equal(bundle.get('FreeRTOSConfig.h'),sources[config]);
+        const config=manifest.profiles[ACTUAL].configPath;assert.equal(bundle.get('FreeRTOSConfig.h'),sources[config]);assert.deepEqual(JSON.parse(bundle.get('runtime-manifest.json')),manifest);
+        const badProfile=await page.evaluate(({url,source,mhash})=>new Promise((resolve,reject)=>{
+            const worker=new Worker(url,{type:'module'}),timer=setTimeout(()=>{worker.terminate();reject(Error('Worker test timeout'));},30000);
+            worker.onmessage=({data})=>{if(data.done){clearTimeout(timer);worker.terminate();resolve(data);}};
+            worker.onerror=e=>{clearTimeout(timer);worker.terminate();reject(Error(e.message));};
+            worker.postMessage({protocol:1,runId:733,scenario:'ch7-queue-copy-and-capacity',mode:'freertos-browser',profileId:'freertos-cooperative-100hz',source,expectedManifestHash:mhash});
+        }),{url:local('worker.js?v='+mhash),source,mhash});assert.match(badProfile.error,/Scenario\/profile mismatch/i);assert(!badProfile.events);
         assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
         console.log('PASS Chapter 6–7 incomplete trace/invalid bounds, stop/recovery, actual console and config/source ZIP, fixed profile identities');
     }finally{await page.close();}
