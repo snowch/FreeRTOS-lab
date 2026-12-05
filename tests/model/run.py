@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="freertos-ready-model-") as directory:
 with tempfile.TemporaryDirectory(prefix="freertos-interleaving-model-") as directory:
     temp = Path(directory)
     model = (ROOT / "content/chapters/08/lost-update-interleaving.c").read_text(encoding="utf-8")
-    for start, mode in [(0, 0), (0, 1), (0, 2), (0, 3), (7, 0), (7, 1), (19, 2), (31, 3)]:
+    for start, mode in [(0, 0), (0, 1), (0, 2), (0, 3), (7, 0), (7, 1), (7, 2), (19, 2), (31, 3)]:
         source = define(define(model, "START_COUNT", start), "UPDATE_MODE", mode)
         (temp / "model.c").write_text(source, encoding="utf-8")
         run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-Dmain=model_main",
