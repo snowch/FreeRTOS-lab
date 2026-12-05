@@ -73,6 +73,9 @@ cp "$kernel/LICENSE.md" "$sources/FreeRTOS-Kernel-LICENSE.md"
 git -C "$cache/kernel" archive "$kernel_revision" | gzip -n > "$sources/FreeRTOS-Kernel-source.tar.gz"
 cp "$emulator/LICENSE" "$sources/mini-rv32ima-LICENSE"
 git -C "$cache/emulator" archive "$emulator_revision" mini-rv32ima/mini-rv32ima.h LICENSE | gzip -n > "$sources/mini-rv32ima-source.tar.gz"
-tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" runtime/rv32 tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/prepare-browser-compiler.sh site/worker.js site/index.html site/workbench.js site/workbench.css docs/browser-rv32-runtime.md docs/third-party-browser.md package.json package-lock.json tests/browser/spike.mjs | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
+tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -cf - -C "$root" runtime/rv32 content/chapters tools/prepare-browser-runtime.sh tools/prepare-browser-sources.py tools/prepare-browser-compiler.sh tools/generate-course.py tools/templates tools/check-site.py docs/browser-rv32-runtime.md docs/third-party-browser.md site/worker.js site/workbench.js site/observations.js site/zip.js site/theme.js site/workbench.css site/index.html site/workbench.js site/workbench.css docs/browser-rv32-runtime.md docs/third-party-browser.md package.json package-lock.json tests/browser/spike.mjs | gzip -n > "$sources/lab-rv32-runtime-source.tar.gz"
 cp docs/browser-rv32-runtime.md "$sources/RUNTIME-PROVENANCE.md"
 python3 tools/prepare-browser-sources.py "$kernel" "$assets" "$kernel_revision" "$emulator_revision"
+python3 tools/generate-course.py
+python3 tools/generate-course.py --check
+python3 tools/check-site.py
