@@ -1,0 +1,175 @@
+{
+  "chapter": 4,
+  "title": "Scheduling choices",
+  "provenance": "Original FreeRTOS Lab scheduling examples, explanations and assessments. Actual kernel source and scheduling semantics reference FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/task.h . Application checkpoints report recorded values from executing C, while actual kernel switch hooks record selection. Browser tick-scale observations are not physical timing or processor-utilization measurements. The selectable browser profiles are fixed, separately built configurations; optional board firmware has its own separately qualified fixed configuration.",
+  "lessons": [
+    {
+      "id": "ready-priority-selection",
+      "title": "Choose among ready tasks by priority",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "busy-wait-or-block"
+      ],
+      "objectives": [
+        "Predict which worker will get selected first when both are ready but their priorities differ.",
+        "Match actual kernel state samples and ordered application checkpoints to task priorities, then verify a reversed priority assignment.",
+        "Distinguish ready-list eligibility and actual task selection; explain what cannot be predicted from priority alone when priorities tie."
+      ],
+      "context": "A controller receives a measurement to validate and a status display to refresh. Both workers can execute as soon as the controller blocks. Which worker will actually get a turn first? FreeRTOS uses task priorities to choose among eligible tasks. A high-priority controller samples two actual task states and priorities, then delays to let both workers run. Each worker records a single checkpoint and parks. This isolates a scheduling choice: neither worker is continually busy, no peripheral is involved, and the controller does not assign the observed order. Its report comes from the records the two executing workers wrote.",
+      "definitions": [
+        {
+          "term": "Priority",
+          "meaning": "A number indicating the scheduling preference of a task among eligible tasks. In FreeRTOS a larger number means higher priority; this configuration accepts task priorities 0 through 4."
+        },
+        {
+          "term": "Ready list",
+          "meaning": "A kernel list of tasks eligible to run, organized by priority. When the kernel makes a scheduling selection, it selects from the highest-priority nonempty ready list. The running task remains eligible, but only one task executes at a time on this single-core profile."
+        },
+        {
+          "term": "Checkpoint",
+          "meaning": "A record deliberately written by executing application code, here when it enters the short ordered log. It is not itself the kernel's scheduler selection hook."
+        },
+        {
+          "term": "Tie",
+          "meaning": "Two or more eligible tasks have the same priority. Their relative selection order depends on scheduling and ready-list history, not on higher-versus-lower priority."
+        }
+      ],
+      "source": "ready-priority.c",
+      "scenario": "ch4-ready-priority-selection",
+      "events": "scheduling",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "Controller"
+      },
+      "prediction": "Begin with this lesson's starter. In main.c find A_PRIORITY, B_PRIORITY and the controller's priority of 4 in xTaskCreate. Predict whether A and B are Ready or Running when Controller samples them; predict which worker will write the first checkpoint after Controller blocks. A uses priority 2 and B uses priority 1.",
+      "run": "Locate eTaskGetState and uxTaskPriorityGet in controller. They ask the kernel directly. Both workers execute the same entry function with their own ID. The short taskENTER_CRITICAL/taskEXIT_CRITICAL pair protects only the shared checkpoint log from interleaving; this is a protection mechanism we study later, not a change to either task's assigned priority. Keep it in place. Each worker parks with a long delay after recording its checkpoint. Controller gives both workers a bounded opportunity to run, seals the capture and prints recorded observations. Select Build & run, wait for Completed, then read Console.",
+      "inspect": "Read the A priority and B priority lines, including the sampled state and tick. Then read First checkpoint and Second checkpoint. Are both workers eligible when Controller makes its samples? Which worker checkpoint actually appears first? For the underlying selection, open Trace, timeline and metrics: locate the two eTaskGetState sample records and the actual kernel switch-in hooks for A then B. The tick may be the same on several records; capture order still distinguishes them. No continuous ready-list snapshot is generated.",
+      "edit": "Change only #define B_PRIORITY 1 to #define B_PRIORITY 3. Predict the state samples and the first worker checkpoint before rebuilding. Build & run and compare the new Console output and optional kernel selection hooks.",
+      "interpret": "The starter samples A and B as Ready at tick 0; Controller is running and both are eligible but neither is selected at that moment. When Controller delays, A writes the first checkpoint, followed by B, both at observed tick 0. With B_PRIORITY equal to 3, Controller still outranks both workers when it samples them; now B writes first. The configured priorities were changed through the actual task creation arguments, so this is observed FreeRTOS ordering, not an application sort. When tasks share a priority, the priority rule alone cannot decide the tie. These tick-scale observations do not measure physical task-switch latency.",
+      "exercise": "Keep the edited priority 3 for B, and change #define A_PRIORITY 2 to #define A_PRIORITY 1. Predict both sampled priorities and which worker writes first after Controller blocks. Build & run, then inspect the actual samples and checkpoint order. Explain why making an already lower priority smaller does not reverse this observed order.",
+      "hint": "Controller remains priority 4. Wait until it blocks before comparing the two workers. Among the eligible workers a larger priority number is preferred. Priority is not the numeric task ID.",
+      "assessment": {
+        "prompt": "A priority-2 task is Ready and a priority-3 task is Blocked. Which of those two can be selected now? If both are Ready, which is preferred? If their priorities tie, can you predict an exact first checkpoint from the priority values alone? Does a Ready sample establish all subsequent task states?",
+        "answer": "Only the ready task is eligible now; the higher-priority blocked task cannot execute until ready. If both are ready, priority 3 is preferred. Equal priority is a tie, so scheduling and ready-list history matter. A state sample is the result of one API call, not a continuous state recording. The actual later kernel switch-in hooks provide separate selection evidence."
+      },
+      "transfer": "Reset to starter, change only #define B_PRIORITY 1 to #define B_PRIORITY 2 and predict both sampled states and priorities. Run and identify the actual first checkpoint rather than assuming the answer. Inspect which worker was selected in the actual trace and explain why an equal numerical priority does not itself prove a universal first-selection order. In an application, choose distinct priorities only when the required scheduling preference justifies the difference."
+    },
+    {
+      "id": "preemption-at-a-release",
+      "title": "See a higher-priority task become ready",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser",
+        "freertos-cooperative-100hz"
+      ],
+      "prerequisites": [
+        "ready-priority-selection"
+      ],
+      "objectives": [
+        "Predict and verify when an actual higher-priority delayed task runs under preemptive and cooperative kernel configurations.",
+        "Compare nominal job releases with recorded task start and finish ticks; calculate response as finish minus nominal release.",
+        "Change the elapsed busy-work interval, predict the difference between the two profiles, and distinguish elapsed ticks from CPU time and physical latency."
+      ],
+      "context": "A monitoring application has background processing that remains eligible during a short busy interval and an urgent event-reporting job released periodically. If the urgent job becomes ready while the background task is executing, can it run immediately? We will use the actual FreeRTOS scheduling mechanism and change a fixed kernel configuration, not reimplement scheduling in the application. High (priority 3) records a common tick origin and delays to planned releases at offsets 2, 6 and 10. Low (priority 2) attempts three busy intervals at offsets 0, 4 and 8. Each task records start and finish ticks when it really executes. The default Low interval ends three elapsed ticks after its start. High's short job consists of checkpoints, not a physical workload.",
+      "definitions": [
+        {
+          "term": "Nominal release",
+          "meaning": "A planned tick offset at which a job is intended to become eligible; here offsets are relative to a recorded origin tick. It is not proof the task actually executes then."
+        },
+        {
+          "term": "Preemptive scheduling",
+          "meaning": "An eligible higher-priority task can replace a lower-priority running task without waiting for that running task to block voluntarily. The example uses actual timer-driven kernel scheduling."
+        },
+        {
+          "term": "Cooperative scheduling",
+          "meaning": "Here the fixed FreeRTOS configuration disables preemption. When the delayed High task becomes ready, it does not automatically displace a busy Low task at the tick boundary. Low has to block, yield, or reach an appropriate scheduling point before High runs."
+        },
+        {
+          "term": "Response time",
+          "meaning": "Observed job finish minus its nominal release, in ticks for this experiment. Zero at tick resolution does not imply zero real processing time or latency."
+        }
+      ],
+      "source": "preemption-release.c",
+      "scenario": "ch4-preemption-at-a-release",
+      "events": "scheduling",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Low",
+        "2": "High"
+      },
+      "prediction": "Begin with the starter and choose the default preemptive 100 Hz browser configuration. On paper mark Low's planned intervals (0 to 3, 4 to 7, 8 to 11), and High's releases (2, 6, 10). Which task is eligible at each High release? Predict High's actual job start ticks first in the preemptive configuration, then in the cooperative configuration. Assume the bounded browser setup, not a hardware timing guarantee.",
+      "run": "Read wait_until: it delays only if the planned offset has not been reached. Low records its actual start, spins until the tick difference has reached LOW_WORK_TICKS, records completion, then eventually waits or parks. High delays to each planned release and records its start and finish. These loops use elapsed ticks, not measured CPU demand; a preempted Low task can spend part of the interval ready but not running. After all three jobs of both tasks have been recorded, High seals the capture and reports the observations. Build & run in the default preemptive profile. When Completed, read Console. Then select the cooperative 100 Hz profile using Browser configuration and build again without changing main.c.",
+      "inspect": "In both runs, note Capture origin tick; job times in Console are relative offsets. Read the Low job and High job release, start and finish values. Compare High's response values across profiles. Open Trace, timeline and metrics; find actual kernel switch-ins of High and Low around the High release at offset 2. To distinguish a job checkpoint from a selection, match the phase and actual tick; the trace stores absolute tick values. Compare the selected, read-only kernel configurations rather than treating them as editable application constants.",
+      "edit": "With the same starter, change only #define LOW_WORK_TICKS 3 to #define LOW_WORK_TICKS 1. Predict High's response in both fixed browser configurations, then run once with each configuration. Inspect the actual Low finish ticks and High job records.",
+      "interpret": "With preemption enabled, High starts and finishes at offsets 2, 6 and 10. Low finishes at 3, 7 and 11 despite the higher-priority task being selected during its elapsed busy intervals. High's tick-scale responses are 0. With cooperative scheduling, Low remains executing until it blocks or parks, at offsets 3, 7 and 11. High starts and finishes at those offsets, so its responses are 1 tick. With LOW_WORK_TICKS equal to 1, Low finishes at 1, 5 and 9; it blocks before each High release, so High is selected at 2, 6 and 10 even with cooperative scheduling. This is an actual profile contrast, not a universal latency bound. The Pico 2 firmware action still builds the separately fixed preemptive, time-slicing 100 Hz board configuration; it does not reproduce the selected cooperative browser profile. The board has not been physically measured.",
+      "exercise": "Reset to starter and change LOW_WORK_TICKS from 3 to 2. Predict Low's finish offsets and High's response under both fixed profiles; run each and inspect. What changes when Low reaches the end of its busy interval on the same tick as the planned High release? Use actual record order if the ticks tie.",
+      "hint": "When Low reaches its elapsed interval it can block while waiting for the next release (or park after the last job). The urgent job need not wait an extra whole tick simply because both events share a tick count. Read capture order and avoid assuming sub-tick timing from equal tick labels.",
+      "assessment": {
+        "prompt": "Why can High become Ready at offset 2 yet execute at offset 3 in the cooperative example? What observation supports actual preemption in the default run? Does Low's three elapsed ticks establish that Low executed three whole ticks of CPU work? What would a reported response of zero mean?",
+        "answer": "When Low remains eligible and executing, the cooperative configuration does not automatically select High when its delay expires. High runs when Low blocks or parks. In the preemptive default trace, a real kernel switch-in of High occurs during Low's recorded elapsed interval. Low's time includes any interruption by High and is not CPU execution demand. A zero response at tick resolution means the release and observed finish share a tick offset, not zero latency. The browser observations do not determine a physical response guarantee."
+      },
+      "transfer": "Imagine the background job can choose either the one-tick or three-tick elapsed busy interval and the urgent checkpoint must finish in the same tick as its planned release in this experiment. Use your actual results to select the better choice across both profiles. Explain whether you would require a separate physical deadline analysis and what must be measured before claiming a real device meets that requirement."
+    },
+    {
+      "id": "equal-priority-time-slicing",
+      "title": "Compare equal-priority task turns",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser",
+        "freertos-noslice-100hz"
+      ],
+      "prerequisites": [
+        "preemption-at-a-release"
+      ],
+      "objectives": [
+        "Verify from actual recorded checkpoints whether both ready equal-priority peers run during a bounded busy interval with time slicing enabled.",
+        "Disable time slicing with the separately built browser configuration and identify the initially selected peer and when its peer actually runs.",
+        "Predict and test how giving one peer a higher priority changes the selection behavior, without claiming fairness or physical CPU-share measurement."
+      ],
+      "context": "Two background workers are equally important and each remains eligible while waiting for the end of a chosen four-tick interval. How does the kernel share opportunities to execute when neither worker voluntarily blocks until the interval ends? A controller (priority 4) establishes one common origin and delays. Each worker initially has priority 2, records when its own entry starts, records at most the first busy-loop checkpoint it observes per tick, and parks at the end. The console groups the records by worker; the optional actual kernel switch-in sequence gives the chronology. We compare fixed preemptive kernels with time slicing on and off, not a simulated scheduler.",
+      "definitions": [
+        {
+          "term": "Equal-priority peers",
+          "meaning": "Tasks with the same priority value. They compete within that priority only while eligible; a higher-priority eligible task is preferred over both."
+        },
+        {
+          "term": "Time slicing",
+          "meaning": "A scheduler mechanism that can select a different ready task of the same priority at tick boundaries. It is enabled in the default profile, disabled in the alternative preemptive profile."
+        },
+        {
+          "term": "First observed checkpoint in a tick",
+          "meaning": "The application's first loop record with that tick value for a particular worker. It proves that worker executed some code in that tick; it does not count CPU cycles or prove an exact share of the CPU."
+        }
+      ],
+      "source": "time-slicing.c",
+      "scenario": "ch4-equal-priority-time-slicing",
+      "events": "scheduling",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "Controller"
+      },
+      "prediction": "Begin with the starter. Check that A_PRIORITY and B_PRIORITY are both 2, BUSY_TICKS is 4, and Controller has priority 4. Predict whether both peers will write busy-loop checkpoints at offsets 0 through 3 with time slicing enabled. Predict the effect of disabling time slicing: one peer starts first and the other must wait for the selected peer to block. Do not guess which peer is initially selected solely from equal priority values.",
+      "run": "Choose the default preemptive 100 Hz profile with time slicing on. Controller records the origin and delays, leaving both ready workers eligible for selection. Each worker records a first tick, repeatedly checks the elapsed tick count, records at most one busy-loop checkpoint per tick, and stops the loop at offset 4. Controller waits until both workers finish before sealing the capture. Build & run, wait for Completed, then read Console. Without editing the source, choose the preemptive 100 Hz time-slicing-off configuration and build again. Both kernels remain preemptive; only time slicing differs.",
+      "inspect": "Read Capture origin tick, A and B priorities, each worker\u2019s first tick, busy-loop checkpoints and finish tick. The times are offsets from the origin; Trace uses absolute ticks. Compare Busy-loop checkpoints: A and B counts across the two profiles. In the trace, the initial kernel switch-in of an equal-priority worker is observed, not assumed. Look for actual alternating switch-ins in ticks 0 through 3 with slicing on and the peer's switch-in at the end of the busy interval with slicing off. A checkpoint at offset 4 is a first or finish record, not busy-loop activity before offset 4.",
+      "edit": "Reset to the starter and select the default time-slicing-on configuration. Change only #define B_PRIORITY 2 to #define B_PRIORITY 3. Predict whether A can record a busy-loop checkpoint while B remains eligible. Build & run and compare both worker reports and the actual trace with the equal-priority case.",
+      "interpret": "When both peers are ready at equal priority and time slicing is enabled, the qualified browser starter records actual busy-loop activity for both across offsets 0 through 3. With slicing disabled, the initially selected peer remains eligible and executes through the busy interval, then parks at offset 4; the other peer's first tick is 4 and it has no busy-loop checkpoints before that offset. Giving B priority 3 causes an unequal-priority selection: B has busy-loop checkpoints at offsets 0, 1, 2 and 3, while A first runs at offset 4. Time slicing is not a rule that every task always gets the same number of turns. Readiness, priority, other scheduling events and kernel configuration matter. The records prove observed task entry, loop activity and finish, not an exact fraction of physical CPU time. The optional Pico 2 UF2 and Arm project build their own fixed preemptive/time-slicing 100 Hz board configuration; they do not transfer the slicing-off browser experiment. Physical execution remains unverified.",
+      "exercise": "Reset to the starter, choose the time-slicing-off profile again and rerun. Identify the initial peer from the recorded first tick and actual kernel selection, not from its letter. Check that the sum of the busy-loop checkpoint counts is 4 in this small example and explain why that count is not a CPU-time measurement.",
+      "hint": "A worker that first executes at offset 4 has reached the end of the busy interval before entering it; it still records first and finish ticks, then parks. Count only the busy-loop checkpoint lines, not every type of recorded event.",
+      "assessment": {
+        "prompt": "Two ready workers share priority 2 and stay eligible through a tick boundary. Why can they both record activity during a bounded interval when time slicing is enabled? What changes with time slicing disabled? Does enabling slicing allow a lower-priority worker to compete evenly with a continuously ready higher-priority worker?",
+        "answer": "The enabled equal-priority scheduling mechanism gives eligible peers opportunities at tick boundaries. In the specific disabled-profile experiment the initial peer remains eligible until it blocks at the end, so the other peer does not record busy activity beforehand. Equal-priority slicing does not override the highest-ready-priority rule; a continuously eligible higher-priority task is preferred. These observed sample counts are not a general fairness or time-share guarantee."
+      },
+      "transfer": "Reset to starter, select the time-slicing-on configuration, change only #define A_PRIORITY 2 to #define A_PRIORITY 3, and predict which worker records busy-loop checkpoints and which first runs at offset 4. Build & run. Explain why reversing which task has larger priority reverses the observed preference, regardless of the equal-priority tie behavior. In a system requiring timely status activity, consider when blocking instead of remaining continuously eligible would be useful."
+    }
+  ]
+}
