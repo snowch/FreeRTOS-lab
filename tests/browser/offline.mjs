@@ -331,7 +331,9 @@ async function cancelAtAsset(page,server,manifest,{previous=null}={}){
     const gate=server.hold(`releases/${manifest.id}/${file.path}`);
     try{
         await saveAction(page);
-        await Promise.race([gate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Save never requested held WASM asset')),30000))]);
+        let timer;
+        try{await Promise.race([gate.waiting,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Save never requested held WASM asset')),30000);})]);}
+        finally{clearTimeout(timer);}
         await page.locator('#offline-cancel').waitFor({state:'visible'});
         await waitUntil(async()=>await page.locator('#offline-progress').isVisible()&&await page.locator('#offline-progress').evaluate(e=>e.max>0&&e.value>0&&e.value<e.max),'Visible genuine partial download progress');
         await page.locator('#offline-cancel').click();
@@ -343,7 +345,12 @@ async function cancelAtAsset(page,server,manifest,{previous=null}={}){
     // Wait for UI to reflect retriable state. Retained prior release must not
     // be downgraded even while the replacement is incomplete.
     await waitUntil(async()=>!(await page.locator('#offline-save').isDisabled())&&await page.locator('#offline-save').isVisible(),'Resume button becomes available');
+    assert.match(await page.locator('#offline-save').innerText(),/resume/i);
+    const first=manifest.files[0],cachedPath=new URL(`releases/${manifest.id}/${first.path}`,server.base).href;
+    const retainedHash=await page.evaluate(async({name,url})=>{const r=await (await caches.open(name)).match(url);if(!r)return null;return [...new Uint8Array(await crypto.subtle.digest('SHA-256',await r.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');},{name:cacheName(server.base,manifest.id),url:cachedPath});
+    assert.equal(retainedHash,first.sha256,'Verified partial entry actually retained');
     console.log('PASS cancel retains verified partial progress'+(previous?' and previous complete release':''));
+    return new URL(cachedPath).pathname;
 }
 async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
     const oldTab=await context.newPage();await loaded(oldTab,server.base,'chapters/05/tick-quantization/');await readyEditor(oldTab);assert.equal(await oldTab.locator('#code').inputValue(),drafts.quant);
@@ -360,11 +367,12 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         // must keep A and the exact current draft without a forced refresh.
         const newTab=await context.newPage();await loaded(newTab,server.base);assert.equal(await newTab.locator('meta[name="lab-release"]').getAttribute('content'),b.id);
         const seen=[];oldTab.on('framenavigated',f=>{if(f===oldTab.mainFrame())seen.push(f.url());});
-        await cancelAtAsset(newTab,server,b,{previous:manifest});
+        const retained=await cancelAtAsset(newTab,server,b,{previous:manifest});
         server.network(false);await context.setOffline(true);
         const during=await context.newPage();await loaded(during,server.base,'chapters/07/queue-copy-and-capacity/');await readyEditor(during);assert.equal(await during.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id,'A remains active offline after B cancelled');await during.close();
         await context.setOffline(false);server.network(true);
-        await saveAction(newTab);await completeSave(newTab,b);await verifyStored(newTab,server.base,b);
+        const resumeMark=server.requests.length;await saveAction(newTab);await completeSave(newTab,b);await verifyStored(newTab,server.base,b);
+        assert(!server.requests.slice(resumeMark).some(r=>r.path===retained),'Resume reuses retained verified data instead of re-downloading');
         assert.deepEqual(seen,[],'No forced reload of another tab');assert.equal(await oldTab.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id);assert.equal(await oldTab.locator('#code').inputValue(),drafts.quant);
         // Both a saved old tab and an unsaved old tab execute genuine A after
         // B publication. The unsaved tab cannot fall back to a saved A cache.
@@ -403,8 +411,9 @@ async function primary(browser,base,manifest,server){
         // Actual keyboard modal behavior, including focus restoration. The
         // close event is queued: wait after the native Escape interaction.
         await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#offline-dialog').open&&document.activeElement===document.querySelector('#offline-control'));
-        if(server)await cancelAtAsset(page,server,manifest);
+        const retained=server?await cancelAtAsset(page,server,manifest):null;const resumeMark=server?.requests.length;
         await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
+        if(server)assert(!server.requests.slice(resumeMark).some(r=>r.path===retained),'Resume reuses already verified partial files');
         await closeOffline(page);
         if(server){
             const fail=server.fail('chapters/04/preemption-at-a-release/',503);
