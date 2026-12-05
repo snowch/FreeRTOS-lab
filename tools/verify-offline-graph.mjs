@@ -1,0 +1,201 @@
+// Validate closure of the *learner* graph, in addition to file-level integrity.
+// The input is generated HTML/CSS and manifest schemas, not arbitrary HTML or JS.
+// Live browser tests exercise dynamic requests and the actual WASM execution.
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+const sha = text => createHash('sha256').update(text).digest('hex');
+const fail = message => { throw Error('Offline dependency: ' + message); };
+const own = (obj,key) => !!obj && Object.prototype.hasOwnProperty.call(obj,key);
+const object = x => x && typeof x==='object' && !Array.isArray(x);
+const token = x => typeof x==='string' && /^[a-zA-Z0-9_-]+$/.test(x);
+const relativePath = x => typeof x==='string' && x.length>0 && x.split('/').every(p => /^[a-zA-Z0-9_.-]+$/.test(p) && p!=='.' && p!=='..');
+const list = x => Array.isArray(x) && x.length>0 && new Set(x).size===x.length;
+const textMember = (map,key) => own(map,key) && typeof map[key]==='string' && map[key].length>0;
+const json = (bytes,name) => {
+  try { const value=JSON.parse(bytes); if(!object(value)) throw Error(); return value; }
+  catch { fail('invalid JSON object '+name); }
+};
+const sharedRuntimeAssets = ['sources.json','tcc-rv32.mjs','tcc-rv32.wasm','ld.mjs','ld-new.wasm','emulator.wasm','pico2-kit.json'];
+const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zip.js','workbench.js','workbench.css',
+  'worker.js','pico2-worker.js','pico2/build.js','pico2/uf2.js','course-inventory.json','index.html','playground/index.html','experiment/index.html'];
+const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz'];
+const coreSourcePaths = ['/image.ld','/console.c','/headers/stddef.h','/headers/stdint.h','/headers/stdio.h',
+  '/headers/stdlib.h','/headers/string.h','/kernel112/include/FreeRTOS.h','/kernel112/include/task.h',
+  '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h',
+  '/kernel112/portable/GCC/RISC-V/portmacro.h'];
+const sourceKitFiles = ['README.md','build.sh','firmware/pico2/lesson/README.md','firmware/pico2/lesson/CMakeLists.txt',
+  'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/pins.json',
+  'firmware/pico2/FreeRTOSConfig.h','firmware/pico2/THIRD_PARTY.md','runtime/rv32/model/lab_model.h',
+  'tools/build-pico2-lesson.sh','tools/pico2-lesson-build-env.sh','tools/prepare-pico2-build.sh','tools/package-pico2-lesson.py',
+  'tests/firmware/verify_lesson.py','tests/firmware/verify_artifacts.py'];
+
+// Generated markup uses quoted attributes. Scan fetch-capable attributes in
+// all tags, not just script/link/img; source sets and forms are unnecessary in
+// the current shell and may not silently introduce a remote dependency.
+export function verifyDocumentNetwork(text, name) {
+  // Embedded workbench JSON and any inline scripts/styles are not HTML tags.
+  const resources=[];
+  const body=text.replace(/<(script|style)\b([^>]*)>[\s\S]*?<\/\1\s*>/gi, '<$1$2>');
+  for (const match of body.matchAll(/<([a-z][a-z0-9:_-]*)\b([^<>]*)>/gi)) {
+    const tag=match[1].toLowerCase(), attrs=new Map();
+    for (const a of match[2].matchAll(/([a-z:_-][a-z0-9:_.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi)) {
+      const key=a[1].toLowerCase();
+      if(attrs.has(key)) fail('duplicate attribute '+key+' in '+name);
+      if(['src','href'].includes(key)&&(a[2]===undefined||a[0]!==a[1]+'="'+a[2]+'"'))
+        fail('resource URL must use the generated double-quoted attribute syntax in '+name);
+      attrs.set(key,a[2]??a[3]??a[4]);
+    }
+    if (['iframe','frame','object','embed','base','form'].includes(tag) || attrs.has('srcset') ||
+        (tag==='meta' && attrs.get('http-equiv')?.toLowerCase()==='refresh')) fail('unsupported automatic navigation/resource tag '+tag+' in '+name);
+    if(tag==='script'&&!attrs.has('src')&&!(attrs.get('type')==='application/json'&&attrs.get('id')==='workbench-config'))
+      fail('executable inline script in '+name);
+    for (const [attr,value] of attrs) {
+      if(/^on[a-z]/.test(attr)) fail('inline event handler in '+name);
+      if (attr==='style' && /url\s*\(|@import/i.test(value)) fail('inline style resource in '+name+' (use a checked local stylesheet)');
+      if (!['src','href','xlink:href','poster','action','formaction','data','background','ping'].includes(attr)) continue;
+      if (!value || value!==value.trim() || /&#|&colon;|\\/.test(value)) fail('ambiguous URL in '+name);
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(value.trim())) {
+        if (tag==='a' && attr==='href' && /^https?:\/\//i.test(value) &&
+            attrs.get('data-online-only')==='true') continue;
+        fail('remote or unsupported resource '+tag+' '+attr+'='+value+' in '+name);
+      }
+      // Standard generated local src/href values are independently validated
+      // and pinned by verifyStage. Unknown fetch-capable attributes would not
+      // be pinned; forbid them rather than accidentally relying on root aliases.
+      if (!value.startsWith('#') && !(attr==='src' && ['script','img','source'].includes(tag)) &&
+          !(attr==='href' && ['link','a'].includes(tag))) fail('untracked local resource '+tag+' '+attr+' in '+name);
+      if(tag==='script'||tag==='link') resources.push({tag,rel:attrs.get('rel'),url:value.split(/[?#]/)[0]});
+    }
+    if (tag==='link' && !['stylesheet','icon','preload','modulepreload'].includes(attrs.get('rel')))
+      fail('unqualified link resource in '+name);
+  }
+  // Inline CSS is intentionally absent. Keep dependencies in checked local CSS.
+  if (/<style\b/i.test(text)) fail('inline stylesheet in '+name);
+  return resources;
+}
+export function verifyStylesheet(text,name,has) {
+  const css=text.replace(/\/\*[\s\S]*?\*\//g,'');
+  // All CSS in this generated shell is local and standalone; imports are not
+  // currently used. Reject new imports unless this contract is extended/tested.
+  if (/@import\b|image-set\s*\(|\\/i.test(css)) fail('unqualified stylesheet resource syntax in '+name);
+  const found=Array.from(css.matchAll(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi));
+  if ((css.match(/url\s*\(/gi)||[]).length!==found.length) fail('unparseable stylesheet URL in '+name);
+  for (const match of found) {
+    const url=(match[1]??match[2]??match[3]).trim();
+    if (!url || /[\\%?#]/.test(url) || /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(url)) fail('non-local stylesheet resource '+url+' in '+name);
+    const target=path.posix.normalize(path.posix.join(path.posix.dirname(name),url));
+    if(!relativePath(target)||!has(target)) fail('missing stylesheet resource '+target+' in '+name);
+  }
+}
+
+export async function verifyLearnerGraph({names,read}) {
+  const files=new Set(names), has=name=>files.has(name);
+  const must=name=>{if(!has(name)) fail('missing learner file '+name);};
+  const jsonFile=async name=>{must(name);return json((await read(name)).toString('utf8'),name);};
+  for(const file of sharedFiles) must(file);
+  const runtime=await jsonFile('assets/manifest.json');
+  if(runtime.version!==2 || !object(runtime.assets) || !object(runtime.profiles) ||
+      !object(runtime.scenarioProfiles) || !object(runtime.scenarios)) fail('unsupported runtime manifest');
+  const needAsset=name=>{
+    if(!relativePath(name)||!own(runtime.assets,name)) fail('missing runtime dependency '+String(name));
+    must('assets/'+name);
+  };
+  for(const name of sharedRuntimeAssets) needAsset(name);
+  const sources=await jsonFile('assets/sources.json');
+  const needSource=name=>{if(typeof name!=='string'||!name.startsWith('/')||!relativePath(name.slice(1))||!textMember(sources,name)) fail('missing source/config '+String(name));};
+  for(const name of coreSourcePaths) needSource(name);
+  for(const fixed of [...fixedActualProfiles,'concept-model']) if(!own(runtime.profiles,fixed)) fail('missing fixed profile '+fixed);
+  for (const [id,profile] of Object.entries(runtime.profiles)) {
+    if(!token(id)||!object(profile)||!['freertos-browser','concept-model'].includes(profile.modeToken)||
+        !list(profile.objects)||!list(profile.setupPaths)||!profile.setupPaths.includes(profile.configPath)) fail('invalid profile '+id);
+    for(const name of profile.objects) needAsset(name);
+    for(const name of profile.setupPaths) needSource(name);
+    // The fixed profiles are independent complete builds. A pruned object
+    // list or omitted setup file would otherwise pass the manifest's own
+    // asset-index check but break compilation or the source/config ZIP.
+    const model=profile.modeToken==='concept-model';
+    const prefix=id==='freertos-browser'?'':'profiles/'+id+'/';
+    const config=model?'/model/lab_model.h':'/'+prefix+'FreeRTOSConfig.h';
+    const objects=model?['model_start.o','model_support.o','console.o']:
+      ['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
+    const setup=[config,model?'/model/start.S':'/start.S',model?'/model/support.c':'/support.c','/image.ld','/console.c'];
+    if(profile.configPath!==config || JSON.stringify(profile.objects)!==JSON.stringify(objects) ||
+        JSON.stringify(profile.setupPaths)!==JSON.stringify(setup)) fail('incomplete fixed profile '+id);
+    if(sha(sources[profile.configPath])!==profile.configSha256) fail('profile config mismatch '+id);
+  }
+  const verifyScenario=(scenario,mode,profiles)=>{
+    if(!token(scenario)||!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode||
+        !list(profiles)||profiles[0]!==mode||profiles.some(id=>!own(runtime.profiles,id)||runtime.profiles[id].modeToken!==mode)||
+        JSON.stringify(profiles)!==JSON.stringify(runtime.scenarioProfiles[scenario])) fail('scenario/profile mismatch '+scenario);
+    needSource('/'+scenario+'.c');
+  };
+  for(const [scenario,mode] of Object.entries(runtime.scenarios)) verifyScenario(scenario,mode,runtime.scenarioProfiles[scenario]);
+  if(Object.keys(runtime.scenarioProfiles).length!==Object.keys(runtime.scenarios).length) fail('unmatched scenario profile declarations');
+
+  const board=runtime.pico2;
+  if(!object(board)||board.target!=='rp2350-riscv'||!object(board.profiles)||!object(board.scenarios)) fail('invalid board manifest');
+  for(const id of ['actual','model']) {
+    const profile=board.profiles[id];
+    if(!object(profile) || profile.kernelLinked!==(id==='actual')) fail('invalid board profile '+id);
+    for(const [field,filename] of [['headers','headers.json'],['runtime','runtime.o'],['script','runtime.ld']]) {
+      if(profile[field]!=='pico2-rv32/'+id+'/'+filename) fail('board profile path mismatch '+id+' '+field);
+      needAsset(profile[field]);
+    }
+    const headers=await jsonFile('assets/'+profile.headers);
+    if(!textMember(headers,profile.configPath)||sha(headers[profile.configPath])!==profile.configSha256) fail('board config mismatch '+id);
+  }
+  for(const [scenario, mode] of Object.entries(board.scenarios))
+    if(!own(runtime.scenarios,scenario)||runtime.scenarios[scenario]!==mode) fail('board scenario mismatch '+scenario);
+  const kit=await jsonFile('assets/pico2-kit.json');
+  if(kit.schema!==1||!object(kit.files)||!object(kit.profiles)||!own(kit.profiles,'actual')||!own(kit.profiles,'model')) fail('invalid native source export kit');
+  for(const name of sourceKitFiles) if(!textMember(kit.files,name)) fail('missing native source export member '+name);
+
+  const inventory=await jsonFile('course-inventory.json');
+  if(!list(inventory.chapters)||inventory.chapterCount!==inventory.chapters.length) fail('invalid chapter inventory');
+  const routes=new Map(), scenarios=new Set();
+  for(const chapter of inventory.chapters) {
+    if(!object(chapter)||!list(chapter.lessons)) fail('invalid chapter lessons');
+    for(const item of chapter.lessons) {
+      if(!object(item)||!/^chapters\/\d+\/[a-z0-9-]+\/$/.test(item.route)||routes.has(item.route+'index.html')||scenarios.has(item.scenario))
+        fail('invalid or duplicate course route '+item?.route);
+      must(item.route+'index.html'); verifyScenario(item.scenario,item.mode,item.profiles);
+      if(board.scenarios[item.scenario]!==item.mode) fail('lesson has no current board profile '+item.scenario);
+      routes.set(item.route+'index.html',item.scenario); scenarios.add(item.scenario);
+    }
+  }
+  if(routes.size!==inventory.lessonCount) fail('lesson count mismatch');
+
+  const experiments=['starter','reference','busy'];
+  if(Object.keys(board.scenarios).length!==scenarios.size) fail('board scenario coverage differs from course inventory');
+  // The internal probes are not selectable lesson activities but still
+  // exist in the runtime as test and qualification inputs.
+  const runtimeScenarios=[...scenarios,...experiments,'lifecycle_probe','model_probe'];
+  if(Object.keys(runtime.scenarios).length!==runtimeScenarios.length||runtimeScenarios.some(id=>!own(runtime.scenarios,id)))
+    fail('runtime scenario coverage differs from inventory and explicit probes');
+  for(const name of files) {
+    if(name.endsWith('.css')) verifyStylesheet((await read(name)).toString('utf8'),name,has);
+    if(!name.endsWith('.html')) continue;
+    const text=(await read(name)).toString('utf8');
+    const resources=verifyDocumentNetwork(text,name);
+    const expect=(tag,file,rel)=>{if(!resources.some(r=>r.tag===tag&&r.url.endsWith('/'+file)&&(rel===undefined||r.rel===rel))) fail('missing page resource '+file+' in '+name);};
+    for(const file of ['workbench.css','offline.css']) expect('link',file,'stylesheet');
+    for(const file of ['theme.js','offline.js']) expect('script',file);
+    expect('link','icons/terminal.svg','icon');
+    if(name!=='index.html') for(const file of ['workbench.js','observations.js','zip.js']) expect('script',file);
+    const match=/<script id="workbench-config" type="application\/json">([\s\S]*?)<\/script>/.exec(text);
+    if(name==='index.html') { if(match) fail('unexpected landing workbench'); continue; }
+    if(!match) fail('missing generated workbench config '+name);
+    const config=json(match[1],name+' workbench config');
+    if(!list(config.scenarios)) fail('empty workbench '+name);
+    const seen=new Set();
+    for(const item of config.scenarios) {
+      if(!object(item)||seen.has(item.scenario)) fail('duplicate workbench scenario '+name);
+      verifyScenario(item.scenario,item.mode,item.profiles??[item.mode]);seen.add(item.scenario);
+    }
+    if(name==='playground/index.html') {
+      if(seen.size!==scenarios.size+experiments.length||[...scenarios,...experiments].some(id=>!seen.has(id))) fail('playground does not cover every lesson and experiment');
+    } else if(name==='experiment/index.html') {
+      if(seen.size!==experiments.length||experiments.some(id=>!seen.has(id))) fail('incomplete runtime experiment');
+    } else if(!routes.has(name)||seen.size!==1||!seen.has(routes.get(name))) fail('workbench route not in inventory '+name);
+  }
+}

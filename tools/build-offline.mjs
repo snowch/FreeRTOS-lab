@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyLearnerGraph } from './verify-offline-graph.mjs';
 
 const PLACEHOLDER = '__FREERTOS_OFFLINE_RELEASE_ID__';
 const hex = /^[0-9a-f]{64}$/;
@@ -133,7 +134,7 @@ export function pinDocument(text, relative, fileSet, archiveDescriptors) {
   const archived = new Map(archiveDescriptors.map(file => [file.path, file]));
   let result = text.replace(/<(script|link|img|source|a)\b[^>]*>/gi, (tag, kind) => {
     const attribute = /^(script|img|source)$/i.test(kind) ? 'src' : 'href';
-    const pattern = new RegExp('\\b' + attribute + '="([^"]*)"', 'i');
+    const pattern = new RegExp('(?<=\\s)' + attribute + '="([^"]*)"', 'i');
     const match = pattern.exec(tag);
     if (!match) return tag;
     const target = localTarget(relative, match[1], fileSet);
@@ -256,6 +257,12 @@ export async function verifyStage(directory, proposedRoot) {
     const hashes=[['worker.js',runtime.workerSha256],['pico2-worker.js',runtime.pico2?.workerSha256],
       ['pico2/build.js',runtime.pico2?.builderSha256],['pico2/uf2.js',runtime.pico2?.converterSha256]];
     for(const [name,hash] of hashes) if(!hex.test(hash)||index.get(name)?.sha256!==hash) throw Error('Pinned runtime module mismatch: '+name);
+    // Exact schema-specific learner closure applies to the new publication.
+    // Historical graphs must retain their own immutable bytes even when the
+    // current worker introduces a new profile, runtime object or source kit.
+    // The existing manifest/file/asset/URL/fingerprint checks below and above
+    // still apply independently to every retained release.
+    if(id===root.id) await verifyLearnerGraph({names:index.keys(),read:name=>readFile(path.join(directory,prefix+name))});
     const archiveIndex=new Set(release.onlineFiles.map(onlinePath));
     const fingerprint=releaseFingerprint(release.commit,release.workerSha256,release.onlineFiles);
     for (const file of release.files) {
@@ -274,7 +281,7 @@ export async function verifyStage(directory, proposedRoot) {
         for (const match of text.matchAll(/<(script|link|img|source|a)\b[^>]*>/gi)) {
           const anchor=match[1].toLowerCase()==='a';
           const attr = ['link','a'].includes(match[1].toLowerCase()) ? 'href' : 'src';
-          const resource = new RegExp('\\b'+attr+'="([^"]*)"','i').exec(match[0]);
+          const resource = new RegExp('(?<=\\s)'+attr+'="([^"]*)"','i').exec(match[0]);
           if (!resource || /^(?:[a-z][a-z0-9+.-]*:|#)/i.test(resource[1])) continue;
           const expected = baseFor(file.path)+'releases/'+id+'/';
           const url = resource[1].split(/[?#]/)[0];

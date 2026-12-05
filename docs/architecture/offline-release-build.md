@@ -95,3 +95,81 @@ retention is separate from saved browser storage, which may be evicted by
 browser/OS policy. No automatic reload, cross-tab restart or deletion of
 learner work is required to promote a saved version; explicit reload/update
 controls remain separate from Save offline copy.
+
+## Complete offline learner dependency gate (#25)
+
+A verified file digest and a complete executable dependency graph are
+different guarantees. `tools/verify-offline-graph.mjs`, called by the staged
+release verifier, checks closure of the generated learner interface:
+
+- Every inventory lesson has its canonical HTML, a matching workbench
+  scenario and fixed profile, source text, and a qualified board scenario.
+  The playground contains all lesson scenarios plus the three explicit
+  qualification experiments; the latter are also offered on the experiment
+  page. The two internal runtime probes are not course routes.
+- The runtime manifest's source bundle, TinyCC WASM plus JavaScript glue,
+  linker WASM plus glue, emulator WASM, complete object lists for all four
+  actual profiles and the standalone C model, and fixed exported setup
+  files are mandatory. Config text is hashed against its profile digest.
+  The existing stage verifier independently binds each runtime asset hash
+  and the worker / board build script hashes to their immutable files.
+- Both Pico 2 RISC-V targets (actual kernel and standalone model) have the
+  complete locally cached headers, linked SDK/port object and linker script.
+  The header's fixed config text is independently hashed. This is enough
+  to compile and link the learner draft in the browser; the entire SDK
+  repository or the development host's native cross compiler is not
+  accessed at learner runtime. The separate optional advanced Arm project
+  ZIP is assembled locally from the pinned source kit; executing its
+  native build script requires the listed host tools and network downloads.
+- Generated pages use local CSS, scripts, SVG icons, fonts and workbench
+  resources. CSS `url()` files must resolve inside the immutable graph.
+  Generated shell resources must use quoted pinned references; unsupported
+  embedded/executable inline resources or external automatically loaded
+  URLs fail the build. Direct external anchor references in new HTML need
+  an explicit `data-online-only="true"` label. The current page shell
+  explicitly pins a local favicon to avoid a browser's implicit origin-root
+  favicon request. Retained historical bytes are not retroactively edited.
+  The new exact current-schema closure check applies only to the current
+  learner release. Historical releases still receive the full immutable
+  identity, manifest, byte/hash, asset/worker reference, pinned resource and
+  archive checks; their own historical profile/object lists, shell links
+  and citation labels are not required to match future schema changes.
+
+Large corresponding-source archives, external prerequisite references,
+optional upstream citations, and native advanced project prerequisites
+are not required to read, edit, run or export C, inspect assessments and
+actual console/trace, or generate qualified browser-built Pico 2 UF2.
+Offline copy installation/update itself needs initial access to a published
+release. Availability depends on browser storage retention; it is not a
+standalone native install or physical board/phone qualification.
+
+For reproducible checks from generated exact release bytes:
+
+```sh
+node tools/build-offline.mjs --verify .build/site
+SITE_DIR=.build/site node tests/browser/offline-graph.mjs
+SITE_DIR=.build/site node tests/browser/offline.mjs
+```
+
+On a deployment staging run with actual retained prior releases,
+`offline-graph.mjs` additionally runs the complete stage integrity verifier
+against those older immutable graphs. To reproduce this without the public
+origin, serve a previous genuine staged release from a local HTTP server,
+run `tools/retain-offline-releases.mjs <fresh-candidate> <local-base> --keep 1`,
+and run the same verifier and negative fixtures on the candidate. The old
+release must remain byte-for-byte identical rather than be rebuilt or
+given current shell/profile declarations.
+
+The graph negative fixtures remove or change expected runtime assets,
+profile object/setup lists, configuration and starter source, native
+export members, font resources, board runtime/config, route/workbench
+coverage and favicon. They reject remote/autoload, inline and ambiguous
+HTML/CSS references. These are dependency-closure checks, not proof of
+arbitrary JavaScript's behavior: actual browser tests must additionally
+start a fresh context, explicitly save the release, block external
+origins, turn browser networking offline and stop the static origin from
+serving any bytes. They then navigate fresh canonical routes and verify
+actual edited C receipts/output, source/trace exports and physical-target
+ELF/UF2 receipts. The all-route matrix is the separate runtime regression
+gate; its physical-target outputs must be independently inspected with
+pinned picotool, never interpreted as a board measurement.
