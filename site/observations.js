@@ -714,6 +714,10 @@
       else group[key] = {row,index};
     }
     const decisions = [...groups.values()];
+    // The model starts each bucket scan at A. Recheck the tie rule using
+    // only these observed memberships and the previous recorded cursor of
+    // that bucket, never a prerecorded selection sequence.
+    const cursorByPriority = [0,1,1,1];
     const valid = decisions.every((entry,i) => {
       const {decision,membership:m,selection:s,cursor:c} = entry;
       if (entry.invalid || decision !== i || !m || !s || !c || m.index >= s.index || s.index >= c.index || (i && decisions[i-1].cursor?.index >= m.index)) return false;
@@ -723,8 +727,13 @@
       if (priorities.some(p => p < 1 || p > 3) || c.row[2] !== priority) return false;
       if (mask === 0) return selected === 0 && priority === 0 && c.row[3] === 0;
       const eligible = [1,2,3].filter(tag => mask & (1 << (tag-1)));
-      return eligible.includes(selected) && priorities[selected-1] === priority &&
-        priority === Math.max(...eligible.map(tag => priorities[tag-1])) && c.row[3] === (selected % 3)+1;
+      const highest = Math.max(...eligible.map(tag => priorities[tag-1]));
+      if (priority !== highest || !eligible.includes(selected) || priorities[selected-1] !== priority) return false;
+      const scan = [0,1,2].map(offset => ((cursorByPriority[priority]-1+offset)%3)+1);
+      const expected = scan.find(tag => eligible.includes(tag) && priorities[tag-1] === highest);
+      if (selected !== expected || c.row[3] !== (selected%3)+1) return false;
+      cursorByPriority[priority] = c.row[3];
+      return true;
     });
     const successfulCapture = horizon !== null && valid && decisions.length === marker[1] && marker[2] === 0 && decisions.length === horizon+1;
     const section = el('section','','observation-section');
@@ -823,11 +832,11 @@
       const success=returned.row[3]===1;
       const needsPayload=op.queue!==1&&(op.operation===1||success);
       const needsSlot=pointer&&(op.operation===1||success);
-      const bracketOk = record => !record || (tick(record.row[2]) && tick(record.row[3]) && (op.operation===1?record.index<returned.index:record.index>returned.index));
+      const bracketOk = record => !record || (tick(record.row[2]) && tick(record.row[3]) && (op.operation===1?call.index<record.index&&record.index<returned.index:returned.index<record.index&&record.index<occupancy.index));
       if (Boolean(payload)!==needsPayload || Boolean(slot)!==needsSlot || !bracketOk(payload) || !bracketOk(slot) ||
           (slot && (slot.row[2]!==0 || slot.row[3]>=cap.row[3])) ||
           Boolean(retained)!==(pointer&&op.queue===2&&op.operation===2&&success) ||
-          (retained && (!payload||retained.index<=payload.index||retained.row[2]!==payload.row[2]||retained.row[3]!==payload.row[3]))) valid=false;
+          (retained && (!payload||retained.index<=occupancy.index||retained.row[2]!==payload.row[2]||retained.row[3]!==payload.row[3]))) valid=false;
     }
     for (const group of byTask.values()) {
       if (!group.every((op,i)=> op.ordinal===i+1 && (!i || (group[i-1].occupancy?.index ?? Number.MAX_SAFE_INTEGER)<(op.call?.index??-1)))) valid=false;
@@ -851,6 +860,14 @@
     }
     const successCount=ordered.filter(op=>op.returned?.row[3]===1).length;
     if (!ordered.length || !marker || ordered.length!==marker[1] || successCount!==marker[2]) valid=false;
+    // The initial and final observer counts bracket all calls and returns.
+    // Completed successful sends/receives must conserve item counts, even
+    // when concurrent operation returns are interleaved. This does not infer
+    // intermediate occupancy or claim an API return is the mutation instant.
+    if (valid && !queueIds.every((queue,i)=>{
+      const success=ordered.filter(op=>op.queue===queue&&op.returned.row[3]===1);
+      return observerSamples[i].at(-1).row[3]===observerSamples[i][0].row[3]+success.filter(op=>op.operation===1).length-success.filter(op=>op.operation===2).length;
+    })) valid=false;
     const samePayload=(a,b)=>Boolean(a?.payload&&b?.payload&&a.payload.row[2]===b.payload.row[2]&&a.payload.row[3]===b.payload.row[3]&&(!pointer||a.slot?.row[3]===b.slot?.row[3]));
     // Sequential FIFO has no other task operating on this queue. Compare
     // the actual payloads from send/peek/receive with the observed counts.
@@ -883,6 +900,21 @@
         const acquired=ordered.filter(op=>op.queue===1&&op.operation===2);
         const released=ordered.filter(op=>op.queue===1&&op.operation===1);
         if (acquired.length!==sent.length || released.length!==received.length || !sent.every((op,i)=>acquired[i]?.tag===op.tag&&acquired[i]?.slot?.row[3]===op.slot?.row[3]&&acquired[i]?.returned.index<op.call.index) || !released.every((op,i)=>received[i]?.tag===op.tag&&received[i]?.slot?.row[3]===op.slot?.row[3]&&received[i]?.retained?.index<op.call.index)) valid=false;
+        // Observe one packet lifetime from free-token acquisition through
+        // ready publication/acquisition and retained-value sample to the
+        // free-token release call. A blocked next acquisition may call
+        // earlier and run before that release returns, so compare only its
+        // successful return against the preceding release *call*. Never
+        // label the interval between them a precise ownership transition.
+        if (valid) {
+          const previousReleaseBySlot=new Map();
+          for (let i=0;i<acquired.length;++i) {
+            const take=acquired[i], publish=sent[i], consume=received[i], release=released[i];
+            const slot=take.slot.row[3], previous=previousReleaseBySlot.get(slot);
+            if (publish.call.index>=consume.returned.index || (previous!==undefined&&previous>=take.returned.index)) { valid=false; break; }
+            previousReleaseBySlot.set(slot,release.call.index);
+          }
+        }
         const free=samples.filter(sample=>sample.row[0]===88&&sample.queue===1),ready=samples.filter(sample=>sample.row[0]===88&&sample.queue===2);
         const depth=capacities.get(1).row[3];
         if (capacities.get(2).row[3]!==depth || free.length<2 || ready.length<2 || free[0].row[3]!==depth || ready[0].row[3]!==0 || free.at(-1).row[3]!==depth || ready.at(-1).row[3]!==0 ||
