@@ -25,12 +25,13 @@ const canonicalSourceRoot=resolve(process.env.CANONICAL_SITE_DIR||'site');
 const siteRoot=resolve(process.env.SITE_DIR||'.build/site');
 
 async function serve(initialRoot){
-    let current=initialRoot,gate=null,requests=[];
+    let current=initialRoot,gate=null,forced=null,requests=[];
     const server=createServer(async(req,res)=>{
         try {
             const path=new URL(req.url,'http://localhost').pathname;
             requests.push({path,method:req.method});
             if(!path.startsWith(basePath))return res.writeHead(404).end();
+            if(forced&&path===forced.path)return res.writeHead(forced.status,{'Content-Type':'text/plain','Cache-Control':'no-store'}).end('Independent online failure');
             // Hold one genuine immutable release response so the learner can
             // cancel a deterministic in-flight download, not a timer race.
             if(gate&&path===gate.path){const held=gate;held.reached();await held.promise;}
@@ -45,7 +46,7 @@ async function serve(initialRoot){
     });
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
     const base=new URL(`http://127.0.0.1:${server.address().port}${basePath}`);
-    return {base,requests,change(root){current=root;},hold(path){
+    return {base,requests,change(root){current=root;},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
         let reached,release;
         const waiting=new Promise(r=>{reached=r;});
         const promise=new Promise(r=>{release=r;});
@@ -65,6 +66,7 @@ async function getManifest(base){
     for(const required of ['index.html','playground/index.html','experiment/index.html','assets/manifest.json','assets/sources.json','assets/tcc-rv32.wasm','assets/emulator.wasm','worker.js','pico2-worker.js','assets/pico2-kit.json']) assert(root.files.some(f=>f.path===required),`Offline includes ${required}`);
     assert(root.files.some(f=>f.path.startsWith('assets/profiles/freertos-preemptive-200hz/')),'Alternate actual profile cached');
     assert(!root.files.some(f=>/^sources\/.+\.(?:tar\.(?:gz|xz)|part\d+)$/.test(f.path)),'Large compliance archives are not part of learner offline download');
+    assert(root.onlineFiles.some(f=>/sources\/.+\.tar\.gz/.test(typeof f==='string'?f:f.path)),'Online-only compliance source scope explicit');
     const immutable=await fetch(new URL(`releases/${root.id}/release.json`,base),{cache:'no-store'});
     assert(immutable.ok);assert.deepEqual(await immutable.json(),{...root,retainedReleases:[]});
     const inventory=await (await fetch(new URL('course-inventory.json',base))).json();
@@ -258,6 +260,14 @@ async function corruptRepair(page,base,manifest){
     await mutateCached(page,base,manifest,'assets/tcc-rv32.wasm');
     const broken=await directStatus(page);assert.equal(broken.active,manifest.id);assert.equal(broken.activeReady,false,'Same-length corruption never counts as ready');
     await openOffline(page);await page.locator('#offline-verify').click();await statusText(page,/needs repair|incomplete|corrupt/i);
+    await page.context().setOffline(true);
+    try {
+        const brokenPage=await page.context().newPage();try {
+            const response=await brokenPage.goto(new URL('chapters/04/preemption-at-a-release/',base).href);
+            assert.equal(response.status(),503,'Corrupted active graph cannot be advertised as an offline lesson');
+            assert.match(await brokenPage.locator('body').textContent(),/No complete verified offline copy/);assert.equal(await brokenPage.locator('#code').count(),0);
+        }finally{await brokenPage.close();}
+    }finally{await page.context().setOffline(false);}
     // Repair is explicit. Never invoke a fake success message or bypass UI.
     await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
     await closeOffline(page);
@@ -366,6 +376,10 @@ async function primary(browser,base,manifest,server){
     try{
         await loaded(page,base);
         await openOffline(page);await statusText(page,/not saved offline/i);
+        assert.match(await page.locator('#offline-scope').textContent(),/size|MB|download|copy|offline/i);
+        await openDisclosure(page,'offline-details');assert.match(await page.locator('#offline-details').textContent(),/Large source-compliance archives.*internet connection/i);
+        assert.match(await page.locator('#offline-size').textContent(),/[0-9]+(?:\.[0-9]+)?\s*MB/i);
+        await page.locator('#offline-details > summary').click();
         const fresh=await directStatus(page);assert.equal(fresh.active,null);assert.equal(fresh.activeReady,false);
         assert(!requests.some(path=>/\.wasm$|\.o$|\/releases\/[a-f0-9]{64}\/chapters\//.test(path)),'First online reading never downloads compiler or full course automatically');
         // Actual keyboard modal behavior, including focus restoration. The
@@ -374,6 +388,14 @@ async function primary(browser,base,manifest,server){
         if(server)await cancelAtAsset(page,server,manifest);
         await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
         await closeOffline(page);
+        if(server){
+            const fail=server.fail('chapters/04/preemption-at-a-release/',503);
+            try { const failure=await context.newPage();try {
+                const response=await failure.goto(new URL('chapters/04/preemption-at-a-release/',base).href);
+                assert.equal(response.status(),503,'Actual online HTTP failure never serves old cached success');
+                assert.equal(await failure.locator('body').textContent(),'Independent online failure');
+            }finally{await failure.close();} }finally{fail();}
+        }
         const networkMark=server?.requests.length;
         offline=true;await context.setOffline(true);
         const second=await context.newPage();const drafts=await verifyFreshRun(second,base,manifest,{local:Boolean(server)});
