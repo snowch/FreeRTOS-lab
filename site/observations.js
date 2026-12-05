@@ -1556,6 +1556,8 @@
   }
 
   function uniqueTaskTag(item,trace,tag){return knownTag(item,trace,tag)&&trace.lifetimes.filter(life=>life.tag===tag&&life.known&&!life.invalid).length===1;}
+  function selectedTagBefore(switches,trace,index){return trace.contexts[switches.filter(e=>e.index<index).at(-1)?.index]?.tag;}
+  function recordedStatus(value,yes,no){return value===1?yes:value===0?no:value===undefined?'Not recorded':'Unknown ('+value+')';}
 
   // Chapter 12 and 13 bounded diagnostic conventions. Actual app and kernel
   // rows are the only evidence; timing gaps and hidden queues are not drawn.
@@ -1594,7 +1596,10 @@
     if(valid){
       // The preceding actual switch-in identifies the selected task at the
       // fixture checkpoint; this is not a measured IRQ entry timestamp.
-      const lastSwitch=observedRows(rows,[1]).filter(e=>e.index<hook[0].index).at(-1);
+      const switches=observedRows(rows,[1]),lastSwitch=switches.filter(e=>e.index<hook[0].index).at(-1);
+      if(attemptRows.some(e=>selectedTagBefore(switches,trace,e.index)!==1)||
+        [...background,guard].some(e=>selectedTagBefore(switches,trace,e.index)!==2)||
+        [...states,...(final?[final]:[])].some(e=>selectedTagBefore(switches,trace,e.index)!==3))valid=false;
       if(!lastSwitch||trace.contexts[lastSwitch.index]?.tag!==2||lastSwitch.row[3]!==2||woken!==Number(workerPriority>lastSwitch.row[3]))valid=false;
       const resumed=attempts[0].ret,selected=observedRows(rows,[1]).some(e=>e.index>hook[1].index&&e.index<resumed.index&&trace.contexts[e.index]?.tag===1&&e.row[3]===workerPriority);
       if(!selected||(workerPriority===3?resumed.index>=background[1].index:resumed.index<=background[1].index))valid=false;
@@ -1619,9 +1624,9 @@
     section.append(hookTable.wrap);
     if(guard)section.append(el('p','Diagnostic loop: '+guard.row[2]+' iterations; recorded elapsed-tick target '+(guard.row[3]===1?'reached':guard.row[3]===0?'not reached':'unknown')+'. This is not a CPU-demand measurement.','hint'));
     const offerTable=makeTable('isr-offer-table',queue?'ISR-safe copied item offers and their actual API return status.':'Notification give checkpoint (void ISR API, no payload or offer status).',['Offer','Tick','Offered value','API return'],'Scrollable ISR-safe offer records');
-    for(const op of offers)appendRow(offerTable.body,[op.id,op.offer?.row[2],queue?op.offer?.row[3]:null,queue?(op.ret?.row[3]===1?'Accepted':op.ret?.row[3]===0?'Rejected':'Not recorded'):'Void (no status)'],{offerId:op.id,tick:op.offer?.row[2],value:queue?op.offer?.row[3]:null,accepted:queue?op.ret?.row[3]:null});section.append(offerTable.wrap);
+    for(const op of offers)appendRow(offerTable.body,[op.id,op.offer?.row[2],queue?op.offer?.row[3]:null,queue?recordedStatus(op.ret?.row[3],'Accepted','Rejected'):'Void (no status)'],{offerId:op.id,tick:op.offer?.row[2],value:queue?op.offer?.row[3]:null,accepted:queue?op.ret?.row[3]:null});section.append(offerTable.wrap);
     const table=makeTable('isr-worker-table','Actual task wait calls, returns and processing checkpoints.',['Attempt','Requested wait (ticks)','Call tick','Return tick',queue?'Receive result':'Returned count','Received item / value','Processing tick','Computed result'],'Scrollable deferred worker records');
-    for(const op of attempts)appendRow(table.body,[op.id,op.call?.row[3],op.call?.row[2],op.ret?.row[2],queue?(op.ret?.row[3]===1?'Success':op.ret?.row[3]===0?'No item':'Not recorded'):op.ret?.row[3],op.payload?op.payload.row[2]+' / '+op.payload.row[3]:null,op.processed?.row[2],op.processed?.row[3]],{attemptId:op.id,requestedWait:op.call?.row[3],callTick:op.call?.row[2],returnTick:op.ret?.row[2],result:op.ret?.row[3],itemId:op.payload?.row[2],value:op.payload?.row[3],processingTick:op.processed?.row[2],computed:op.processed?.row[3]});section.append(table.wrap);
+    for(const op of attempts)appendRow(table.body,[op.id,op.call?.row[3],op.call?.row[2],op.ret?.row[2],queue?recordedStatus(op.ret?.row[3],'Success','No item'):op.ret?.row[3],op.payload?op.payload.row[2]+' / '+op.payload.row[3]:null,op.processed?.row[2],op.processed?.row[3]],{attemptId:op.id,requestedWait:op.call?.row[3],callTick:op.call?.row[2],returnTick:op.ret?.row[2],result:op.ret?.row[3],itemId:op.payload?.row[2],value:op.payload?.row[3],processingTick:op.processed?.row[2],computed:op.processed?.row[3]});section.append(table.wrap);
     const stateTable=makeTable('isr-state-table','Actual worker state samples, not continuous readiness.',['Record','Task','Tick','State'],'Scrollable worker state samples');for(const {row,index} of states)appendRow(stateTable.body,[index+1,lifeLabel(trace.contexts[index],row[1]),row[2],STATE_NAMES[row[3]]||'Unknown'],{sequence:index+1,tick:row[2],taskTag:trace.contexts[index]?.tag,stateCode:row[3]});section.append(stateTable.wrap);
   }
 
@@ -1646,7 +1651,9 @@
       planned.length===starts.length&&starts.every(o=>{const plan=observeOne(planned,156,o.timerId),setting=settings[o.timerId-1];return plan&&plan.index<o.call.index&&plan.row[2]===o.call.row[2]&&plan.row[3]===setting.row[2]&&plan.row[2]+plan.row[3]<=horizon;})&&
       marker[1]===accepted.length&&marker[2]===callbacks.length;
     if(valid){
-      const switches=observedRows(rows,[1]);
+      const switches=observedRows(rows,[1]),commandTag=commands?3:1;
+      if(ops.some(o=>selectedTagBefore(switches,trace,o.call.index)!==commandTag||selectedTagBefore(switches,trace,o.ret.index)!==commandTag)||
+        planned.some(e=>selectedTagBefore(switches,trace,e.index)!==commandTag)||samples.some(e=>selectedTagBefore(switches,trace,e.index)!==1))valid=false;
       const initial=samples.slice(0,numTimers),final=samples.slice(numTimers),origin=initial[0].row[2];
       if(horizon-origin<(commands?9:load?12:8)||initial.some((e,i)=>e.row[1]!==i+1||e.index>=starts[0].call.index||e.index<=settings[i].index)||
         final.some((e,i)=>e.row[1]!==i+1||e.row[2]<origin+(commands?9:load?12:8)||e.row[2]<Math.max(...ops.map(o=>o.ret.row[2]),...callbacks.map(cb=>cb.row[2]))||e.index<=Math.max(...ops.map(o=>o.ret.index),...callbacks.map(cb=>cb.index))))valid=false;
@@ -1687,10 +1694,8 @@
           worker[0].index>=cb.index||workerReturn.index<=notify[0].index||workerReturn.index<=worker[0].index||workerReturn.row[2]<notify[0].row[2]||workerReturn.row[2]<worker[0].row[2]||workerReturn.row[3]!==1||
           worker[1].index<=workerReturn.index||worker[1].row[2]<workerReturn.row[2]||worker[1].row[2]>horizon||
           final.some(e=>e.index<=Math.max(guard.index,worker[1].index,notifyReturn.index)||e.row[2]<Math.max(background[1].row[2],worker[1].row[2],notifyReturn.row[2])))valid=false;
-        if(valid){const activeBefore=index=>switches.filter(e=>e.index<index).at(-1);
-          if(trace.contexts[activeBefore(notify[0].index)?.index]?.tag!==2||trace.contexts[activeBefore(notifyReturn.index)?.index]?.tag!==2||
-            trace.contexts[activeBefore(workerReturn.index)?.index]?.tag!==4||trace.contexts[activeBefore(worker[1].index)?.index]?.tag!==4||
-            background[0].row[2]<origin+1||background[1].row[2]<origin+2)valid=false;}
+        if(valid&&(phases.some(e=>selectedTagBefore(switches,trace,e.index)!==e.row[1])||returns.some(e=>selectedTagBefore(switches,trace,e.index)!==e.row[1])||
+          selectedTagBefore(switches,trace,guard.index)!==3||background[0].row[2]<origin+1||background[1].row[2]<origin+2))valid=false;
 
       }
     }
@@ -1702,7 +1707,7 @@
     const section=summarySection(container,'software-timers-summary','Observed software timer commands and callbacks','A command return reports acceptance or rejection, not when the daemon processes the command. Nominal targets come from the recorded start request plus configured period; these are plans, not observed expiries. Callback records include the actual daemon-handle comparison. Active-state samples and deferred task checkpoints are separate evidence, not continuous timer or command-queue state.',horizon,valid,{daemonPriority:valid?setup.row[2]:null,queueCapacity:valid?setup.row[3]:null,acceptedStarts:valid?accepted.length:null,callbackCount:valid?callbacks.length:null,workerReturnTick:valid&&load?workerReturn.row[2]:null});
     if(valid)metrics(section,[['Recorded daemon priority',setup.row[2]],['Configured command queue capacity (not occupancy)',setup.row[3]],['Start commands accepted / attempted',accepted.length+' / '+starts.length],['Actual callbacks recorded',callbacks.length],...(load?[['Nominal first-expiry plan',planned[0].row[2]+planned[0].row[3]],['Observed callback tick',callbacks[0].row[2]],['Callback tick − nominal target',callbacks[0].row[2]-(planned[0].row[2]+planned[0].row[3])],['Deferred worker wait return tick',workerReturn.row[2]]]:[])]);
     const table=makeTable('timer-command-table','Actual API brackets and nominal start plans (not daemon processing times).',['Operation','Command','Period / mode','Requested wait (ticks)','Call tick','Return tick','Result','Nominal first expiry'],'Scrollable timer command records');
-    for(const op of ops){const setting=settings.find(e=>e.row[1]===op.timerId),plan=op.operation===1?observeOne(planned,156,op.timerId):null;appendRow(table.body,[timerOperation(op.id),TIMER_COMMANDS[op.operation]||'Unknown',setting?setting.row[2]+' / '+(setting.row[3]===1?'Auto-reload':setting.row[3]===0?'One-shot':'Unknown'):null,op.wait,op.call?.row[2],op.ret?.row[2],op.ret?.row[3]===1?'Accepted':op.ret?.row[3]===0?'Rejected':'Not recorded',plan?plan.row[2]+plan.row[3]:null],{operationId:op.id,timerId:op.timerId,operation:op.operation,requestedWait:op.wait,callTick:op.call?.row[2],returnTick:op.ret?.row[2],accepted:op.ret?.row[3],nominalTick:plan?plan.row[2]+plan.row[3]:null});}section.append(table.wrap);
+    for(const op of ops){const setting=settings.find(e=>e.row[1]===op.timerId),plan=op.operation===1?observeOne(planned,156,op.timerId):null;appendRow(table.body,[timerOperation(op.id),TIMER_COMMANDS[op.operation]||'Unknown',setting?setting.row[2]+' / '+(setting.row[3]===1?'Auto-reload':setting.row[3]===0?'One-shot':'Unknown'):null,op.wait,op.call?.row[2],op.ret?.row[2],recordedStatus(op.ret?.row[3],'Accepted','Rejected'),plan?plan.row[2]+plan.row[3]:null],{operationId:op.id,timerId:op.timerId,operation:op.operation,requestedWait:op.wait,callTick:op.call?.row[2],returnTick:op.ret?.row[2],accepted:op.ret?.row[3],nominalTick:plan?plan.row[2]+plan.row[3]:null});}section.append(table.wrap);
     const callTable=makeTable('timer-callback-table','Actual callback invocations, in capture order.',['Record','Timer','Tick','Current task equals daemon handle'],'Scrollable timer callback records');for(const {row,index} of callbacks)appendRow(callTable.body,[index+1,timerName(row[1]),row[2],row[3]===1?'Yes':row[3]===0?'No':'Unknown'],{sequence:index+1,timerId:row[1],tick:row[2],inDaemon:row[3]});section.append(callTable.wrap);
     const activeTable=makeTable('timer-active-table','Actual active-state samples only.',['Record','Timer','Tick','Sampled active state'],'Scrollable timer active-state samples');for(const {row,index} of samples)appendRow(activeTable.body,[index+1,timerName(row[1]),row[2],row[3]===1?'Active':row[3]===0?'Inactive':'Unknown'],{sequence:index+1,timerId:row[1],tick:row[2],active:row[3]});section.append(activeTable.wrap);
     if(phases.length||returns.length){const work=makeTable('timer-deferred-table','Recorded task-context notification and work checkpoints.',['Record','Task','Tick','Checkpoint / value'],'Scrollable timer deferred-work records');for(const {row,index} of [...phases,...returns].sort((a,b)=>a.index-b.index)){const label=row[0]===157?timerWorkPhase(row[1],row[3]):row[1]===2?'Notification give returned '+row[3]:'Notification take returned count '+row[3];appendRow(work.body,[index+1,tagName(item,row[1]),row[2],label],{sequence:index+1,taskTag:row[1],kind:row[0],tick:row[2],value:row[3]});}section.append(work.wrap);}
