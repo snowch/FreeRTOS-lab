@@ -13,6 +13,7 @@ static unsigned flags[HORIZON_SLOTS + 1];
 int main(void)
 {
     LAB_ASSERT(START_COUNTER >= 0 && START_COUNTER <= 255);
+    LAB_ASSERT(HORIZON_SLOTS >= 1 && HORIZON_SLOTS < 256);
     LAB_ASSERT(WAIT_STEPS >= 1 && WAIT_STEPS <= HORIZON_SLOTS);
     uint8_t start = START_COUNTER;
     uint8_t now = start;
