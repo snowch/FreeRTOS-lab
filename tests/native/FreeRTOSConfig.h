@@ -22,6 +22,8 @@
 #define configTOTAL_HEAP_SIZE (256 * 1024)
 #define configUSE_MUTEXES 1
 #define configUSE_COUNTING_SEMAPHORES 1
+#define configUSE_EVENT_GROUPS 1
+#define configTASK_NOTIFICATION_ARRAY_ENTRIES 1
 #define configUSE_TASK_NOTIFICATIONS 1
 #define INCLUDE_vTaskDelay 1
 #define INCLUDE_xTaskDelayUntil 1

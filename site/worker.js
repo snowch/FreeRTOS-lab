@@ -8,7 +8,7 @@ const port='kernel112/portable/GCC/RISC-V';
 // not a request to override arbitrary FreeRTOSConfig.h definitions.
 const DEFAULT='freertos-browser';
 const MODEL='concept-model';
-const BASE_OBJECTS=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o'];
+const BASE_OBJECTS=['start.o','support.o','tasks.o','queue.o','event_groups.o','list.o','heap_4.o','port.o','portASM.o'];
 const actualProfiles={
     [DEFAULT]:[true,true,100],
     'freertos-noslice-100hz':[true,false,100],

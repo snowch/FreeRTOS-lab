@@ -18,7 +18,7 @@ compile() {
   shift 2
   gcc -std=gnu11 -O2 -g -pthread "$@" \
     -I"$here" -I"$kernel/include" -I"$port" \
-    "$here/$fixture.c" "$kernel/tasks.c" "$kernel/list.c" "$kernel/queue.c" \
+    "$here/$fixture.c" "$kernel/tasks.c" "$kernel/list.c" "$kernel/queue.c" "$kernel/event_groups.c" \
     "$kernel/portable/MemMang/heap_4.c" "$port/port.c" "$port/utils/wait_for_event.c" \
     -o "$build/$output"
 }
@@ -70,6 +70,23 @@ for entry in '1 1' '2 2'; do
   read -r permits lock <<< "$entry"
   compile synchronization synchronization -DconfigUSE_TICK_HOOK=1 -DPERMITS="$permits" -DLOCK_MODE="$lock"
   run_bounded 10s "$build/synchronization" | grep -Fx "PASS: native binary signal/full/timeout, counting permits=$permits restored, mutex same-owner/timeout/wake invariant, lock mode=$lock exclusion and tick-hook distinction verified"
+done
+
+# Independent task-context priority inheritance, notification and event-group
+# operations with the original pinned host port. Timing is generous only to
+# establish event order/partial-order invariants, not compare numerical ticks.
+for case in 0 1 2 3 4; do
+  for edit in 0 1; do
+    compile priority-events priority-events -DCASE="$case" -DEDIT="$edit"
+    case "$case" in
+      0) expected="PASS: native inversion lock=$edit base/effective=1/$((1+2*edit)) restored=1 medium-before-release=$((1-edit))" ;;
+      1) expected="PASS: native notification count edit=$edit results=3,$((2*edit)),$edit,0" ;;
+      2) expected="PASS: native notification bits edit=$edit mask=3 timeout=0 mask=$((1+2*edit))" ;;
+      3) expected="PASS: native shared event bits edit=$edit first=1/1 second=$edit final=$edit" ;;
+      4) expected="PASS: native all event bits edit=$edit returned=3 final=$((3*edit))" ;;
+    esac
+    run_bounded 10s "$build/priority-events" | grep -Fx "$expected"
+  done
 done
 
 # Compile and independently check the actual authored C teaching models

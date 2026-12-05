@@ -17,6 +17,9 @@
 #define configUSE_TICK_HOOK 0
 #define configUSE_MUTEXES 1
 #define configUSE_COUNTING_SEMAPHORES 1
+#define configUSE_EVENT_GROUPS 1
+#define configUSE_TASK_NOTIFICATIONS 1
+#define configTASK_NOTIFICATION_ARRAY_ENTRIES 1
 /* Required by the RP2350 port's SDK synchronization adapter. */
 #define configUSE_TIMERS 1
 #define configTIMER_TASK_PRIORITY 4

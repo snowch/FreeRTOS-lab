@@ -38,7 +38,7 @@ export async function runCh23Tests(browser,base) {
     assert.equal(sha(sourcesBytes),manifest.assets['sources.json'].sha256);
     assert.equal(manifest.version,2);
     assert.deepEqual(manifest.profiles[MODEL].objects,['model_start.o','model_support.o','console.o']);
-    assert.deepEqual(manifest.profiles[ACTUAL].objects,['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o','console.o']);
+    assert.deepEqual(manifest.profiles[ACTUAL].objects,['start.o','support.o','tasks.o','queue.o','event_groups.o','list.o','heap_4.o','port.o','portASM.o','console.o']);
 
     const baseline=(chapter,id)=>{
         const source=sources['/'+scenario(chapter,id)+'.c'];

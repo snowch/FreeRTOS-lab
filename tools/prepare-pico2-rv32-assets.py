@@ -83,7 +83,10 @@ for symbol in required:
         raise ValueError(f'Missing required SDK/board symbol {symbol}')
 if not re.search(r'^\s+U lesson_main$', symbols, re.MULTILINE):
     raise ValueError('The fixed runtime must not include a learner entry point')
-for symbol in ('vTaskStartScheduler', 'xTaskCreate', 'xTaskGetTickCount', 'xPortStartScheduler'):
+for symbol in ('vTaskStartScheduler', 'xTaskCreate', 'xTaskGetTickCount', 'xPortStartScheduler',
+               'uxTaskPriorityGet', 'uxTaskBasePriorityGet', 'ulTaskGenericNotifyTake',
+               'xTaskGenericNotifyWait', 'xTaskGenericNotify', 'xEventGroupCreate',
+               'xEventGroupWaitBits', 'xEventGroupSetBits', 'xEventGroupClearBits'):
     present = bool(re.search(r'^[0-9a-f]+ [Tt] ' + symbol + r'$', symbols, re.MULTILINE))
     if present != (profile == 'actual'):
         raise ValueError(f'Wrong kernel/profile identity: {symbol}')

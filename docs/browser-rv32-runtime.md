@@ -758,3 +758,137 @@ do not expand ISR semaphore APIs, recursive mutexes, optional
 `xSemaphoreGetMutexHolder`, general atomics, multicore or other unqualified
 features. Priority inversion/inheritance analysis remains the next
 chapter's separate experiment.
+
+## Chapters 10–11 priority / task notifications / event groups qualification (#27)
+
+The pinned FreeRTOS Kernel V11.2.0 revision remains
+`0adc196d4bd52a2d91102b525b0aafc1e14a2386`. This local qualification
+extends observed API combinations, not the emulator's hardware model.
+The lesson profile remains single-core, preemptive, slicing on, nominal
+100 Hz; the other fixed browser profiles are rebuilt and checked. All
+actual configs explicitly enable mutexes, counting semaphores, event
+groups and task notifications, with **one notification array slot**.
+The upstream event group header was already bundled; now the pinned
+`event_groups.c` is compiled by the same native RV32 GCC build and
+`event_groups.o` is in every actual browser profile's manifest/worker
+allowlist. The standalone C model still contains only model startup and
+support plus console. No browser timer service is introduced; the separate
+SDK board runtime retains its existing timer service for SDK integration.
+
+Pinned implementation provenance:
+[base/effective queries](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L2638-L2739),
+[semaphore and mutex operations](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1655-L1867),
+[inheritance and disinheritance](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L6639-L6826),
+[notification take/wait/set](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L7691-L8027),
+[event group conditions and collective clear](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/event_groups.c).
+The application calls the public APIs, and immutable switch hooks record
+effective priority. There is no inferred hidden TCB contents or ready-list
+occupancy. The SDK's native actual board object already exports these APIs;
+the generated board runtime now fails closed when required symbols are
+absent in actual or present in the standalone model.
+
+Reproduce the independent probe (not the published lesson program) from the
+repository root, using the same generated site and actual local workers:
+
+```sh
+bash tools/prepare-browser-runtime.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+# separate terminal, optional PLAYWRIGHT_EXECUTABLE set for local Chromium:
+PROBE_BOARD_EVIDENCE=/tmp/lab-ch1011-board node tests/runtime-probes/ch1011/run.mjs http://127.0.0.1:8000/
+tests/native/run.sh
+```
+
+The runner checks exact submitted-source/manifest/build/config identities,
+actual linked profile objects, real ELF hash, actual returned stdout and
+seal/marker, bounded steps, and distinct edited binaries. It invokes the
+separate board worker on the exact same C bytes and verifies real
+RP2350 RISC-V receipt, ELF/UF2 bytes/hash and target markers. If board
+evidence is exported, each `/tmp/lab-ch1011-board/<hash>/` contains
+`lesson.c`, `firmware.elf`, `firmware.uf2`; use
+`tests/firmware/verify_rv32.py ... actual --source lesson.c
+--expected-source-hash <sha256> --prefix <pinned RISC-V tool prefix>
+--picotool <pinned picotool>` to independently compare ELF load bytes and
+native picotool conversion. No board is flashed.
+
+Local qualification before chapter integration produced **24 genuine
+browser executions** (24 distinct ELF hashes, 43,325–89,612 steps,
+all below the 1,000,000 limit), with these independently calculated
+expected outcomes:
+
+- Seven inversion/private preparation variants. With no lock, High enters
+  at 1 while Low's intended interval persists to 6; there is no shared
+  mutable protected payload in this run. Binary gate starts available
+  (checked initial give); Low stays base/effective 1/1 while blocked and
+  eligible, Medium delays its release to 6, High enters at 6. With one
+  ordinary mutex Low's real base remains 1 and effective becomes 3,
+  including while blocked; when eligible at 3 it is selected with
+  inherited priority and gives, High enters at 3. After same-owner
+  release effective returns to 1. Shorten Middle's end to 5, extend Low
+  hold to 4, or prepare independently outside ownership: the Low
+  blocked interval does not disappear with inheritance; outside prep
+  allows High immediate entry at 1, even though Low may finish later.
+  Protected record in mutex runs remains 5/10. Query and switch
+  evidence are discrete actual observations, not a continuous owner trace.
+- Seven task-context notification variants. `xTaskNotifyGive` plus
+  `ulTaskNotifyTake(pdTRUE,...)` burst three returns 3,0,0,0; decrement
+  mode returns 3,2,1,0, each successful result is the pending count
+  **before** consumption. Bursts of one/four also observed. In distinct
+  bit-mode runs `xTaskNotify(eSetBits)` + `xTaskNotifyWait(0,mask,...)`
+  receives 3 then no new notification on timeout, then 1 if both bits
+  cleared or 3 if status bit retained. Clearing no bits and varying
+  duplicated offers preserves this distinction. No new value is claimed
+  when the wait reports false.
+- Seven event group variants using real `xEventGroupCreate`, `xEventGroupSetBits`,
+  `xEventGroupWaitBits` and `xEventGroupGetBits` (upstream macro
+  `xEventGroupClearBits(group,0)`). AND wait matches 3 at tick 4;
+  clear leaves final 0, no-clear leaves 3. OR returns 1 at tick 2;
+  repeated/later sets persist to final 3. A short AND wait expires at 3
+  with partial mask 1, failing the required condition; final 3.
+  Two existing waiters both receive 1 at tick 2 from **one** set;
+  collective clear leaves 0, second High wait times out at 5.
+  No-clear gives another success at 3 without another set (final 1);
+  a genuine second set at 4 with clear wakes the second wait.
+  Offer mask, API return snapshot and later sampled bits are separate.
+- The shared clear case actually linked and ran on all three alternate
+  actual configurations, including cooperative, with matching
+  observations. This establishes compatibility of the new object across
+  all four affected profiles, not additional lesson-selectable modes.
+
+The generated pre-chapter asset manifest SHA-256 was
+`1e7465dad67563151a38d57d0c0ec5fb3c1b26ca82532c877d8fa62a593c65d3`;
+all four event-group objects had SHA-256
+`42424cffab59c88d337c0c71e314e4f495a85e3d6f9a6dcc92d6dd206679a211`.
+The independently generated default, no-slice, cooperative and 200 Hz
+config SHA-256s were respectively
+`2c61ddb8282eebeeba589f0cfe0e94225e5d09a73e4c5bff8fff1a816057a18b`,
+`b8ffa6089cad54c1c9939ae06d55f8577e036d6307b1297787720990831b5744`,
+`a0af3d112319841d7703e17d6572adf9a205d10b5b573a53e6a7d980896a6b90`,
+`feeae69a14343960a3a60693f20ea16543cbf5b0b4d43b1e51caa2f1953d2b0a`.
+The final integrated course manifest will also include new lesson sources.
+
+All 21 separate edited board builds yielded distinct UF2 hashes; each
+passed the independent pinned native picotool ELF/UF2 load-byte conversion
+and corruption probes. In addition the three independent default C
+probe sources were compiled with the native pinned RP2350 RISC-V GCC
+SDK and the separate native Arm SDK build/verify recipe, all passed.
+**Physical execution, Android USB, serial behavior and timing unverified.**
+
+The separate native POSIX `tests/native/priority-events.c` independently
+checks real basic inversion (1/1 vs 1/3, priority restored to 1,
+medium completion before vs after release), notification counts and
+bits, shared and AND event flags, both clear behaviors. All ten
+new native variants and previous suite including watchdog passed.
+Native delays establish ordering and invariants only; numerical ticks
+are not compared across host/emulator/board.
+
+Scope limitations: only bounded task-context APIs, one slot 0, count and
+bits modes used in separate experiments, masks 1/2/3 below reserved
+control bits. No arbitrary multi-index notifications, overwrite modes,
+notification/bit FIFO, guaranteed event occurrence tracking, wrong-owner
+or nested mutex operations, software timers, ISR notification/group
+operations, multicore, hardware interrupt or deadline guarantees.
+No physical timing inference from zero virtual elapsed ticks. Source edits
+outside the qualified TinyCC subset may compile incorrectly or fail
+truthfully; the lesson must not simulate missing kernel behavior.
+This is local runtime qualification pending exact chapter integration,
+independent review, CI and public/offline verification.

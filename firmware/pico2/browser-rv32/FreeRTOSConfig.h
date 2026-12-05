@@ -18,6 +18,9 @@
 #define configUSE_TICK_HOOK 1
 #define configUSE_MUTEXES 1
 #define configUSE_COUNTING_SEMAPHORES 1
+#define configUSE_EVENT_GROUPS 1
+#define configUSE_TASK_NOTIFICATIONS 1
+#define configTASK_NOTIFICATION_ARRAY_ENTRIES 1
 /* Pico SDK synchronization/time adapters require the timer service. */
 #define configUSE_TIMERS 1
 #define configTIMER_TASK_PRIORITY 4
