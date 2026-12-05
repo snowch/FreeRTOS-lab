@@ -3,6 +3,7 @@
 This source project builds the **exact C program in lesson.c** for a non-wireless Raspberry Pi Pico 2 (RP2350, single Arm Cortex-M33 core, Secure profile). The browser workbench needs no board. This local cross-build is not a board test; no physical execution or measurement has been verified.
 
 - **actual:** linked FreeRTOS V11.2.0 and RP2350 Arm community port, nominal 100 Hz tick. SDK USB serial integration requires the software timer service task, unlike the browser. The processor, interrupt handling and I/O differ from RV32 emulation; exact timing/output is not guaranteed.
+- **actual-memory:** separate fixed kernel configuration for the three Chapter 15 actual memory lessons; static and dynamic allocation, required returning malloc-failure hook, stack high-water API. It retains the SDK timer service and does not promise the browser heap or stack numbers.
 - **model:** standalone C using logical slots, no FreeRTOS kernel or scheduler; executing it on a physical board would still be a conceptual model, not a hardware timing experiment.
 
 ## Build on x86_64 Linux
