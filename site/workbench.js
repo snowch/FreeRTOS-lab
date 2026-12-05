@@ -252,11 +252,11 @@ function showProfile() {
   ui['mode-label'].textContent = mode.label;
   const description = token === 'freertos-browser'
     ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
-    : mode.description;
+    : item.events === 'ready-model' ? 'Original C teaching model compiled and executed without a FreeRTOS kernel. Its logical decision indices follow the program’s explicit rules, not ticks, elapsed time, or physical hardware measurements.' : mode.description;
   ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
-    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. Logical slots are still conceptual, not physical time. No desktop tools needed.'
+    ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. '+(item.events === 'ready-model' ? 'Decision indices' : 'Logical slots')+' are still conceptual, not physical time. No desktop tools needed.'
     : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, independent of the selected browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
@@ -374,7 +374,7 @@ function sourceBundle() {
   const profileId = selectedProfileId();
   const profile = activeProfile();
   const description = token === 'concept-model'
-    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. Logical slots are explicit C model rules and not measurements.'
+    ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. '+(starters[selected].events === 'ready-model' ? 'Logical decision indices' : 'Logical slots')+' follow explicit C model rules and are not measurements.'
     : 'This archive contains the current editable main.c, fixed target setup and headers. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.';
   const entries = [
     ['main.c', ui.code.value],
@@ -785,12 +785,16 @@ function render(data, source, scenario, localSourceHash) {
   if (schema === 'scheduling') CourseObservations.renderScheduling(ui.result, rows, data, item, trace, skipped);
   if (schema === 'timing') CourseObservations.renderTiming(ui.result, rows, data, item, skipped);
   if (schema === 'wrap-model') CourseObservations.renderWrap(ui.result, rows, data, skipped);
+  if (schema === 'contexts') CourseObservations.renderContexts(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'ready-model') CourseObservations.renderReadyModel(ui.result, rows, data, item, skipped);
+  if (schema === 'kernel-selection') CourseObservations.renderKernelSelection(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'queue') CourseObservations.renderQueue(ui.result, rows, data, item, trace, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
     if (model) {
       ui.result.append(element('p',
-        'These are original C model records in capture order. Logical slots follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
+        'These are original C model records in capture order. '+(schema === 'ready-model' ? 'Decision indices' : 'Logical slots')+' follow the model rules; they are not FreeRTOS ticks or kernel events. Raw values remain available below.',
         'hint'));
     } else {
       ui.result.append(element('p',
@@ -806,7 +810,7 @@ function render(data, source, scenario, localSourceHash) {
     wrap.setAttribute('aria-label', 'Scrollable event trace');
     const table = element('table', '');
     table.id = 'trace-table';
-    table.append(element('caption', 'Recorded events in capture order; ' + (model ? 'logical slots' : 'emulated ticks') + ' when available.'));
+    table.append(element('caption', 'Recorded events in capture order; ' + (schema === 'ready-model' ? 'logical decision indices' : model ? 'logical slots' : 'emulated ticks') + ' when available.'));
     const header = element('thead', '');
     const headerRow = element('tr', '');
     for (const title of ['#', 'Event', 'Time', 'Recorded fields']) {

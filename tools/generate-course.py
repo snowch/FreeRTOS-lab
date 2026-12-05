@@ -28,8 +28,8 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing"},
-    "concept-model": {"comparison", "wrap-model"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing", "contexts", "kernel-selection", "queue"},
+    "concept-model": {"comparison", "wrap-model", "ready-model"},
 }
 PROFILE_IDS = {
     "freertos-browser": {"freertos-browser", "freertos-noslice-100hz", "freertos-cooperative-100hz", "freertos-preemptive-200hz"},
@@ -244,15 +244,16 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 """
 
 
-def mode_panel(mode: str = "freertos-browser", experiment: bool = False) -> str:
+def mode_panel(mode: str = "freertos-browser", experiment: bool = False, schema: str = "") -> str:
     if mode == "mixed":
         return """<aside class="mode" aria-label="Execution modes">
 <strong>Two clearly labelled execution modes</strong>
 <p><strong>FreeRTOS (browser)</strong> runs the actual FreeRTOS kernel on an emulated RV32 CPU. <strong>Concept model</strong> compiles and runs original C teaching models without a kernel. Each experiment declares its time domain; neither represents physical board measurements.</p></aside>"""
     end = " This is a limited runtime qualification experiment, not a finished chapter." if experiment else ""
+    description = MODE_DESCRIPTIONS[mode] if schema != "ready-model" else "Original C teaching model compiled and executed without a FreeRTOS kernel. Logical decision indices follow the original C rules; they are not elapsed time, kernel ticks or board measurements."
     return f'''<aside id="execution-mode" class="mode" data-mode="{e(mode)}" aria-label="Execution mode">
 <strong id="mode-label">{e(MODE_LABELS[mode])}</strong>
-<p id="mode-description">{e(MODE_DESCRIPTIONS[mode] + end)}</p>
+<p id="mode-description">{e(description + end)}</p>
 </aside>'''
 
 
@@ -330,7 +331,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <p class="hint">Prerequisites: {prerequisite_links}</p>
 <h3>By the end, you can</h3><ul>{objectives}</ul>
 <h3>Terms for this experiment</h3><dl class="definitions">{definitions}</dl></section>
-{mode_panel(lesson["mode"])}
+{mode_panel(lesson["mode"], schema=lesson["events"])}
 <section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2><p class="hint">To save your current draft or restore the starter, open Editor tools below the Console. Use Download source and config (ZIP) to save it, or Reset to starter to restore the original.</p>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
 {workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance, pico2_qualified=True)}
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
@@ -387,7 +388,7 @@ def playground(lessons: list[dict], chapters: list[dict]) -> str:
     config = {"key": "playground", "scenarios": [lesson_item(item) for item in lessons] + EXPERIMENTS}
     body = f'''{course_row(chapters, "../", "Playground")}
 <h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same compiler, explicitly labelled execution modes and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
-{mode_panel(config["scenarios"][0]["mode"])}{workbench_markup(config["scenarios"])}'''
+{mode_panel(config["scenarios"][0]["mode"], schema=config["scenarios"][0]["events"])}{workbench_markup(config["scenarios"])}'''
     return page("Playground", body, "../", workbench=config)
 
 
