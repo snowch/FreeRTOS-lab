@@ -1,6 +1,6 @@
     <div class="workspace">
       <section class="panel source-panel" aria-labelledby="source-heading">
-        <h2 id="source-heading">1. Edit the program</h2>
+        <h2 id="source-heading">Edit and run the program</h2>
         <div class="field" $scenario_hidden>
           <label for="scenario">Starter program</label>
           <select id="scenario" disabled>
@@ -8,38 +8,50 @@ $options
           </select>
           <p id="scenario-description" class="hint"></p>
         </div>
-        <div class="editor-heading">
-          <label for="code">main.c <span class="subtle">· editable</span></label>
-          <button id="download-source" type="button" class="text-button" disabled>Download C</button>
-        </div>
+        $source_guidance
+        <div class="editor-heading"><label for="code">main.c <span class="subtle">· editable C</span></label></div>
         <textarea id="code" rows="20" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
         <div class="controls">
           <button id="run" type="button" class="primary" disabled>Build &amp; run</button>
           <button id="stop" type="button" disabled>Stop</button>
-          <button id="reset" type="button" disabled>Reset to starter</button>
-          <button id="restore-draft" type="button" hidden>Restore prior draft</button>
-        </div>
-        <div class="status-row run-feedback">
           <p id="status" role="status" aria-live="polite">Loading source</p>
           <button id="retry" type="button" hidden>Retry loading</button>
-          <a id="inspect-results" href="#results-heading" hidden>Inspect results ↓</a>
         </div>
+        <section id="console" aria-labelledby="console-heading">
+          <div class="console-heading"><h3 id="console-heading">Console</h3><a id="inspect-results" href="#results-heading" hidden>Inspect results ↓</a></div>
+          <pre id="stdout" tabindex="0" aria-label="Program standard output"></pre>
+          <p id="console-note" class="hint">Build and run to see program output here.</p>
+        </section>
+        <details id="compiler-diagnostics" class="secondary" hidden><summary>Compiler diagnostics</summary><pre id="diagnostics-output" tabindex="0"></pre></details>
+        $result_guidance
         <p class="hint" id="source-note">Edits invalidate the current result. This workspace has its own draft. Reset restores the starter; Restore prior draft can undo the last reset while this page is open.</p>
         <p class="hint" id="draft-status" role="status"></p>
-        <div class="source-downloads"><button id="download-bundle" type="button" disabled>Download source and config (ZIP)</button></div>
-        $source_guidance
-        <details class="secondary">
-          <summary id="setup-heading">$setup_heading</summary>
-          <p id="setup-description">$setup_description</p>
-          <div id="config-files"></div>
+        <details id="editor-tools" class="secondary">
+          <summary>Editor tools</summary>
+          <div class="action-bar">
+            <button id="reset" type="button" disabled>Reset to starter</button>
+            <button id="restore-draft" type="button" hidden>Restore prior draft</button>
+            <button id="download-source" type="button" disabled>Download C</button>
+            <button id="download-bundle" type="button" disabled>Download source and config (ZIP)</button>
+          </div>
+          <details class="secondary">
+            <summary id="setup-heading">$setup_heading</summary>
+            <p id="setup-description">$setup_description</p>
+            <div id="config-files"></div>
+          </details>
+        </details>
+        <details id="hardware-tools" class="secondary">
+          <summary>Run on Pico 2 (optional)</summary>
+          <p id="hardware-description"></p>
+          <p>Download a project containing your current C draft as <code>lesson.c</code>, the build scripts and pinned adapter. On a computer with Git, CMake, Ninja and an Arm embedded compiler, extract the ZIP and follow its README; run <code>bash build.sh</code>. The build fetches the pinned Pico SDK and, for kernel lessons, FreeRTOS. Firmware builds are checked in CI; physical board behavior and timing are not verified by browser execution.</p>
+          <button id="download-pico2" type="button" disabled>Download Pico 2 project (ZIP)</button>
+          <p id="hardware-status" role="status" class="hint"></p>
         </details>
       </section>
-      <section class="panel results-panel" aria-labelledby="results-heading">
-        <h2 id="results-heading" tabindex="-1">2. Inspect the observed events</h2>
-        $result_guidance
+      <details id="trace-details" class="panel results-panel">
+        <summary>Trace, timeline and metrics</summary>
+        <h2 id="results-heading" tabindex="-1">Inspect the observed events</h2>
         <p id="results-status" class="results-status">Loading source</p>
-        <div id="result">
-          <p class="empty">Build and run to see the trace from your current source.</p>
-        </div>
-      </section>
+        <div id="result"><p class="empty">Build and run to see the trace from your current source.</p></div>
+      </details>
     </div>

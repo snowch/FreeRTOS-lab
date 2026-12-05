@@ -7,7 +7,7 @@ const ui = Object.fromEntries([
   'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
-  'setup-heading', 'setup-description'
+  'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status'
 ].map(id => [id, byId(id)]));
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
@@ -23,7 +23,7 @@ const MODES = Object.freeze({
   'freertos-browser': {
     mode: 'FreeRTOS (browser)', label: 'FreeRTOS (browser) · RV32 emulated CPU',
     timeDomain: 'virtual FreeRTOS ticks / emulated steps', configPath: '/FreeRTOSConfig.h',
-    setupPaths: ['/FreeRTOSConfig.h', '/start.S', '/support.c', '/image.ld'],
+    setupPaths: ['/FreeRTOSConfig.h', '/start.S', '/support.c', '/image.ld', '/console.c'],
     description: 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. A tick corresponds to 10,000 modeled timer increments in this fixed profile. Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.',
     setupHeading: 'Target setup (read-only)',
     setup: 'Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only main.c is editable.'
@@ -31,7 +31,7 @@ const MODES = Object.freeze({
   'concept-model': {
     mode: 'Concept model', label: 'Concept model',
     timeDomain: 'logical model slots (not emulator steps or kernel ticks)', configPath: '/model/lab_model.h',
-    setupPaths: ['/model/lab_model.h', '/model/start.S', '/model/support.c', '/image.ld'],
+    setupPaths: ['/model/lab_model.h', '/model/start.S', '/model/support.c', '/image.ld', '/console.c'],
     description: 'Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.',
     setupHeading: 'Model setup (read-only)',
     setup: 'The original C model runs on the same emulated CPU, with a different startup and support profile and no kernel objects. The C program itself controls logical slots. Only main.c is editable.'
@@ -102,12 +102,19 @@ function controls(running = false) {
   ui.stop.disabled = !running;
   ui['download-source'].disabled = !ready;
   ui['download-bundle'].disabled = !ready;
+  ui['download-pico2'].disabled = !ready;
   ui['restore-draft'].disabled = !ready;
 }
 
 function setStatus(message) {
   ui.status.textContent = message;
   ui['results-status'].textContent = message;
+  const shell = window.LabShell;
+  if (message === 'Loading source') shell.setRunnerState('loading', 'Verifying the source bundle and target setup; no worker is running.');
+  else if (message === 'Building…' || message.startsWith('Compiled ')) shell.setRunnerState('busy', 'A browser worker is building or executing the current C program.');
+  else if (['Source loading failed','Worker failed','Worker protocol mismatch','Worker identity mismatch'].includes(message))
+    shell.setRunnerState('unavailable', 'Runtime infrastructure could not be verified or started. Review the workbench status and retry.');
+  else shell.setRunnerState('idle', 'No worker is running. Build & run starts a new worker for the current program.');
 }
 
 function cancel(message, placeholder = 'No current result. Build and run the program to observe its events.', showDetails = false) {
@@ -120,6 +127,12 @@ function cancel(message, placeholder = 'No current result. Build and run the pro
   setStatus(message);
   ui['inspect-results'].hidden = !showDetails;
   ui.result.replaceChildren(element('p', placeholder, 'empty'));
+  ui.stdout.textContent = '';
+  ui['console-note'].textContent = placeholder;
+  ui['compiler-diagnostics'].hidden = true;
+  ui['compiler-diagnostics'].open = false;
+  ui['diagnostics-output'].textContent = '';
+  ui['trace-details'].open = false;
   controls();
 }
 
@@ -159,6 +172,10 @@ function showProfile() {
   ui['mode-label'].textContent = mode.label;
   ui['mode-description'].textContent = mode.description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
+  ui['hardware-description'].textContent = token === 'concept-model'
+    ? 'A standalone conceptual model on Pico 2: no FreeRTOS kernel is linked. Logical slots are still the model’s rules, not physical time measurements.'
+    : 'Build the same edited C application for Pico 2 with a hardware adapter and the FreeRTOS kernel. Board configuration and timing differ from the browser target.';
+  ui['hardware-status'].textContent = '';
   ui['setup-heading'].textContent = mode.setupHeading;
   ui['setup-description'].textContent = mode.setup;
   ui['config-files'].replaceChildren();
@@ -234,6 +251,7 @@ async function load() {
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
     ui.result.append(element('p', String(error), 'result-note error'));
+    ui['console-note'].textContent += ' ' + String(error);
     ui['inspect-results'].hidden = false;
     ui.retry.hidden = false;
   }
@@ -277,6 +295,47 @@ function sourceBundle() {
   download('freertos-source.zip', CourseZip.store(entries), 'application/zip');
 }
 
+async function picoBundle() {
+  if (!sources) return;
+  const draft = ui.code.value;
+  const token = starters[selected].mode;
+  const profile = token === 'concept-model' ? 'model' : 'actual';
+  ui['hardware-status'].textContent = 'Loading Pico 2 project kit…';
+  try {
+    const kit = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await fetchBytes('assets/pico2-kit.json')));
+    if (kit.schema !== 1 || !kit.files || typeof kit.files !== 'object') throw new Error('Unsupported Pico 2 kit');
+    const entries = Object.entries(kit.files);
+    if (entries.some(([name,value]) => typeof value !== 'string' || name.startsWith('/') || name.includes('\\') ||
+        name.split('/').some(part => !part || part === '.' || part === '..') || ['lesson.c','profile.txt'].includes(name)))
+      throw new Error('Invalid Pico 2 kit file');
+    entries.push(['lesson.c', draft], ['profile.txt', profile + '\n']);
+    download('freertos-pico2-' + profile + '.zip', CourseZip.store(entries), 'application/zip');
+    ui['hardware-status'].textContent = 'Project downloaded with the draft selected when you clicked Download.';
+  } catch (error) {
+    ui['hardware-status'].textContent = 'Could not download the Pico 2 project: ' + error.message;
+  }
+}
+
+function consoleOutput(data) {
+  // The console contains only bytes that were returned as guest stdout; not
+  // messages from the compiler, trace renderer, or UI.
+  ui.stdout.textContent = typeof data.stdout === 'string' ? data.stdout : '';
+  const bytes = Number.isSafeInteger(data.stdoutBytes) ? data.stdoutBytes : 0;
+  let note = bytes ? bytes + ' bytes of program output.' : 'No program output was returned.';
+  if (data.stdoutTruncated) note += ' Output limit reached: only the captured prefix is shown.';
+  if (typeof data.error === 'string') note += ' Build/run failed: ' + data.error;
+  else if (data.status === 0) note += ' Emulator step bound reached; execution is incomplete.';
+  else if (data.completionReason === 'main-return') note += ' main returned ' + data.exitCode + (data.exitCode === 0 ? '.' : ' (nonzero exit status).') + ' This does not by itself demonstrate kernel scheduling.';
+  else if (data.status === 2) note += ' Execution failed (code ' + data.error + '); output may be partial.';
+  else if (data.status === 1) note += ' Application capture completed.';
+  ui['console-note'].textContent = note;
+  const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics.join('\n') : '';
+  ui['diagnostics-output'].textContent = diagnostics;
+  ui['compiler-diagnostics'].hidden = !diagnostics;
+  ui['compiler-diagnostics'].open = Boolean(diagnostics && typeof data.error === 'string');
+  ui['compiler-diagnostics'].querySelector('summary').textContent = 'Compiler diagnostics' + (diagnostics ? ' (' + data.diagnostics.length + ')' : '');
+}
+
 function detailList(data, localSourceHash) {
   const list = element('dl', '', 'meta');
   function field(label, value, code = false) {
@@ -297,6 +356,9 @@ function detailList(data, localSourceHash) {
   field('Config SHA-256', data.configHash, true);
   field('Emulated instruction steps (budget, not modeled time)', data.stepCount === undefined ? undefined : data.stepCount + ' / ' + data.stepLimit);
   field('Trace event limit', data.eventLimit);
+  field('Stdout bytes / limit', data.stdoutBytes === undefined ? undefined : data.stdoutBytes + ' / ' + data.stdoutLimit);
+  field('Completion reason', data.completionReason);
+  field('Exit code', data.exitCode);
   field('Image size', data.stats?.binaryBytes === undefined ? undefined : data.stats.binaryBytes + ' bytes');
   field('Asset loading (browser elapsed)', data.stats?.assetMs === undefined ? undefined : Math.round(data.stats.assetMs) + ' ms');
   field('Compilation (browser elapsed)', data.stats?.compileMs === undefined ? undefined : Math.round(data.stats.compileMs) + ' ms');
@@ -307,6 +369,7 @@ function detailList(data, localSourceHash) {
 function render(data, source, scenario, localSourceHash) {
   const item = starters[scenario];
   const model = item.mode === 'concept-model';
+  consoleOutput(data);
   ui.result.replaceChildren();
   const rows = Array.isArray(data.events) ? data.events.filter(row =>
     Array.isArray(row) && row.length === 4 && row.every(value => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff)
@@ -316,13 +379,13 @@ function render(data, source, scenario, localSourceHash) {
   if (typeof data.error === 'string') {
     description = 'The worker reported a build or runtime failure. No successful result is available: ' + data.error;
   } else if (data.status === 1) {
-    description = model ? 'The original C model emitted its completion marker.' : 'The application emitted its completion marker.';
+    description = data.completionReason === 'main-return' ? 'main returned ' + data.exitCode + '. No capture completion marker is required for standalone C.' : model ? 'The original C model emitted its completion marker.' : 'The application emitted its completion marker.';
   } else if (data.status === 0) {
     description = 'The emulation step limit was reached. This is a partial trace, not application completion.';
   } else if (data.truncated) {
     description = 'The event recording limit was reached and execution stopped. The returned trace is truncated.';
   } else if (data.status === 2) {
-    description = 'Execution stopped because the emulator reported an error (code ' + data.error + '). Any returned trace is partial.';
+    description = data.completionReason === 'main-return' ? 'main returned exit code ' + data.exitCode + '.' : 'Execution stopped because the emulator reported an error (code ' + data.error + '). Any returned trace is partial.';
   } else {
     description = 'The worker returned an unrecognized result status. Inspect the raw result.';
   }
@@ -367,7 +430,7 @@ function render(data, source, scenario, localSourceHash) {
         'TCB means task control block, the kernel record for a task; the hexadecimal value is its address. Effective priority is the priority currently used by the scheduler. Other switch-ins have no application task-handle mapping; they may include the kernel’s idle task, which can run when no application task is ready. An address can be reused: lifetime numbers follow observed kernel creation/deletion records.',
         'hint'));
       ui.result.append(element('p',
-        'These rows follow the order recorded by the emulator. Kernel switch/create/delete hooks are distinct from application checkpoints, state samples and action requests under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded.',
+        'These rows follow the order recorded by the emulator. Kernel switch/create/delete hooks are distinct from application checkpoints, state samples and action requests under the starter’s event conventions. Raw values remain available below. A missing tick was not recorded. A capture seal explicitly ends ordinary trace recording; later console output is outside that interval.',
         'hint'));
     }
     const wrap = element('div', '', 'table-scroll');
@@ -400,13 +463,6 @@ function render(data, source, scenario, localSourceHash) {
   const details = element('details', '');
   details.append(element('summary', 'Run identity and elapsed browser timings'), detailList(data, localSourceHash));
   ui.result.append(details);
-  if (Array.isArray(data.diagnostics) && data.diagnostics.length) {
-    const d = element('details', '');
-    d.open = typeof data.error === 'string';
-    d.append(element('summary', 'Compiler diagnostics (' + data.diagnostics.length + ')'),
-      element('pre', data.diagnostics.join('\n')));
-    ui.result.append(d);
-  }
   const raw = element('details', '');
   raw.append(element('summary', 'Raw worker result'), element('pre', JSON.stringify(data, null, 2)));
   ui.result.append(raw);
@@ -499,8 +555,9 @@ function run() {
         : data.status === 0 ? 'Emulator step bound reached'
         : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
+      if (data.errorCode === 'MANIFEST_MISMATCH') window.LabShell.setRunnerState('unavailable', 'Runtime manifest mismatch. Retry loading the verified source.');
       const summary = byId('periodic-summary') || byId('deadline-summary') || byId('comparison-summary') || byId('accumulator-summary') || byId('lifecycle-summary');
-      if (data.status === 1 && summary && summary.dataset.successfulCapture !== 'true')
+      if (data.status === 1 && data.completionReason !== 'main-return' && summary && summary.dataset.successfulCapture !== 'true')
         setStatus('Capture incomplete');
       ui['inspect-results'].hidden = false;
       if (data.errorCode === 'MANIFEST_MISMATCH') ui.retry.hidden = false;
@@ -540,5 +597,10 @@ ui['download-source'].addEventListener('click', () => download('main.c', ui.code
 ui['download-bundle'].addEventListener('click', () => {
   try { sourceBundle(); }
   catch (error) { ui['draft-status'].textContent = 'Could not create source archive: ' + error.message; }
+});
+ui['download-pico2'].addEventListener('click', picoBundle);
+ui['inspect-results'].addEventListener('click', () => {
+  ui['trace-details'].open = true;
+  byId('results-heading').focus();
 });
 load();

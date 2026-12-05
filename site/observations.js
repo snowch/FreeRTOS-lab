@@ -16,7 +16,7 @@
   const STATE_NAMES = ['Running', 'Ready', 'Blocked', 'Suspended', 'Deleted', 'Invalid'];
   const REQUEST_NAMES = {1: 'Suspend request', 2: 'Resume request', 3: 'Self-delete request'};
   const REQUEST_KEYS = {1: 'suspend-request', 2: 'resume-request', 3: 'self-delete-request'};
-  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 99, 100]);
+  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 90, 99, 100]);
   const ADDRESS_KINDS = new Set([1, 40, 41, 42, 61, 62]);
 
   function tagName(item, tag) {
@@ -109,6 +109,7 @@
       case 61: return ['Application state sample (eTaskGetState)', time + a, lifeLabel(life, id) + ' · ' + (STATE_NAMES[b] || 'Unknown (' + b + ')')];
       case 62: return ['Application action request', time + a, lifeLabel(life, id) + ' · ' + (REQUEST_NAMES[b] || 'Request ' + b)];
       case 63: return ['Worker checkpoint', time + a, tagName(item, id) + ' · phase ' + b];
+      case 90: return ['Capture sealed', time + a, 'Ordinary trace recording ends here; later output is not part of the trace'];
       case 99: return [model ? 'Model assertion or trap marker' : 'Application assertion or trap marker', 'Not logged', 'Code/line ' + a + ' · tag ' + id + ' · extra ' + b];
       case 100: return [model ? 'Model completion marker' : 'Application completion marker', time + b, 'Value A ' + id + ' · value B ' + a];
       default: return ['Unrecognized event ' + kind, 'Not decoded', 'Raw data: ' + [id, a, b].join(', ')];

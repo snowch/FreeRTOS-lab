@@ -181,6 +181,12 @@ def script_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
 
 
+def icon(name: str) -> str:
+    # Unmodified upstream path data; local licence and provenance in site/icons.
+    svg = (SITE / "icons" / (name + ".svg")).read_text(encoding="utf-8").strip()
+    return svg.replace("<svg ", f'<svg class="symbol {name}-symbol" aria-hidden="true" focusable="false" ', 1)
+
+
 def page(title: str, body: str, prefix: str, *, stage: str = "Active development",
          workbench: dict | None = None) -> str:
     extra_scripts = ""
@@ -204,18 +210,24 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 <body>
 <a href="#main" class="skip-link">Skip to main content</a>
 <header class="site-header"><div class="shell site-bar">
-  <a class="site-name" href="{prefix}">FreeRTOS Lab</a>
-  <span class="stage">{e(stage)}</span>
-  <nav aria-label="Primary navigation">
-    <a href="{prefix}">Course</a><a href="{prefix}playground/">Playground</a>
-  </nav>
-  <label class="theme-control" for="theme-select">Theme
-    <select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
-  </label>
+  <a class="site-name" href="{prefix or "./"}"><span class="course-mark" aria-hidden="true">RT</span><span class="site-wordmark"><span>FreeRTOS Lab</span><small>Embedded C · {e(stage)}</small></span></a>
+  <div class="header-controls">
+    <button id="runner-control" type="button" aria-haspopup="dialog"><span class="runner-symbol">{icon("terminal")}<span id="runner-badge" class="runner-badge" data-state="idle" aria-hidden="true"></span></span>Code runner <span class="visually-hidden" id="runner-label">Not initialized</span></button>
+    <button id="theme-control" type="button" aria-label="Switch theme">{icon("dark_mode")}{icon("light_mode")}Theme</button>
+  </div>
 </div></header>
+<dialog id="runner-dialog" aria-labelledby="runner-heading">
+  <div class="dialog-heading"><h2 id="runner-heading">Code runner</h2><button id="close-runner-dialog" type="button">Close</button></div>
+  <p><strong id="runner-state">Not initialized</strong></p>
+  <p id="runner-detail">Choose a lesson or playground program. The local worker starts only when you run C.</p>
+  <p class="hint">C builds and execution take place in a disposable browser worker; it is released after each run. An internet connection is needed to load the course and runtime assets.</p>
+  <section class="secondary"><h3>Theme settings</h3>
+    <label for="theme-select">Theme preference</label><select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  </section>
+</dialog>
 <main id="main" class="shell">{body}
-<footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. The Pico 2 track is planned and optional.</p>
-<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a></p>
+<footer><p>FreeRTOS Lab is under active development. Browser execution is not a physical hardware measurement. Pico 2 projects are optional; physical board measurements are not verified.</p>
+<p class="hint"><a href="{prefix}sources/THIRD-PARTY.md">Compiler and linker licences / corresponding source</a> · <a href="{prefix}sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a> · <a href="{prefix}experiment/">Runtime qualification experiment</a> · <a href="{prefix}icons/LICENSE.txt">Material Symbols licence</a></p>
 </footer>
 </main>
 {config}
@@ -263,7 +275,30 @@ def lesson_item(lesson: dict) -> dict:
     }
 
 
-def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int) -> str:
+def progress_markup(total: int) -> str:
+    return f'<div class="course-progress"><label for="course-progress">Course progress: <span id="course-progress-label">0 of {total} published lessons complete</span></label><progress id="course-progress" value="0" max="{total}"></progress><p class="hint">Progress is saved locally on this device.</p></div>'
+
+
+def course_row(chapters: list[dict], prefix: str, crumb: str, current: str = "") -> str:
+    groups = []
+    total = sum(len(chapter["lessons"]) for chapter in chapters)
+    for chapter in chapters:
+        lessons = chapter["lessons"]
+        opened = " open" if any(item["id"] == current for item in lessons) else ""
+        links = []
+        for item in lessons:
+            state = ' aria-current="page"' if item["id"] == current else ""
+            links.append(f'<li data-course-lesson="{e(item["id"])}"><a href="{prefix}{e(item["route"])}"{state}>{e(item["title"])}</a> <span class="completion-mark" hidden>Complete</span></li>')
+        groups.append(f'<details class="contents-chapter" data-course-chapter{opened}><summary>Chapter {chapter["chapter"]} · {e(chapter["title"])} <span data-chapter-progress>0/{len(lessons)} complete</span></summary><ol>{"".join(links)}</ol></details>')
+    return f'''<div class="course-row"><details id="course-contents">
+<summary>Course contents</summary><nav class="contents-list" aria-label="Course contents">
+<a href="{prefix}">Course home</a> · <a href="{prefix}playground/">Playground</a>
+{progress_markup(total)}
+{"".join(groups)}
+</nav></details><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{prefix}">Course</a> / {e(crumb)}</nav></div>'''
+
+
+def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int, chapters: list[dict]) -> str:
     prefix = "../../../"
     previous = all_lessons[index - 1] if index else None
     following = all_lessons[index + 1] if index + 1 < len(all_lessons) else None
@@ -274,12 +309,12 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
     ) or "Basic C; no earlier RTOS lesson"
     objectives = "".join(f"<li>{e(x)}</li>" for x in lesson["objectives"])
     definitions = "".join(f'<dt>{e(x["term"])}</dt><dd>{e(x["meaning"])}</dd>' for x in lesson["definitions"])
-    source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3><p class="hint">After inspecting the starter results in the results panel, make this change.</p>{paragraphs(lesson["edit"])}</section>'''
+    source_guidance = f'''<section class="lesson-step" aria-labelledby="edit-heading"><h3 id="edit-heading">Change the program</h3><p class="hint">After building and inspecting the starter, make this change and build again.</p>{paragraphs(lesson["edit"])}</section>'''
     result_guidance = f'''<section class="lesson-step" aria-labelledby="inspect-heading"><h3 id="inspect-heading">What to inspect</h3>{paragraphs(lesson["inspect"])}</section>'''
     config = {"key": "lesson:" + lesson["id"], "scenarios": [{**lesson_item(lesson), "description": lesson["title"]}]}
     previous_link = f'<a href="{prefix}{e(previous["route"])}">← {e(previous["title"])}</a>' if previous else f'<a href="{prefix}">← Course</a>'
     following_link = f'<a href="{prefix}{e(following["route"])}">{e(following["title"])} →</a>' if following else f'<a href="{prefix}playground/">Continue in playground →</a>'
-    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="{prefix}">Course</a> / Chapter {lesson["chapter"]} / {e(lesson["title"])}</nav>
+    body = f'''{course_row(chapters, prefix, "Chapter " + str(lesson["chapter"]) + " / " + lesson["title"], lesson["id"])}
 <div class="lesson-heading"><p class="eyebrow">Chapter {lesson["chapter"]} · {e(chapter["title"])} · {lesson["minutes"]} min</p><h1>{e(lesson["title"])}</h1></div>
 <section class="reading" aria-labelledby="context-heading"><h2 id="context-heading">Why this matters</h2>{paragraphs(lesson["context"])}
 <p class="hint">Prerequisites: {prerequisite_links}</p>
@@ -296,26 +331,32 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <h2>Transfer to another problem</h2>{paragraphs(lesson["transfer"])}
 <details class="answer"><summary>Authorship and references</summary>{paragraphs(chapter["provenance"])}</details>
 </section>
-<nav class="lesson-navigation" aria-label="Lesson navigation">{previous_link}<a href="{prefix}">Course path</a>{following_link}</nav>'''
+<div class="completion-controls"><button id="mark-complete" type="button" data-lesson-id="{e(lesson["id"])}" aria-pressed="false">Mark lesson complete</button><p class="hint" id="completion-status">Completion is recorded only when you choose this control.</p></div>
+<nav class="lesson-navigation" aria-label="Lesson navigation">{previous_link}{following_link}</nav>'''
     return page(lesson["title"], body, prefix, workbench=config)
 
 
 def landing(chapters: list[dict], total: int) -> str:
     groups = []
+    jumps = []
     for chapter in chapters:
         lessons = chapter["lessons"]
         minutes = sum(item["minutes"] for item in lessons)
+        jumps.append(f'<a class="chapter-jump" href="#chapter-{chapter["chapter"]}"><span class="chapter-number">{chapter["chapter"]}</span><strong>{e(chapter["title"])}</strong><small>{len(lessons)} lessons</small></a>')
         links = "".join(
-            f'<li><a href="{e(item["route"])}">{e(item["title"])}</a><span>{item["minutes"]} min · {"Concept model" if item["mode"] == "concept-model" else "Browser kernel"}</span></li>'
+            f'<li data-course-lesson="{e(item["id"])}"><a href="{e(item["route"])}">{e(item["title"])}</a> <span class="completion-mark" hidden>Complete</span><span>{item["minutes"]} min · {"Concept model" if item["mode"] == "concept-model" else "Browser kernel"}</span></li>'
             for item in lessons
         )
-        groups.append(f'''<section class="chapter-card"><p class="eyebrow">Chapter {chapter["chapter"]} · {minutes} min</p><h2>{e(chapter["title"])}</h2>
+        groups.append(f'''<section class="chapter-card" id="chapter-{chapter["chapter"]}" data-course-chapter><p class="eyebrow">Chapter {chapter["chapter"]} · {minutes} min · <span data-chapter-progress>0/{len(lessons)} complete</span></p><h2>{e(chapter["title"])}</h2>
 <ol class="lesson-list">{links}</ol></section>''')
-    body = f'''<section class="landing-hero">
-<p class="eyebrow">Browser-first course · Active development</p>
+    body = f'''{course_row(chapters, "./", "Course outline")}
+<section class="landing-hero">
+<p class="eyebrow">{total} lessons · {len(chapters)} chapters · Active development</p>
 <h1>FreeRTOS Lab</h1>
 <p class="intro">Understand how real-time tasks, scheduling and timing work by editing complete C programs and observing a genuine FreeRTOS kernel in your browser. No board or compiler installation required.</p>
-<div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a></div>
+<p>Prerequisites: basic C. No previous RTOS experience needed. All core browser lessons run without a board; optional Pico 2 projects build locally.</p>
+<div class="landing-actions"><a class="button-link primary" href="{e(chapters[0]["lessons"][0]["route"])}">Start Chapter 1 →</a><a class="button-link" href="playground/">Open playground</a><span class="hint" id="landing-progress">0 of {total} lessons marked complete</span></div>
+<div class="chapter-jumps">{"".join(jumps)}</div>
 </section>
 {mode_panel("mixed" if any(item["mode"] == "concept-model" for chapter in chapters for item in chapter["lessons"]) else "freertos-browser")}
 <section class="reading"><h2>Before you begin</h2>
@@ -328,21 +369,21 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The hardware track is not required for this course and is not yet published.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional Pico 2 project export is available in each workbench; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 
-def playground(lessons: list[dict]) -> str:
+def playground(lessons: list[dict], chapters: list[dict]) -> str:
     config = {"key": "playground", "scenarios": [lesson_item(item) for item in lessons] + EXPERIMENTS}
-    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Playground</nav>
+    body = f'''{course_row(chapters, "../", "Playground")}
 <h1>FreeRTOS playground</h1><p class="intro">Choose a complete C starter and explore a change of your own. The same compiler, explicitly labelled execution modes and workbench are used in the lessons. Playground drafts are separate from lesson drafts.</p>
 {mode_panel(config["scenarios"][0]["mode"])}{workbench_markup(config["scenarios"])}'''
     return page("Playground", body, "../", workbench=config)
 
 
-def experiment() -> str:
+def experiment(chapters: list[dict]) -> str:
     config = {"key": "experiment", "scenarios": EXPERIMENTS}
-    body = f'''<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="../">Course</a> / Runtime qualification experiment</nav>
+    body = f'''{course_row(chapters, "../", "Runtime qualification experiment")}
 <h1>Run real FreeRTOS in your browser</h1>
 <p class="intro">Edit a complete C program, compile it locally, and inspect events produced by the FreeRTOS kernel and your application.</p>
 {mode_panel(experiment=True)}{workbench_markup(EXPERIMENTS)}
@@ -362,12 +403,12 @@ def generate() -> dict[str, str]:
     lessons = [lesson for chapter in chapters for lesson in chapter["lessons"]]
     pages = {
         "index.html": landing(chapters, len(lessons)),
-        "playground/index.html": playground(lessons),
-        "experiment/index.html": experiment(),
+        "playground/index.html": playground(lessons, chapters),
+        "experiment/index.html": experiment(chapters),
     }
     for index, lesson in enumerate(lessons):
         chapter = chapters[lesson["chapter"] - 1]
-        pages[lesson["route"] + "index.html"] = lesson_page(chapter, lesson, lessons, index)
+        pages[lesson["route"] + "index.html"] = lesson_page(chapter, lesson, lessons, index, chapters)
     inventory = {
         "version": 1,
         "chapterCount": len(chapters),
