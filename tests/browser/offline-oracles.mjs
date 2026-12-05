@@ -3,6 +3,7 @@
  * complement (not replace) the broader online chapter-specific test variants.
  * New lesson routes MUST add an explicit oracle here and in firmware matrix. */
 import assert from 'node:assert/strict';
+import {observedResponseOracle,utilizationOracle,jitterOracle} from './ch16.mjs';
 import {MEMORY,memoryQueueOracle,memoryHeapOracle,fragmentOracle,memoryStackOracle} from './ch15.mjs';
 import {lockOracle,retryOracle,snapshotOracle} from './ch14.mjs';
 import {wakeIsrOracle,isrQueueOracle,timerRepeatOracle,timerLoadOracle,timerQueueOracle} from './ch1213.mjs';
@@ -105,4 +106,7 @@ export const OFFLINE_ORACLES={
  'bounded-heap-allocation-failure':(r,e,p)=>{assert.equal(p,MEMORY);memoryHeapOracle(e?16384:8192)(r);},
  'fragmentation-and-heap-strategies':(r,e)=>fragmentOracle(e?1:0,3)(r),
  'stack-headroom-and-watermark':(r,e,p)=>{assert.equal(p,MEMORY);memoryStackOracle(512,e?64:16)(r);},
+ 'observed-response-and-blocking':(r,e,p)=>{assert.equal(p,'freertos-browser');observedResponseOracle(e?2:4)(r);},
+ 'utilization-and-response-calculator':(r,e,p)=>{assert.equal(p,'concept-model');utilizationOracle({lc:e?3:4})(r);},
+ 'blocking-and-release-jitter-calculator':(r,e,p)=>{assert.equal(p,'concept-model');jitterOracle({hj:e?0:1})(r);},
 };

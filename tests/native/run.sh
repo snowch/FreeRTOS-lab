@@ -143,6 +143,11 @@ done
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"
+# Ch16 independent actual POSIX kernel API/ownership/partial-order probe;
+# host elapsed ticks are not the emulated or physical timing reference.
+bash "$here/../runtime-probes/ch16/run-native.sh" "$kernel"
+# Exact canonical learner C versus independent host-C recurrence/job oracle.
+python3 "$here/../model/ch16.py"
 
 # Deliberately wedge a real task while signals are masked. The same watchdog
 # must terminate it, not let the test hang or exit as if execution succeeded.
