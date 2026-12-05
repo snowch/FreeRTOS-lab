@@ -56,7 +56,7 @@ checkout() {
     git -C "$destination" checkout --detach FETCH_HEAD
   fi
   [[ "$(git -C "$destination" rev-parse HEAD)" == "$revision" ]]
-  [[ -z "$(git -C "$destination" status --porcelain --ignore-submodules=all)" ]]
+  [[ -z "$(git -C "$destination" status --porcelain --ignored --untracked-files=all --ignore-submodules=all)" ]]
 }
 for input in gcc picotool cmake ninja; do fetch "$input"; done
 for repository in kernel sdk community; do checkout "$repository"; done
@@ -67,8 +67,16 @@ if [[ ! -e "$tinyusb/.git" ]]; then
   git -C "$cache/sdk" submodule update --init --depth=1 lib/tinyusb
 fi
 [[ "$(git -C "$tinyusb" rev-parse HEAD)" == "$(pin tinyusb.commit)" ]]
-[[ -z "$(git -C "$tinyusb" status --porcelain)" ]]
-[[ -z "$(git -C "$cache/sdk" status --porcelain)" ]]
+[[ -z "$(git -C "$tinyusb" status --porcelain --ignored --untracked-files=all)" ]]
+[[ -z "$(git -C "$cache/sdk" status --porcelain --ignored --untracked-files=all)" ]]
+# This non-wireless candidate uses only TinyUSB. Additional initialized
+# submodules are not part of this closed profile, even when pinned/clean.
+while IFS= read -r line; do
+  if [[ "$line" != -* && "$line" != " $(pin tinyusb.commit) lib/tinyusb"* ]]; then
+    echo "Unexpected or mismatched SDK submodule: $line" >&2
+    exit 1
+  fi
+done < <(git -C "$cache/sdk" submodule status)
 mkdir -p "$tools/arm" "$tools/picotool"
 tar -xf "$cache/downloads/$(pin gcc.file)" -C "$tools/arm" --strip-components=1
 tar -xf "$cache/downloads/$(pin picotool.file)" -C "$tools/picotool"

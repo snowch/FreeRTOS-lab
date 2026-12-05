@@ -23,19 +23,20 @@ def command(*args):
 
 
 def source_git_identity():
-    result = subprocess.run(("git", "-C", str(ROOT), "rev-parse", "HEAD"),
+    result = subprocess.run(("git", "-C", str(ROOT), "rev-parse", "--show-toplevel"),
                             capture_output=True, text=True)
-    if result.returncode != 0:
-        return None, None  # extracted source bundle, not a Git checkout
-    return result.stdout.strip(), bool(command("git", "-C", str(ROOT), "status", "--porcelain"))
+    if result.returncode != 0 or Path(result.stdout.strip()).resolve() != ROOT:
+        return None, None  # extracted source bundle, not this repository checkout
+    return (command("git", "-C", str(ROOT), "rev-parse", "HEAD").strip(),
+            bool(command("git", "-C", str(ROOT), "status", "--porcelain")))
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_u32(elf, address):
-    """Read a file-backed address from an ELF32 little-endian PT_LOAD segment."""
+def load_segments(elf):
+    """Yield validated file-backed and RAM-only ELF32 PT_LOAD segments."""
     require(elf[:7] == b"\x7fELF\x01\x01\x01", "not ELF32 little-endian")
     require(struct.unpack_from("<HH", elf, 16) == (2, 40), "not an ARM executable")
     phoff = struct.unpack_from("<I", elf, 28)[0]
@@ -43,13 +44,62 @@ def load_u32(elf, address):
     require(entsize == 32 and phoff + entsize * count <= len(elf),
             "malformed ELF program header table")
     for index in range(count):
-        typ, offset, virtual, _, filesz, memsz, _, _ = struct.unpack_from(
+        typ, offset, virtual, physical, filesz, memsz, _, _ = struct.unpack_from(
             "<8I", elf, phoff + index * entsize)
-        if typ == 1 and virtual <= address and address + 4 <= virtual + filesz:
+        if typ == 1:
             require(filesz <= memsz and offset + filesz <= len(elf), "invalid PT_LOAD")
+            yield offset, virtual, physical, filesz
+
+
+def load_u32(elf, address):
+    """Read a file-backed word at a virtual address."""
+    for offset, virtual, _, filesz in load_segments(elf):
+        if virtual <= address and address + 4 <= virtual + filesz:
             return struct.unpack_from("<I", elf, offset + address - virtual)[0]
     raise RuntimeError(f"no file-backed ELF word at {address:#x}")
 
+
+def verify_uf2_matches_elf(uf2, elf):
+    """Independently compare every ELF load byte with the ARM Secure UF2.
+
+    Pico SDK includes one RP2350 E10 absolute-family marker block; this is
+    metadata, not part of the ELF-backed ARM Secure image.
+    """
+    require(len(uf2) > 512 and len(uf2) % 512 == 0, "invalid UF2 length")
+    flash, block_numbers = {}, set()
+    normal_count = len(uf2) // 512 - 1
+    for offset in range(0, len(uf2), 512):
+        m1, m2, flags, addr, length, block, total, family = struct.unpack_from("<8I", uf2, offset)
+        require((m1, m2) == (0x0A324655, 0x9E5D5157) and
+                struct.unpack_from("<I", uf2, offset + 508)[0] == 0x0AB16F30,
+                "invalid UF2 block magic")
+        if offset == 0:
+            require((family, flags, addr, length) == (0xE48BFF57, 0xA000, 0x10FFFF00, 256),
+                    "missing expected RP2350 absolute-family marker")
+            continue
+        require((family, flags, length, total) == (0xE48BFF59, 0x2000, 256, normal_count),
+                "unexpected ARM Secure UF2 family, flags, payload or block count")
+        require(0 <= block < total and block not in block_numbers,
+                "duplicate or out-of-range UF2 block number")
+        block_numbers.add(block)
+        # Non-wireless Pico 2 has 4 MiB of flash at the XIP address.
+        require(0x10000000 <= addr < 0x10400000 and addr % 256 == 0,
+                "unexpected UF2 flash address")
+        for i, byte in enumerate(uf2[offset + 32:offset + 32 + length]):
+            require(addr + i not in flash, "overlapping UF2 payload")
+            flash[addr + i] = byte
+    require(len(block_numbers) == normal_count, "missing ARM Secure UF2 blocks")
+    covered = set()
+    for offset, _, physical, filesz in load_segments(elf):
+        for i, byte in enumerate(elf[offset:offset + filesz]):
+            address = physical + i
+            require(address in flash and flash[address] == byte,
+                    f"ELF/UF2 file-backed load byte mismatch at {address:#x}")
+            covered.add(address)
+    require(covered, "no file-backed ELF load bytes compared")
+    require(all(byte == 0 for addr, byte in flash.items() if addr not in covered),
+            "unexpected nonzero UF2 payload outside ELF load segments")
+    return len(covered)
 
 def main():
     require(len(sys.argv) == 7, "usage: verify_artifacts BUILD OUT ARM_PREFIX PICOTOOL PORT VALUE")
@@ -86,6 +136,7 @@ def main():
     for fragment in (port_source, "portable/MemMang/heap_4.c.o", "/tasks.c.o", "/queue.c.o"):
         require(fragment in linker_map, f"map lacks linked kernel/port object: {fragment}")
     image = elf.read_bytes()
+    verified_load_bytes = verify_uf2_matches_elf(uf2.read_bytes(), image)
     require(load_u32(image, symbols["first_reading"]) == reading,
             "compiled ELF does not contain requested reading value")
     if profile == "generic":
@@ -154,10 +205,14 @@ def main():
         "source_tree_dirty": source_tree_dirty,
         "pins": json.loads((src / "pins.json").read_text()),
         "compiler_version": command(prefix + "gcc", "--version").splitlines()[0],
+        "cmake_version": command("cmake", "--version").splitlines()[0],
+        "ninja_version": command("ninja", "--version").strip(),
+        "elf_load_bytes_matched_to_uf2": verified_load_bytes,
         "picotool_version": command(picotool, "version").strip(),
         "size_bytes": {"text": text, "data": data, "bss": bss},
         "checks": ["ELF32 ARMv8-M Thumb", "actual kernel/heap/port link", "compiled reading constant",
                    "RP2350 Arm Secure Pico 2 UF2 metadata and LED pin", "single-core symbols",
+                   "every file-backed ELF PT_LOAD byte matches UF2 payload",
                    "source, recipes and notices bundled"],
         "files": {str(p.relative_to(out)): {"sha256": digest(p), "bytes": p.stat().st_size}
                   for p in sorted(out.rglob("*")) if p.is_file()},
