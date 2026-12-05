@@ -315,7 +315,13 @@ footer p + p { margin-top: .5rem; }
 #results-heading { margin-block: .8rem; }
 #result { min-width: 0; }
 #hardware-description { font-weight: 600; }
-#hardware-status { overflow-wrap: anywhere; }
+#hardware-status, #firmware-status { overflow-wrap: anywhere; }
+#firmware-controls { min-width: 0; }
+.firmware-actions button { min-width: 0; max-width: 100%; }
+.firmware-steps { margin: .25rem 0 .55rem; padding-inline-start: 1.35rem; }
+.firmware-steps li { margin-block: .45rem; }
+#firmware-diagnostics-output { max-height: 20rem; }
+#firmware-identity code { overflow-wrap: anywhere; }
 @media (max-width: 42rem) {
   .course-row { display: block; }
   .course-row .breadcrumbs { text-align: start; padding-top: .1rem; min-width: 0; }

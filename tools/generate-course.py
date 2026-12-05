@@ -219,8 +219,8 @@ def page(title: str, body: str, prefix: str, *, stage: str = "Active development
 <dialog id="runner-dialog" aria-labelledby="runner-heading">
   <div class="dialog-heading"><h2 id="runner-heading">Code runner</h2><button id="close-runner-dialog" type="button">Close</button></div>
   <p><strong id="runner-state">Not initialized</strong></p>
-  <p id="runner-detail">Choose a lesson or playground program. The local worker starts only when you run C.</p>
-  <p class="hint">C builds and execution take place in a disposable browser worker; it is released after each run. An internet connection is needed to load the course and runtime assets.</p>
+  <p id="runner-detail">Choose a lesson or playground program. A local worker starts only when you build or run C.</p>
+  <p class="hint">C builds and execution, including available Pico 2 firmware builds, take place in a disposable browser worker; it is released after each build or run. An internet connection is needed to load the course and runtime assets.</p>
   <section class="secondary"><h3>Theme settings</h3>
     <label for="theme-select">Theme preference</label><select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
   </section>
