@@ -18,7 +18,7 @@ PASS: native queue=731; retained local=42; order=1,2,3,4,5,6,7,8
 PASS: native queue=1937; retained local=42; order=1,2,3,4,5,6,7,8
 ```
 
-These lines are emitted only after the kernel/API assertions and actual event-order checks succeed. Six paired executions passed locally. A 10 second outer timeout treats deadlock/hang as failure.
+These lines are emitted only after the kernel/API assertions and actual event-order checks succeed. Six paired executions passed on the initial fixture. The reviewed fixture includes a notification handshake to avoid assuming host tasks finish before a specific wall-clock deadline. A 10 second outer timeout treats deadlock/hang as failure.
 
 ## Independently predicted event order
 
@@ -33,7 +33,7 @@ All three application tasks start ready; high (3), medium (2), low (1).
 | 5 | High acquires mutex on release, then releases it and delays. |
 | 6 | Medium can now run, having received the notification. |
 | 7 | Low continues at base priority 1 after releasing the mutex. |
-| 8 | High resumes after at least three ticks, retaining both local variables. |
+| 8 | High resumes after at least three ticks and the low task’s notification, retaining both local variables. Low also verifies its local canary after disinheritance. |
 
 Counting semaphore initial empty, give and take operations are also asserted. Event slots are fixed-size and records are serialized in a critical section. Only the controller prints at completion, avoiding concurrent stdio locks on the POSIX port.
 

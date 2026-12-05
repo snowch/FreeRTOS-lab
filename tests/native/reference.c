@@ -15,7 +15,8 @@
 
 static QueueHandle_t mailbox;
 static SemaphoreHandle_t mutex;
-static TaskHandle_t middle_handle;
+static TaskHandle_t middle_handle, high_handle;
+static const int high_canary = 42;
 static unsigned events[12];
 static unsigned count;
 
@@ -32,11 +33,10 @@ static void park(void)
     for (;;) vTaskDelay(portMAX_DELAY);
 }
 
-static void high(void *unused)
+static void high(void *parameter)
 {
-    (void) unused;
     int received = -1;
-    int persistent = 42;
+    volatile int persistent = *(const int *)parameter;
     record(1);
     configASSERT(xQueueReceive(mailbox, &received, portMAX_DELAY) == pdPASS);
     configASSERT(received == SENSOR_VALUE && persistent == 42);
@@ -48,6 +48,8 @@ static void high(void *unused)
     vTaskDelay(3);
     configASSERT(xTaskGetTickCount() - before >= 3);
     configASSERT(received == SENSOR_VALUE && persistent == 42);
+    /* Order does not assume low/middle finish within three host ticks. */
+    configASSERT(ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == 1);
     record(8);
 
     const unsigned expected[] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -67,10 +69,10 @@ static void middle(void *unused)
     park();
 }
 
-static void low(void *unused)
+static void low(void *parameter)
 {
-    (void) unused;
-    int reading = SENSOR_VALUE;
+    int reading = *(const int *)parameter;
+    volatile int persistent = reading ^ 0x5a5a;
     configASSERT(xSemaphoreTake(mutex, 0) == pdPASS);
     record(2);
     configASSERT(xQueueSend(mailbox, &reading, 0) == pdPASS);
@@ -81,12 +83,15 @@ static void low(void *unused)
     record(4);
     configASSERT(xSemaphoreGive(mutex) == pdPASS);
     configASSERT(uxTaskPriorityGet(NULL) == 1);
+    configASSERT(reading == SENSOR_VALUE && persistent == (SENSOR_VALUE ^ 0x5a5a));
     record(7);
+    xTaskNotifyGive(high_handle);
     park();
 }
 
 int main(void)
 {
+    static int sensor_value = SENSOR_VALUE;
     mailbox = xQueueCreate(1, sizeof(int));
     mutex = xSemaphoreCreateMutex();
     SemaphoreHandle_t slots = xSemaphoreCreateCounting(2, 0);
@@ -94,9 +99,9 @@ int main(void)
     configASSERT(xSemaphoreTake(slots, 0) == pdFAIL);
     configASSERT(xSemaphoreGive(slots) == pdPASS);
     configASSERT(xSemaphoreTake(slots, 0) == pdPASS);
-    configASSERT(xTaskCreate(low, "low", 4096, NULL, 1, NULL) == pdPASS);
+    configASSERT(xTaskCreate(low, "low", 4096, &sensor_value, 1, NULL) == pdPASS);
     configASSERT(xTaskCreate(middle, "middle", 4096, NULL, 2, &middle_handle) == pdPASS);
-    configASSERT(xTaskCreate(high, "high", 4096, NULL, 3, NULL) == pdPASS);
+    configASSERT(xTaskCreate(high, "high", 4096, (void *)&high_canary, 3, &high_handle) == pdPASS);
     vTaskStartScheduler();
     return EXIT_FAILURE;
 }
