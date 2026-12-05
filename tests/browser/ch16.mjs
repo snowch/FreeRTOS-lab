@@ -287,6 +287,12 @@ export async function runCh16Tests(browser,base){
         await check({HIGH_JITTER:2},jitterOracle({hj:2}));await check({LOW_BLOCKING:5,LOW_DEADLINE:4},jitterOracle({b:5,ld:4}));
         await check({HIGH_DEMAND:4,HIGH_DEADLINE:4},jitterOracle({hc:4,hd:4}));
         await check({HIGH_PERIOD:3,HIGH_DEMAND:2,HIGH_JITTER:2,HIGH_DEADLINE:3,LOW_DEMAND:1,LOW_BLOCKING:0,LOW_JITTER:0},jitterOracle({hp:3,hc:2,hj:2,hd:3,lc:1,b:0,lj:0}));
+        await fields({'high-pass':0,'low-pass':1,certifies:0});
+        const jitterText=await summary().innerText();
+        assert(jitterText.includes('The High task fails its own nominal deadline test. A passing Low arithmetic result alone does not establish a response bound or certify the workload under these assumptions.'));
+        assert(jitterText.includes('Not certified by this test'));
+        assert.match(await page.locator('#jitter-calculator-result-table tbody tr[data-task-tag="1"]').innerText(),/Does not pass/);
+        assert.match(await page.locator('#jitter-calculator-result-table tbody tr[data-task-tag="2"]').innerText(),/Arithmetic test passes/);
         for(const edits of [{HIGH_PERIOD:0},{HIGH_JITTER:5},{LOW_JITTER:-1},{LOW_BLOCKING:-1},{LOW_DEADLINE:9}])await incomplete(editDefines(source,edits),{modelInvalid:true});
         await incomplete(source.replace('lab_event(280, task, candidate, arrivals);','lab_event(280, task, candidate, arrivals + 1);'));
         await incomplete(source.replace('lab_event(282, task, response, nominal);','lab_event(282, task, response, nominal - 1);'));
