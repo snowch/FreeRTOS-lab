@@ -18,6 +18,7 @@ const CH10 = ['priority-inversion-comparison','shorten-mutex-hold'];
 const CH11 = ['notification-burst-count','notification-bit-flags','event-group-any-or-all','event-group-shared-flags'];
 const CH12 = ['tick-isr-wake-task','isr-queue-deferred-work'];
 const CH13 = ['one-shot-and-periodic-timers','timer-callback-under-load','timer-command-queue'];
+const CH14 = ['bounded-lock-cycle','retry-with-backoff','recover-from-queue-overload'];
 const scenarioOf = id => 'ch1-' + id;
 const rows = (result, kind) => result.events.filter(event => event[0] === kind);
 
@@ -153,7 +154,7 @@ export async function runCourseTests(browser, base) {
         assert(hrefs.includes(local('playground/')), 'Landing has playground link');
         assert(hrefs.includes(local('experiment/')), 'Landing retains experiment link');
         const lessonHrefs = [...new Set(hrefs.filter(href => /^\d+\/[^/]+\/$/.test(href.slice(local('chapters/').length)) && href.startsWith(local('chapters/'))))].sort();
-        assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/')),...CH4.map(id=>local('chapters/04/'+id+'/')),...CH5.map(id=>local('chapters/05/'+id+'/')),...CH6.map(id=>local('chapters/06/'+id+'/')),...CH7.map(id=>local('chapters/07/'+id+'/')),...CH8.map(id=>local('chapters/08/'+id+'/')),...CH9.map(id=>local('chapters/09/'+id+'/')),...CH10.map(id=>local('chapters/10/'+id+'/')),...CH11.map(id=>local('chapters/11/'+id+'/')),...CH12.map(id=>local('chapters/12/'+id+'/')),...CH13.map(id=>local('chapters/13/'+id+'/'))].sort(), 'Exactly forty-four implemented lesson routes');
+        assert.deepEqual(lessonHrefs, [...LESSONS.map(lessonURL),...CH2.map(id=>local('chapters/02/'+id+'/')),...CH3.map(id=>local('chapters/03/'+id+'/')),...CH4.map(id=>local('chapters/04/'+id+'/')),...CH5.map(id=>local('chapters/05/'+id+'/')),...CH6.map(id=>local('chapters/06/'+id+'/')),...CH7.map(id=>local('chapters/07/'+id+'/')),...CH8.map(id=>local('chapters/08/'+id+'/')),...CH9.map(id=>local('chapters/09/'+id+'/')),...CH10.map(id=>local('chapters/10/'+id+'/')),...CH11.map(id=>local('chapters/11/'+id+'/')),...CH12.map(id=>local('chapters/12/'+id+'/')),...CH13.map(id=>local('chapters/13/'+id+'/')),...CH14.map(id=>local('chapters/14/'+id+'/'))].sort(), 'Exactly forty-seven implemented lesson routes');
         // Navigate through the actual inline course contents and its first
         // chapter, not a hidden anchor. Confirm the canonical href before click.
         await openDisclosure(page,'course-contents');

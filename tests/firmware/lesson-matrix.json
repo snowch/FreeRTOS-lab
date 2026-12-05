@@ -42,5 +42,8 @@
   {"id":"isr-queue-deferred-work", "source":"12/isr-queue-deferred-work.c", "profile":"actual", "edits":[["QUEUE_DEPTH", "2", "3"]]},
   {"id":"one-shot-and-periodic-timers", "source":"13/one-shot-and-periodic-timers.c", "profile":"actual", "edits":[["REPEATING_AUTO_RELOAD", "1", "0"]]},
   {"id":"timer-callback-under-load", "source":"13/timer-callback-under-load.c", "profile":"actual", "edits":[["BACKGROUND_END_TICK", "6", "2"]]},
-  {"id":"timer-command-queue", "source":"13/timer-command-queue.c", "profile":"actual", "edits":[["COMMAND_WAIT_TICKS", "0", "2"]]}
+  {"id":"timer-command-queue", "source":"13/timer-command-queue.c", "profile":"actual", "edits":[["COMMAND_WAIT_TICKS", "0", "2"]]},
+  {"id":"bounded-lock-cycle", "source":"14/bounded-lock-cycle.c", "profile":"actual", "edits":[["LOCK_ORDER", "0", "1"]]},
+  {"id":"retry-with-backoff", "source":"14/retry-with-backoff.c", "profile":"actual", "edits":[["RETRY_MODE", "0", "1"]]},
+  {"id":"recover-from-queue-overload", "source":"14/recover-from-queue-overload.c", "profile":"actual", "edits":[["OVERLOAD_POLICY", "0", "1"]]}
 ]
