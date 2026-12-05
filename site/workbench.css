@@ -432,6 +432,10 @@ body { font: 1rem/1.65 "IBM Plex Sans", system-ui, sans-serif; }
 textarea, code, pre, .course-mark { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace; }
 code { font-size: .93em; background: var(--mode-bg); padding: 0 .18em; border-radius: .15rem; }
 pre code { padding: 0; font-size: inherit; background: none; }
+/* Read-only source walkthroughs retain source lines and indentation. The
+   scroll region is focusable; ordinary Console/diagnostics and licences wrap. */
+pre.source-excerpt { white-space: pre; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
+pre.source-excerpt code { white-space: inherit; overflow-wrap: normal; word-break: normal; }
 .shell { max-width: 56rem; padding-inline: clamp(14px,3.2vw,24px); }
 .site-header { background: var(--panel); }
 .site-bar { max-width: 1320px; min-height: 64px; padding-inline: clamp(12px,3vw,24px); padding-block: .35rem; gap: .15rem 1rem; }

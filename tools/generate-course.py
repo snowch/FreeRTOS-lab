@@ -363,10 +363,11 @@ def kernel_walkthrough(lesson: dict) -> str:
     for entry in data["lessons"][lesson["id"]]:
         title = f'{entry["path"]} · lines {entry["firstLine"]}–{entry["lastLine"]}'
         code = "\n".join(f'{line_no:4} | {line}' for line_no, line in enumerate(entry["lines"], entry["firstLine"]))
-        entries.append(f'<details class="answer"><summary>{e(title)}</summary><pre tabindex="0" aria-label="{e(title)}"><code>{e(code)}</code></pre></details>')
+        entries.append(f'<details class="answer"><summary>{e(title)}</summary><pre class="source-excerpt" tabindex="0" aria-label="{e(title)}" aria-describedby="kernel-source-scroll-hint"><code>{e(code)}</code></pre></details>')
     return f'''<details class="answer" id="kernel-source-walkthrough" data-kernel-revision="{e(data['kernelRevision'])}">
 <summary>Inspect pinned kernel source excerpts (offline)</summary>
 <p>FreeRTOS Kernel V11.2.0 · revision <code>{e(data['kernelRevision'])}</code>. These are exact source excerpts from the selected kernel, with added line numbers. Compare them with the explanation above; surrounding code is omitted. This is source reading, not an inspection of live registers or kernel list contents.</p>
+<p id="kernel-source-scroll-hint" class="hint">Code keeps its original line breaks. Scroll sideways inside each excerpt if needed; keyboard users can focus it and use the arrow keys.</p>
 {"".join(entries)}
 <details class="answer"><summary>Upstream MIT copyright and licence</summary><pre tabindex="0">{e(data['notice'])}</pre></details></details>'''
 
@@ -445,7 +446,8 @@ def landing(chapters: list[dict], total: int) -> str:
 <p>Bring basic C: functions, loops, pointers, structs and compilation. No previous real-time operating system experience is required. All core browser lessons can be completed without hardware.</p>
 <details id="c-preparation" class="answer"><summary>C diagnostic and local refresher (optional)</summary>
 <p>This small complete example brings together the C ideas used in the first chapters. Read it and predict the printed values before revealing the answer; you do not need to compile it separately.</p>
-<pre><code>#include &lt;stdio.h&gt;
+<p id="c-preparation-scroll-hint" class="hint">Code keeps its original line breaks. Scroll sideways inside it if needed, or focus it and use the arrow keys.</p>
+<pre class="source-excerpt" tabindex="0" aria-label="C preparation example" aria-describedby="c-preparation-scroll-hint"><code>#include &lt;stdio.h&gt;
 
 typedef struct {{
     unsigned count;
@@ -468,7 +470,7 @@ int main(void) {{
 <details class="answer"><summary>Reveal diagnostic answer</summary><p>The function runs three times, each adding 2 (0 → 2 → 4 → 6), so the printed count is 6. <code>&amp;total</code> is the address of the original object; <code>c</code> is a pointer to it. The arrow accesses a field through that pointer, so it updates the original count rather than a copy.</p></details>
 <h3>Terms to recognise in the lessons</h3>
 <dl class="definitions"><dt>Function and argument</dt><dd>A named block of code, called with input values. A parameter is the name receiving an argument inside the function. <code>main</code> is the program entry point; <code>void</code> can mean no return value or no parameters.</dd><dt>Variable, integer and loop</dt><dd>A variable stores a value; <code>unsigned</code> represents non-negative integers with a limited range. The <code>for</code> loop starts with <code>i=0</code>, repeats while <code>i&lt;3</code> and increments after each pass. <code>if</code> runs a block only if its condition is true.</dd><dt>Struct and pointer</dt><dd>A struct collects named fields into one object. Access a field with <code>.</code> or, via a pointer, <code>-&gt;</code>. <code>&amp;</code> takes an object's address; <code>*</code> in a declaration denotes a pointer, and in an expression accesses the pointed-to object.</dd><dt>Array and lifetime</dt><dd>An array holds a numbered sequence of elements, indexed from zero. A local variable usually ceases to exist when its function returns; a pointer to it must not be used after that. An object declared at file scope exists for the program's lifetime.</dd><dt>Header, configuration and build</dt><dd><code>#include</code> brings in declarations so the compiler knows the APIs and types. <code>#define</code> substitutes its named value before compilation; many lesson experiments change one of these. The compiler translates C to instructions and the linker combines compiled code with required libraries or kernel objects.</dd><dt>Console and format</dt><dd><code>printf</code> formats output as text; <code>%u</code> prints an unsigned integer and <code>\\n</code> starts a new line. The Console displays the program's actual text output. Compiler diagnostics report problems in source or linking, not program output.</dd></dl>
-<p>Use this refresher locally whenever needed. The <a href="https://en.cppreference.com/w/c/language" data-online-only="true">C language reference</a> is optional further reading.</p></details></section>
+<p>Use this refresher locally whenever needed. <a href="https://en.cppreference.com/w/c/language" data-online-only="true"><span>C language reference — optional (online only)</span></a>.</p></details></section>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
