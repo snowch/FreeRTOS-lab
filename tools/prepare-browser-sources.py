@@ -13,6 +13,8 @@ port = kernel / 'portable/GCC/RISC-V'
 browser_port = 'kernel112/portable/GCC/RISC-V'
 sources = {}
 scenario_modes = {}
+canonical_modes = {}
+canonical_firmware_rows = {}
 allowed_modes = {"freertos-browser", "concept-model"}
 
 def insert_tree(directory, prefix):
@@ -73,6 +75,8 @@ for chapter_manifest in sorted(chapters_dir.glob('*/manifest.json')):
         if scenario in scenario_modes:
             raise ValueError(f'Duplicate browser scenario: {scenario}')
         scenario_modes[scenario] = mode
+        canonical_modes[scenario] = mode
+        canonical_firmware_rows[lesson_id] = (source.relative_to(chapters_dir.resolve()).as_posix(), "actual" if mode == "freertos-browser" else "model")
 # For the application only: TinyCC does not support the port's GCC inline
 # assembly CSR syntax. Keep the actual upstream headers unchanged in source
 # packages and compile the kernel against them unchanged. The application-
@@ -114,7 +118,36 @@ profiles={
         'setupPaths':['/model/lab_model.h','/model/start.S','/model/support.c','/image.ld','/console.c'],
     },
 }
+# Every advertised board-target lesson must be present in the reproducible
+# firmware build matrix; no qualification-only or playground starter is exposed.
+matrix = json.loads(Path('tests/firmware/lesson-matrix.json').read_text())
+rows = {row['id']:(row['source'],row['profile']) for row in matrix}
+if len(rows) != len(matrix) or rows != canonical_firmware_rows:
+    raise ValueError('Pico 2 matrix must cover every canonical lesson exactly once')
+pico2_profiles = {}
+for token in ('actual','model'):
+    base = f'pico2-rv32/{token}/'
+    profile = json.loads((assets/base/'profile.json').read_text())
+    for field, name in (('headers','headers.json'),('runtime','runtime.o'),('script','runtime.ld')):
+        path = base+name
+        if profile.get(field) != path or not (assets/path).is_file():
+            raise ValueError(f'Invalid Pico 2 {token} {field} asset')
+        names.append(path)
+    headers = json.loads((assets/profile['headers']).read_text())
+    config = headers[profile['configPath']]
+    if hashlib.sha256(config.encode()).hexdigest() != profile['configSha256'] or profile['kernelLinked'] is not (token=='actual'):
+        raise ValueError('Pico 2 profile/config binding mismatch')
+    pico2_profiles[token] = profile
+pico2 = {
+    'target':'rp2350-riscv',
+    'scenarios':canonical_modes,
+    'profiles':pico2_profiles,
+    'workerSha256':digest(Path('site/pico2-worker.js')),
+    'builderSha256':digest(Path('site/pico2/build.js')),
+    'converterSha256':digest(Path('site/pico2/uf2.js')),
+}
 manifest = {
+    'pico2':pico2,
     'version':2,
     'kernelRevision':revision,
     'emulatorRevision':emulator,
