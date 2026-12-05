@@ -322,7 +322,7 @@ def lesson_page(chapter: dict, lesson: dict, all_lessons: list[dict], index: int
 <h3>By the end, you can</h3><ul>{objectives}</ul>
 <h3>Terms for this experiment</h3><dl class="definitions">{definitions}</dl></section>
 {mode_panel(lesson["mode"])}
-<section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
+<section class="reading lab-guide" aria-labelledby="prediction-heading"><h2 id="prediction-heading">Predict, then run</h2><p class="hint">To save your current draft or restore the starter, open Editor tools below the Console. Use Download source and config (ZIP) to save it, or Reset to starter to restore the original.</p>{paragraphs(lesson["prediction"])}{paragraphs(lesson["run"])}</section>
 {workbench_markup(config["scenarios"], source_guidance=source_guidance, result_guidance=result_guidance, pico2_qualified=True)}
 <section class="reading" aria-labelledby="interpret-heading"><h2 id="interpret-heading">Interpret what you observed</h2>{paragraphs(lesson["interpret"])}
 <h2>Try it yourself</h2>{paragraphs(lesson["exercise"])}

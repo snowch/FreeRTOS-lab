@@ -269,10 +269,13 @@ footer p + p { margin-top: .5rem; }
 .site-name small { font-size: .72rem; color: var(--secondary); font-weight: 500; }
 .header-controls { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; }
 .header-controls button { min-height: 48px; display: inline-flex; gap: .45rem; align-items: center; padding-inline: .8rem; background: transparent; font-size: .9rem; }
-.runner-badge { width: .65rem; height: .65rem; border: 2px solid var(--secondary); border-radius: 50%; flex: none; }
-.runner-badge[data-state="busy"] { background: var(--accent); border-color: var(--accent); }
-.runner-badge[data-state="loading"] { border-radius: .1rem; }
-.runner-badge[data-state="unavailable"] { background: var(--focus); border-color: var(--focus); border-radius: .1rem; }
+.runner-badge { width: .85rem; height: .85rem; display: grid; place-items: center; border: 1px solid var(--secondary); border-radius: 50%; flex: none; font-size: .7rem; line-height: 1; font-weight: 800; color: var(--secondary); }
+.runner-badge::before { content: "·"; }
+.runner-badge[data-state="busy"] { color: #fff; background: #235a96; border-color: #235a96; }
+.runner-badge[data-state="busy"]::before { content: "›"; }
+.runner-badge[data-state="loading"]::before { content: "…"; }
+.runner-badge[data-state="unavailable"] { color: #fff; background: #a52b38; border-color: #a52b38; border-radius: .15rem; }
+.runner-badge[data-state="unavailable"]::before { content: "!"; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 #runner-dialog { width: min(95vw,32rem); max-height: 90vh; overflow: auto; padding: 1rem; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: .65rem; }
 #runner-dialog::backdrop { background: #0007; }
@@ -331,7 +334,8 @@ footer p + p { margin-top: .5rem; }
 .header-controls button:hover { background: var(--mode-bg); }
 .symbol { width: 1.35rem; height: 1.35rem; flex: none; fill: currentColor; }
 .runner-symbol { position: relative; display: flex; }
-.runner-badge { position: absolute; right: -.2rem; bottom: -.12rem; background: var(--page); }
+.runner-badge { position: absolute; right: -.2rem; bottom: -.12rem; }
+.runner-badge[data-state="idle"], .runner-badge[data-state="loading"] { background: var(--page); }
 #theme-control[data-resolved="dark"] .dark_mode-symbol, #theme-control:not([data-resolved="dark"]) .light_mode-symbol { display: none; }
 .landing-hero { padding-top: .65rem; }
 .landing-hero h1 { font-size: clamp(2rem,4vw,3rem); }
