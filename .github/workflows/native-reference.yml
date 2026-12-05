@@ -46,9 +46,12 @@ jobs:
         with:
           path: site
 
+  firmware-build:
+    uses: ./.github/workflows/pico2-build.yml
+
   qualification:
     if: always()
-    needs: [native-reference, static-browser]
+    needs: [native-reference, static-browser, firmware-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -56,9 +59,11 @@ jobs:
         env:
           NATIVE: ${{ needs.native-reference.result }}
           BROWSER: ${{ needs.static-browser.result }}
+          FIRMWARE: ${{ needs.firmware-build.result }}
         run: |
           test "$NATIVE" = success
           test "$BROWSER" = success
+          test "$FIRMWARE" = success
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
