@@ -16,7 +16,7 @@
   const STATE_NAMES = ['Running', 'Ready', 'Blocked', 'Suspended', 'Deleted', 'Invalid'];
   const REQUEST_NAMES = {1: 'Suspend request', 2: 'Resume request', 3: 'Self-delete request'};
   const REQUEST_KEYS = {1: 'suspend-request', 2: 'resume-request', 3: 'self-delete-request'};
-  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 90, 99, 100]);
+  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 90, 99, 100]);
   const ADDRESS_KINDS = new Set([1, 40, 41, 42, 61, 62]);
 
   function tagName(item, tag) {
@@ -76,6 +76,25 @@
     return label + 'TCB ' + hex(address) + ' · lifetime ' + (life.known ? life.ordinal : 'not observed');
   }
 
+  function phaseMeaning(item, phase) {
+    const scenario = item.scenario || '';
+    if (item.events === 'scheduling') {
+      if (scenario.endsWith('-ready-priority-selection')) return phase === 1 ? 'Worker entry' : 'Phase ' + phase;
+      if (scenario.endsWith('-preemption-at-a-release')) {
+        const job = Math.floor(phase / 10), stage = phase % 10;
+        if (job > 0 && [1,2].includes(stage)) return 'Job ' + job + (stage === 1 ? ' start' : ' completion');
+      }
+      if (scenario.endsWith('-equal-priority-time-slicing')) return ['First invocation', 'Busy-loop tick sample', 'Finished'][phase] || 'Phase ' + phase;
+    }
+    if (item.events === 'timing' && scenario.endsWith('-scheduling-time-milestone'))
+      return phase === 1 ? 'Low task start' : phase === 2 ? 'Low task completion' : 'Phase ' + phase;
+    return 'Phase ' + phase;
+  }
+
+  function delayReturn(value) {
+    return value === 0 ? 'pdFALSE (no positive delay)' : value === 1 ? 'pdTRUE (delay requested)' : value === 2 ? 'vTaskDelay (void)' : 'Unknown (' + value + ')';
+  }
+
   function formatEvent(row, trace, index, item) {
     const [kind, id, a, b] = row;
     const model = item.mode === 'concept-model';
@@ -93,7 +112,7 @@
       case 12: return ['Application ISR notification', 'Not logged', 'Higher-priority task woken flag ' + a + ' · tag ' + id + ' · reserved ' + b];
       case 20: return ['Sensor-reading checkpoint', time + a, 'Ordinal ' + id + ' · value ' + b];
       case 21: return ['Status checkpoint', time + a, 'Ordinal ' + id + ' · value ' + b];
-      case 30: return ['Job release checkpoint', time + a, 'Job ' + id + ' · due tick ' + b];
+      case 30: return item.events === 'timing' ? ['Planned release and due (application record)', 'Planned tick ' + a, 'Job ' + id + ' · due tick ' + b + ' · not an observed release'] : ['Job release checkpoint', time + a, 'Job ' + id + ' · due tick ' + b];
       case 31: return ['Job start checkpoint', time + a, 'Job ' + id];
       case 32: return ['Job completion checkpoint', time + a, 'Job ' + id];
       case 40: return ['Application task-handle mapping', 'Not logged', lifeLabel(life, id) + ' → ' + tagName(item, a)];
@@ -108,7 +127,12 @@
       case 60: return ['Accumulator checkpoint', time + a, tagName(item, id) + ' · value ' + b];
       case 61: return ['Application state sample (eTaskGetState)', time + a, lifeLabel(life, id) + ' · ' + (STATE_NAMES[b] || 'Unknown (' + b + ')')];
       case 62: return ['Application action request', time + a, lifeLabel(life, id) + ' · ' + (REQUEST_NAMES[b] || 'Request ' + b)];
-      case 63: return ['Worker checkpoint', time + a, tagName(item, id) + ' · phase ' + b];
+      case 63: return ['Worker checkpoint', time + a, tagName(item, id) + ' · ' + phaseMeaning(item, b)];
+      case 70: return ['Tick conversion (application record)', time + a, 'Requested ' + id + ' ms · converted ' + b + ' ticks'];
+      case 71: return ['Delay API call checkpoint', time + a, 'Job ' + id + ' · requested wake target tick ' + b];
+      case 72: return ['Delay API return checkpoint', time + a, 'Job ' + id + ' · ' + delayReturn(b)];
+      case 73: return ['Model counter sample', time + a, 'Counter ' + b + ' · naive test: ' + Boolean(id&1) + ' · modular test: ' + Boolean(id&2)];
+      case 74: return ['Planned release (application record)', 'Planned tick ' + a, 'Job ' + id + ' · not an observed release'];
       case 90: return ['Capture sealed', time + a, 'Ordinary trace recording ends here; later output is not part of the trace'];
       case 99: return [model ? 'Model assertion or trap marker' : 'Application assertion or trap marker', 'Not logged', 'Code/line ' + a + ' · tag ' + id + ' · extra ' + b];
       case 100: return [model ? 'Model completion marker' : 'Application completion marker', time + b, 'Value A ' + id + ' · value B ' + a];
@@ -434,6 +458,163 @@
     container.append(section);
   }
 
+  function sealedHorizon(rows, data, skipped) {
+    const horizon = captureHorizon(rows, data, skipped);
+    const seal = rows.at(-2);
+    return horizon !== null && seal?.[0] === 90 && seal[2] === horizon && rows.filter(row => row[0] === 90).length === 1 ? horizon : null;
+  }
+
+  function renderScheduling(container, rows, data, item, trace, skipped) {
+    const horizon = sealedHorizon(rows, data, skipped);
+    const entries = rows.map((row, index) => ({row, index}));
+    const samples = entries.filter(entry => entry.row[0] === 61);
+    const checkpoints = entries.filter(entry => entry.row[0] === 63);
+    const scenario = item.scenario || '';
+    const marker = rows.at(-1);
+    const validSamples = samples.every(({row,index}) => Boolean(trace.contexts[index]?.known && !trace.contexts[index]?.invalid && STATE_NAMES[row[3]] && row[2] <= horizon));
+    const validCheckpoints = checkpoints.every(({row}) => tick(row[2]) && row[2] <= horizon && Object.hasOwn(item.taskLabels || {}, String(row[1])));
+    let countsMatch = false;
+    if (horizon !== null && scenario.endsWith('-ready-priority-selection')) {
+      countsMatch = checkpoints.length === marker[1] && samples.length === marker[2] && checkpoints.length > 0 && samples.length > 0 && checkpoints.every(({row}) => row[3] === 1) && new Set(checkpoints.map(({row}) => row[1])).size === checkpoints.length && new Set(samples.map(({row}) => row[1])).size === samples.length;
+    } else if (horizon !== null && scenario.endsWith('-preemption-at-a-release')) {
+      // The terminal values count each worker's jobs, not hooks. Each job
+      // convention requires one start and one completion in recorded order.
+      countsMatch = checkpoints.length === 2 * (marker[1] + marker[2]) && [1,2].every(tag => {
+        const group = checkpoints.filter(({row}) => row[1] === tag);
+        return marker[tag] > 0 && group.length === 2 * marker[tag] && group.every(({row},i) =>
+          row[3] === 10 * (Math.floor(i / 2) + 1) + i % 2 + 1 && (!i || row[2] >= group[i-1].row[2]));
+      });
+    } else if (horizon !== null && scenario.endsWith('-equal-priority-time-slicing')) {
+      countsMatch = checkpoints.length === marker[1] + marker[2] + 4 && [1,2].every(tag => {
+        const group = checkpoints.filter(({row}) => row[1] === tag);
+        return group.length >= 2 && group[0].row[3] === 0 && group.at(-1).row[3] === 2 &&
+          group.slice(1,-1).every(({row},i) => row[3] === 1 && (!i || row[2] > group[i].row[2])) &&
+          group.length - 2 === marker[tag] && group.every(({row},i) => !i || row[2] >= group[i-1].row[2]);
+      });
+    }
+    const successfulCapture = horizon !== null && !trace.inconsistent && countsMatch && validCheckpoints && validSamples;
+    const section = el('section', '', 'observation-section');
+    section.id = 'scheduling-summary';
+    datasetValues(section, {horizon, successfulCapture, checkpoints:checkpoints.length, sampledStates:samples.length});
+    section.append(el('h3', 'Observed scheduling checkpoints'));
+    section.append(el('p', 'Rows show actual application checkpoints and any state samples, in capture order. They do not describe continuous task state or CPU execution demand. Actual switch-in hooks are in the timeline and Recorded events.', 'hint'));
+    if (!successfulCapture) section.append(el('p', 'Capture is incomplete or the records disagree with the completion marker. Only observed records are shown.', 'result-note error'));
+    const table = makeTable('scheduling-table', 'Scheduling observations (absolute emulated ticks).', ['Record','Task','Tick','Observation'], 'Scrollable scheduling observations');
+    for (const {row,index} of [...samples,...checkpoints].sort((a,b) => a.index-b.index)) {
+      const [kind,tag,time,phase] = row;
+      const task = kind === 61 ? lifeLabel(trace.contexts[index],tag) : tagName(item,tag);
+      const label = kind === 61 ? 'Sampled state: ' + (STATE_NAMES[phase] || 'Unknown') : phaseMeaning(item,phase);
+      appendRow(table.body, [index+1,task,time,label], {sequence:index+1,kind,tick:time,phase});
+    }
+    section.append(table.wrap);
+    if (horizon !== null) section.append(el('p', 'Capture horizon: tick ' + horizon + '.', 'hint'));
+    container.append(section);
+  }
+
+  function timingObservations(rows, data, item, skipped) {
+    const horizon = sealedHorizon(rows, data, skipped);
+    const marker = rows.at(-1);
+    const jobs = new Map();
+    const conversions = [];
+    for (const [index,[kind,id,time,extra]] of rows.entries()) {
+      if (kind === 70) { conversions.push({ms:id,start:time,ticks:extra}); continue; }
+      if (![30,31,32,71,72,74].includes(kind)) continue;
+      if (!jobs.has(id)) jobs.set(id, {id, invalid:false});
+      const job = jobs.get(id);
+      const field = ({30:'planned',74:'planned',31:'start',32:'completion',71:'call',72:'returned'})[kind];
+      if (job[field] !== undefined || !tick(time)) { job.invalid = true; continue; }
+      job[field] = time; job[field + 'Sequence'] = index;
+      if (kind === 30) job.due = extra;
+      if (kind === 71) job.target = extra;
+      if (kind === 72) { job.returnCode = extra; if (![0,1,2].includes(extra)) job.invalid = true; }
+    }
+    const ordered = [...jobs.values()].sort((a,b) => (a.startSequence ?? Number.MAX_SAFE_INTEGER) - (b.startSequence ?? Number.MAX_SAFE_INTEGER));
+    const scenario = item.scenario || '';
+    const quantization = scenario.endsWith('-tick-quantization');
+    const noDue = scenario.endsWith('-relative-vs-periodic');
+    const withDue = !quantization && !noDue;
+    let consistent = horizon !== null && ordered.length > 0 && ordered.length === marker[1] &&
+      ordered.every((job,i) => {
+        const pair = tick(job.start) && tick(job.completion) && job.startSequence < job.completionSequence && job.start <= job.completion && job.completion <= horizon;
+        if (job.invalid || !pair) return false;
+        if (quantization ? job.planned !== undefined : (!tick(job.planned) || job.planned > job.start || (withDue ? (!tick(job.due) || job.due < job.planned) : job.due !== undefined))) return false;
+        const expectsCall = quantization ? conversions[0]?.ticks > 0 : i < ordered.length-1;
+        if (!expectsCall) return job.call === undefined && job.returned === undefined;
+        // A call's wake target can be in the past (absolute periodic API).
+        // The trace records observed call and return ticks separately.
+        return tick(job.call) && tick(job.returned) && tick(job.target) && job.callSequence < job.returnedSequence &&
+          job.call <= job.returned && job.returned <= horizon && (quantization ? job.call >= job.start && job.returned <= job.completion : job.call >= job.completion && job.returnedSequence < ordered[i+1].startSequence && job.returned <= ordered[i+1].start);
+      });
+    if (quantization) consistent = consistent && conversions.length === 1 && ordered.length === 1 && conversions[0].start === ordered[0].start && conversions[0].ticks === marker[2];
+    else if (withDue) consistent = consistent && conversions.length === 0 && ordered.filter(job => job.completion > job.due).length === marker[2];
+    else consistent = consistent && conversions.length === 0 && marker[2] === 0;
+    return {horizon, conversions, ordered, successfulCapture:Boolean(consistent), quantization, withDue};
+  }
+
+  function renderTiming(container, rows, data, item, skipped) {
+    const stats = timingObservations(rows, data, item, skipped);
+    const {ordered, conversions, successfulCapture, horizon, quantization, withDue} = stats;
+    const section = el('section', '', 'observation-section');
+    section.id = 'timing-summary';
+    datasetValues(section, {horizon, successfulCapture, jobCount:ordered.length, misses: successfulCapture && withDue ? ordered.filter(job => job.completion > job.due).length : null});
+    section.append(el('h3', 'Timing observations'));
+    section.append(el('p', 'All times are emulated ticks, except requested milliseconds. Planned releases and due times are values from the program, not observed kernel releases. Intervals compare observed starts; elapsed time is not measured CPU execution demand.', 'hint'));
+    if (!successfulCapture) section.append(el('p', 'Capture is incomplete or inconsistent. Derived timing calculations are withheld; only recorded fields are shown.', 'result-note error'));
+    if (conversions.length) {
+      const conversion = makeTable('tick-conversion-table', 'Actual application records of the conversion.', ['Requested ms','Conversion start tick','Converted ticks'], 'Scrollable tick conversion records');
+      for (const {ms,start,ticks} of conversions) appendRow(conversion.body, [ms,start,ticks], {requestedMs:ms,startTick:start,convertedTicks:ticks});
+      section.append(conversion.wrap);
+    }
+    const headings = quantization ? ['Job','Start','Completion','Elapsed ticks'] : withDue
+      ? ['Job','Planned release','Start','Completion','Due','Elapsed ticks','Response','Start lateness','Start interval','Outcome']
+      : ['Job','Planned release','Start','Completion','Elapsed ticks','Start lateness','Start interval'];
+    const table = makeTable('timing-table', 'Recorded job fields and calculations from a consistent completed capture.', headings, 'Scrollable timing observations');
+    for (const [index,job] of ordered.entries()) {
+      const elapsed = successfulCapture ? job.completion-job.start : null;
+      const response = successfulCapture && withDue ? job.completion-job.planned : null;
+      const lateness = successfulCapture && !quantization ? job.start-job.planned : null;
+      const interval = successfulCapture && !quantization && index > 0 ? job.start-ordered[index-1].start : null;
+      const outcome = successfulCapture && withDue ? (job.completion > job.due ? 'Missed' : 'Met (equality is on time)') : null;
+      const values = quantization ? [job.id,job.start,job.completion,elapsed] : withDue
+        ? [job.id,job.planned,job.start,job.completion,job.due,elapsed,response,lateness,interval,outcome]
+        : [job.id,job.planned,job.start,job.completion,elapsed,lateness,interval];
+      appendRow(table.body, values, {job:job.id,planned:job.planned,start:job.start,completion:job.completion,due:job.due,elapsed,response,lateness,interval,outcome});
+    }
+    section.append(table.wrap);
+    if (ordered.some(job => job.call !== undefined || job.returned !== undefined)) {
+      const delay = makeTable('delay-api-table', 'Recorded delay call and return checkpoints.', ['Job','Call tick','Requested wake target','Observed return tick','API return'], 'Scrollable delay API records');
+      for (const job of ordered.filter(job => job.call !== undefined || job.returned !== undefined))
+        appendRow(delay.body, [job.id,job.call,job.target,job.returned,job.returnCode === undefined ? null : delayReturn(job.returnCode)], {job:job.id,call:job.call,target:job.target,returned:job.returned,returnCode:job.returnCode});
+      section.append(delay.wrap);
+      section.append(el('p', 'An absolute-delay pdFALSE return means no positive delay was requested; it does not by itself establish a missed deadline.', 'hint'));
+    }
+    if (horizon !== null) section.append(el('p', 'Capture horizon: tick ' + horizon + '.', 'hint'));
+    container.append(section);
+  }
+
+  function renderWrap(container, rows, data, skipped) {
+    const horizon = captureHorizon(rows,data,skipped);
+    const samples = rows.filter(row => row[0] === 73);
+    const naive = samples.find(row => row[1]&1)?.[2];
+    const safe = samples.find(row => row[1]&2)?.[2];
+    const successfulCapture = horizon !== null && samples.length === horizon+1 && samples.every((row,i) => row[2] === i && row[1] <= 3 && row[3] <= 255 && (!i || row[3] === (samples[i-1][3]+1)%256)) && naive !== undefined && safe !== undefined && rows.at(-1)[1] === naive && rows.at(-1)[2] === safe;
+    const section = el('section', '', 'observation-section');
+    section.id = 'wrap-summary';
+    datasetValues(section, {horizon, successfulCapture, firstNaive:successfulCapture?naive:null, firstSafe:successfulCapture?safe:null});
+    section.append(el('h3', 'Model counter observations'));
+    section.append(el('p', 'These are logical slots and unsigned 8-bit model counter values, not kernel ticks. Tests are the results actually calculated by the C model.', 'hint'));
+    if (successfulCapture) {
+      const summary = el('dl', '', 'metrics');
+      metric(summary, 'First slot with naive test true', naive);
+      metric(summary, 'First slot with modular test true', safe);
+      section.append(summary);
+    } else section.append(el('p', 'Capture is incomplete or inconsistent. First-match calculations are withheld; only the observed model samples are shown.', 'result-note error'));
+    const table = makeTable('wrap-table', 'Original C model samples in capture order.', ['Logical slot','Counter','Naive test','Modular test'], 'Scrollable model counter observations');
+    for (const [,flags,slot,counter] of samples) appendRow(table.body, [slot,counter,Boolean(flags&1),Boolean(flags&2)], {slot,counter,naive:Boolean(flags&1),safe:Boolean(flags&2)});
+    section.append(table.wrap);
+    container.append(section);
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -452,7 +633,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -460,10 +641,15 @@
       } else if (kind === 20) point('sensor', 'Sensor app checkpoints', a, 'R', 'Sensor reading ' + id + ': ' + b, seq);
       else if (kind === 21) point('status', 'Status app checkpoints', a, 'U', 'Status update ' + id + ': ' + b, seq);
       else if (kind === 30) {
-        point('sensor', 'Sensor app checkpoints', a, 'R', 'Job ' + id + ' release', seq);
-        point('sensor', 'Sensor app checkpoints', b, 'D', 'Job ' + id + ' due tick (from release record)', seq, true);
-      } else if (kind === 31) point('sensor', 'Sensor app checkpoints', a, 'S', 'Job ' + id + ' start', seq);
-      else if (kind === 32) point('sensor', 'Sensor app checkpoints', a, 'C', 'Job ' + id + ' completion', seq);
+        if (schema === 'timing') {
+          point('planned-jobs', 'Planned job times', a, 'P', 'Job ' + id + ' planned release (not observed)', seq, true);
+          point('planned-jobs', 'Planned job times', b, 'D', 'Job ' + id + ' due tick (from plan record)', seq, true);
+        } else {
+          point('sensor', 'Sensor app checkpoints', a, 'R', 'Job ' + id + ' release', seq);
+          point('sensor', 'Sensor app checkpoints', b, 'D', 'Job ' + id + ' due tick (from release record)', seq, true);
+        }
+      } else if (kind === 31) point('sensor', schema === 'timing' ? 'Observed jobs' : 'Sensor app checkpoints', a, 'S', 'Job ' + id + ' start', seq);
+      else if (kind === 32) point('sensor', schema === 'timing' ? 'Observed jobs' : 'Sensor app checkpoints', a, 'C', 'Job ' + id + ' completion', seq);
       else if (kind === 50 || kind === 51)
         point('conversion', waiting ? 'Wait checkpoints' : 'Conversion checkpoints', a, kind === 50 ? 'S' : 'C',
           (waiting ? 'Wait ' : 'Conversion ') + (kind === 50 ? 'start' : 'completion') + ' · ' + tagName(item,id), seq);
@@ -483,7 +669,17 @@
         point('actions:' + (life?.id || hex(id)), lifeLane(life,id,'Requests: '), a, 'A',
           (REQUEST_NAMES[b] || 'Unknown request') + ' · ' + lifeLabel(life,id), seq);
       else if (kind === 63)
-        point('worker:' + id, 'Worker checkpoints: ' + tagName(item,id), a, 'W', 'Phase ' + b, seq);
+        point('worker:' + id, 'Worker checkpoints: ' + tagName(item,id), a, 'W', phaseMeaning(item,b), seq);
+      else if (schema === 'timing' && kind === 70)
+        point('convert', 'Tick conversion', a, 'V', id + ' ms converted to ' + b + ' ticks', seq);
+      else if (schema === 'timing' && kind === 71)
+        point('delay-api', 'Delay API checkpoints', a, 'L', 'Job ' + id + ' call; requested wake tick ' + b, seq);
+      else if (schema === 'timing' && kind === 72)
+        point('delay-api', 'Delay API checkpoints', a, 'E', 'Job ' + id + ' observed return; ' + delayReturn(b), seq);
+      else if (schema === 'timing' && kind === 74)
+        point('planned-jobs', 'Planned job times', a, 'P', 'Job ' + id + ' planned release (not observed)', seq, true);
+      else if (schema === 'wrap-model' && kind === 73)
+        point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
     // Checkpoints first, then kernel lanes. Preserve capture order inside each
     // lane and preserve each distinct observed kernel lifetime.
@@ -511,7 +707,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'comparison' ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', ['comparison','wrap-model'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.'
@@ -524,7 +720,10 @@
         ? 'S conversion start · C conversion completion · P button pending · O button observed · F model poll/dispatch · T model state transition'
         : 'S start · C completion · P synthetic button pending · O button observed · U status checkpoint · K kernel switch-in',
       accumulators: 'V accumulator checkpoint · K kernel switch-in · + kernel create · − kernel delete',
-      lifecycle: 'Q sampled state · A application action request · W worker checkpoint · K kernel switch-in · + kernel create · − kernel delete'
+      lifecycle: 'Q sampled state · A application action request · W worker checkpoint · K kernel switch-in · + kernel create · − kernel delete',
+      scheduling: 'Q sampled state · W worker checkpoint · K kernel switch-in · + kernel create · − kernel delete',
+      timing: 'P planned release · D due (planned, not observed events) · S observed start · C observed completion · V conversion · L delay call · E delay return · W worker checkpoint · K kernel switch-in · + kernel create · − kernel delete',
+      'wrap-model': 'V observed model counter sample and calculated tests'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -567,7 +766,7 @@
       selectedMarker = chosen.marker;
       selectedMarker.classList.add('selected');
       selectedRecords.textContent = chosen.lane + ' · ' + unitUpper + ' ' + chosen.time + ': ' +
-        chosen.group.map(point => (point.derived ? 'Due from record ' : 'Record ') + point.sequence + ' — ' + point.label).join('; ');
+        chosen.group.map(point => (point.derived ? (point.mark === 'P' ? 'Planned release from record ' : 'Due from record ') : 'Record ') + point.sequence + ' — ' + point.label).join('; ');
     }
     selector.addEventListener('change', () => selectMarker(selector.value));
     for (const [index, lane] of lanes.entries()) {
@@ -586,7 +785,7 @@
         const markWidth = Math.max(16, text.length * 7 + 6);
         const g = svg('g',{class:'timeline-marker' + (group.every(point => point.derived) ? ' derived' : ''),
           [model ? 'data-slot' : 'data-tick']:time});
-        g.append(svg('title', {}, group.map(point => (point.derived ? 'Due from record ' : 'Record ') + point.sequence + ': ' + point.label).join('\n')));
+        g.append(svg('title', {}, group.map(point => (point.derived ? (point.mark === 'P' ? 'Planned release from record ' : 'Due from record ') : 'Record ') + point.sequence + ': ' + point.label).join('\n')));
         g.append(svg('rect',{x:x(time)-markWidth/2,y:y-11,width:markWidth,height:22,rx:4}));
         g.append(svg('text',{x:x(time),y:y+4,'text-anchor':'middle'},text));
         const option = el('option', lane.label + ' · ' + unitUpper + ' ' + time + ' · ' + text);
@@ -612,6 +811,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderTimeline
   });
 })();

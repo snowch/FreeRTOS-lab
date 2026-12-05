@@ -354,3 +354,9 @@ footer p + p { margin-top: .5rem; }
 .chapter-number { color: var(--accent); font-weight: 700; }
 .chapter-jump:hover { text-decoration: underline; }
 @media (max-width: 42rem) { .chapter-jumps { grid-template-columns: minmax(0,1fr); } }
+
+/* The fixed-profile selector is adjacent to Build & run. Only lessons with
+   qualified alternatives display this additional control. */
+.browser-profile-field { margin: .7rem 0 .45rem; gap: .2rem; }
+.browser-profile-field select { width: min(100%, 33rem); min-height: 48px; }
+.browser-profile-field .hint { margin: 0; }

@@ -28,8 +28,12 @@ MODE_DESCRIPTIONS = {
     "concept-model": "Original C teaching model compiled and executed in the browser, with no FreeRTOS kernel linked. Logical slots advance according to the program’s explicit rules and assumptions, not the emulator instruction count, FreeRTOS ticks, browser elapsed milliseconds or hardware time.",
 }
 SCHEMAS = {
-    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle"},
-    "concept-model": {"comparison"},
+    "freertos-browser": {"periodic", "deadlines", "comparison", "accumulators", "lifecycle", "scheduling", "timing"},
+    "concept-model": {"comparison", "wrap-model"},
+}
+PROFILE_IDS = {
+    "freertos-browser": {"freertos-browser", "freertos-noslice-100hz", "freertos-cooperative-100hz", "freertos-preemptive-200hz"},
+    "concept-model": {"concept-model"},
 }
 SETUP = {
     "freertos-browser": ("Target setup (read-only)", "Fixed setup for this browser target: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only main.c is editable."),
@@ -111,6 +115,10 @@ def load_chapters() -> list[dict]:
             mode = lesson.get("mode")
             need(isinstance(mode, str) and mode in SCHEMAS, loc, "execution mode is not qualified by this workbench")
             need(isinstance(lesson.get("events"), str) and lesson["events"] in SCHEMAS[mode], loc, "unsupported event schema for this mode")
+            profiles = string_list(lesson.get("profiles", [mode]), f"{loc}.profiles", nonempty=True)
+            need(profiles[0] == mode and set(profiles) <= PROFILE_IDS[mode], loc,
+                 "profiles must start with the default and list only qualified fixed configurations for this mode")
+            lesson["profiles"] = profiles
             if "comparisonKind" in lesson:
                 need(lesson["events"] == "comparison" and lesson["comparisonKind"] in {"button", "waiting"},
                      loc, "comparisonKind must be button or waiting for a comparison")
@@ -270,6 +278,7 @@ def lesson_item(lesson: dict) -> dict:
         "title": lesson["title"],
         "events": lesson["events"],
         "mode": lesson["mode"],
+        "profiles": lesson["profiles"],
         "taskLabels": lesson.get("taskLabels", {"1": "Sensor", "2": "Status"}),
         "comparisonKind": lesson.get("comparisonKind", "button"),
         "description": lesson["run"] + "\n" + lesson["inspect"] + "\n" + lesson["edit"],
@@ -370,7 +379,7 @@ for (int i = 0; i &lt; 3; ++i) total += i;</code></pre>
 <section class="path-section" aria-labelledby="path-heading"><h2 id="path-heading">Course path</h2><p class="hint">{len(chapters)} of 21 planned chapters included · {total} included lesson{"s" if total != 1 else ""} · {sum(item["minutes"] for chapter in chapters for item in chapter["lessons"])} min estimated. Only implemented lessons are listed; remaining chapters are planned.</p>
 {''.join(groups)}
 </section>
-<section class="reading"><h2>Further planned work</h2><p>Planned later topics: scheduling and time, communication and synchronisation, fault analysis, integrated projects, and an optional Pico 2 hardware track. The optional browser-built Pico 2 UF2 firmware is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
+<section class="reading"><h2>Further planned work</h2><p>Planned later topics: communication and synchronisation, fault analysis, integrated projects, and deeper optional Pico 2 hardware activities. The optional browser-built Pico 2 UF2 firmware is available on the included lesson pages; physical testing remains separate from browser execution.</p><p>Explore the <a href="experiment/">runtime qualification experiment</a> for the current target's technical evidence and limits. See the <a href="course-inventory.json">generated lesson inventory</a> for included activities.</p></section>'''
     return page("Course", body, "")
 
 
@@ -417,7 +426,7 @@ def generate() -> dict[str, str]:
         "chapters": [
             {"chapter": chapter["chapter"], "title": chapter["title"], "lessons": [
                 {key: lesson[key] for key in (
-                    "id", "title", "minutes", "mode", "prerequisites", "scenario", "source", "route", "events"
+                    "id", "title", "minutes", "mode", "profiles", "prerequisites", "scenario", "source", "route", "events"
                 )} | {key: lesson[key] for key in ("taskLabels", "comparisonKind") if key in lesson}
                 for lesson in chapter["lessons"]
             ]}

@@ -11,6 +11,11 @@ $options
         $source_guidance
         <div class="editor-heading"><label for="code">main.c <span class="subtle">· editable C</span></label></div>
         <textarea id="code" rows="20" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
+        <div class="field browser-profile-field" id="profile-field" hidden>
+          <label for="profile-select">Browser configuration</label>
+          <select id="profile-select" aria-describedby="profile-description" disabled></select>
+          <p id="profile-description" class="hint">Fixed read-only browser setup; changing it retains your C draft.</p>
+        </div>
         <div class="controls">
           <button id="run" type="button" class="primary" disabled>Build &amp; run</button>
           <button id="stop" type="button" disabled>Stop</button>
@@ -61,7 +66,7 @@ $options
               <button id="download-elf" type="button" disabled>Download ELF</button>
             </details>
             <details class="secondary"><summary>Target and supported C</summary>
-              <p>This is a separate physical RP2350 firmware build, not the emulated C program you run above. The compiler supports the lesson APIs and C output subset; an unsupported edit may fail to build.</p>
+              <p>This is a separate physical RP2350 firmware build, not the emulated C program you run above. The optional Arm project also has a separate, fixed board configuration. The compiler supports the lesson APIs and C output subset; an unsupported edit may fail to build.</p>
               <p id="firmware-port-note" class="hint"></p>
             </details>
             <details id="firmware-transfer" class="secondary">

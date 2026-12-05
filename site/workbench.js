@@ -4,7 +4,7 @@
 // returned events are interpreted; the complete raw payload is inspectable.
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
-  'scenario', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
+  'scenario', 'profile-field', 'profile-select', 'profile-description', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
   'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools',
@@ -14,7 +14,7 @@ const ui = Object.fromEntries([
 const workbenchConfig = JSON.parse(byId('workbench-config').textContent);
 const assetBase = new URL('.', document.currentScript.src);
 const starters = Object.fromEntries(workbenchConfig.scenarios.map(item =>
-  [item.scenario, {...item, file: '/' + item.scenario + '.c'}]
+  [item.scenario, {...item, profiles: item.profiles ?? [item.mode], file: '/' + item.scenario + '.c'}]
 ));
 
 let sources;
@@ -39,6 +39,34 @@ const MODES = Object.freeze({
     setup: 'The original C model runs on the same emulated CPU, with a different startup and support profile and no kernel objects. The C program itself controls logical slots. Only main.c is editable.'
   }
 });
+// The bounded profile IDs are a reviewed capability list, not editable flags.
+// Exact values are verified against the generated runtime manifest and C header
+// digest before a scenario can run. The mode is independent of this choice.
+const PROFILE_SETTINGS = Object.freeze({
+  'freertos-browser': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 100 Hz', preemption:true, timeSlicing:true, tickRateHz:100, timerIncrementsPerTick:10000},
+  'freertos-noslice-100hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing off · 100 Hz', preemption:true, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000},
+  'freertos-cooperative-100hz': {modeToken:'freertos-browser', label:'Cooperative · time slicing off · 100 Hz', preemption:false, timeSlicing:false, tickRateHz:100, timerIncrementsPerTick:10000},
+  'freertos-preemptive-200hz': {modeToken:'freertos-browser', label:'Preemptive · time slicing on · 200 Hz', preemption:true, timeSlicing:true, tickRateHz:200, timerIncrementsPerTick:5000},
+  'concept-model': {modeToken:'concept-model', label:'Standalone C concept model', preemption:null, timeSlicing:null, tickRateHz:null, timerIncrementsPerTick:null}
+});
+const profileChoices = new Map();
+function selectedProfileId() {
+  const allowed = starters[selected].profiles;
+  const choice = profileChoices.get(selected);
+  return allowed.includes(choice) ? choice : allowed[0];
+}
+function profileLabel(profileId) {
+  return PROFILE_SETTINGS[profileId]?.label || profileId;
+}
+function activeProfile() {
+  return verifiedManifest?.profiles?.[selectedProfileId()];
+}
+function fixedProfileSetup(id) {
+  const settings = PROFILE_SETTINGS[id];
+  const mode = MODES[settings.modeToken];
+  const path = id === settings.modeToken ? mode.configPath : '/profiles/' + id + '/FreeRTOSConfig.h';
+  return {mode, path, paths: [path, ...mode.setupPaths.slice(1)]};
+}
 let worker;
 let deadline;
 let runId = 0;
@@ -107,6 +135,7 @@ function element(tag, text, className) {
 function controls(running = Boolean(worker)) {
   const ready = Boolean(sources);
   ui.scenario.disabled = !ready;
+  ui['profile-select'].disabled = !ready;
   ui.code.disabled = !ready;
   ui.run.disabled = !ready || running || firmwareBusy;
   ui.reset.disabled = !ready;
@@ -198,26 +227,49 @@ async function digestBytes(bytes) {
 }
 
 function showProfile() {
-  const token = starters[selected].mode;
+  const item = starters[selected];
+  const token = item.mode;
   const mode = MODES[token];
+  const profileId = selectedProfileId();
+  const settings = PROFILE_SETTINGS[profileId];
+  const profile = activeProfile();
+  // Rebuild options only when the scenario changed. On a configuration
+  // change, retain the select's focus for keyboard and touch learners.
+  const select = ui['profile-select'];
+  if (JSON.stringify([...select.options].map(option => option.value)) !== JSON.stringify(item.profiles)) {
+    select.replaceChildren();
+    for (const id of item.profiles) {
+      const option = element('option', profileLabel(id));
+      option.value = id;
+      select.append(option);
+    }
+  }
+  select.value = profileId;
+  ui['profile-field'].hidden = item.profiles.length <= 1;
+  ui['profile-description'].textContent = 'Fixed, read-only browser setup. Changing this keeps your C draft and clears the previous browser result; it does not change the Pico 2 firmware configuration.';
   ui['execution-mode'].dataset.mode = token;
+  ui['execution-mode'].dataset.profile = profileId;
   ui['mode-label'].textContent = mode.label;
-  ui['mode-description'].textContent = mode.description +
+  const description = token === 'freertos-browser'
+    ? 'Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. Fixed configuration: ' + settings.label + '. A tick corresponds to ' + settings.timerIncrementsPerTick.toLocaleString('en-US') + ' modeled timer increments (' + (1000 / settings.tickRateHz) + ' ms nominally at this rate). Ticks are modeled time, not browser elapsed milliseconds, Pico 2 measurements or a real-time guarantee.'
+    : mode.description;
+  ui['mode-description'].textContent = description +
     (workbenchConfig.key === 'experiment' ? ' This is a limited runtime qualification experiment, not a finished chapter.' : '');
   ui['hardware-description'].textContent = token === 'concept-model'
     ? 'Build your current C model in the browser for Pico 2 (RP2350 RISC-V), with no FreeRTOS kernel. Logical slots are still conceptual, not physical time. No desktop tools needed.'
-    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. No desktop tools needed.';
+    : 'Build your current C draft in the browser for Pico 2 (RP2350 RISC-V), with actual FreeRTOS. The board builds use fixed 100 Hz, preemption and time slicing enabled, independent of the selected browser configuration. No desktop tools needed.';
   ui['firmware-port-note'].textContent = token === 'concept-model'
     ? 'The standalone model uses the board adapter only to run C and report its calculated observations over USB serial.'
-    : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling.';
-  ui['hardware-status'].textContent = '';
+    : 'The RP2350 RISC-V port runs on one core and does not support one hardware interrupt handler preempting another. This is distinct from task scheduling. Browser configuration-only contrasts do not transfer to the fixed board builds.';
   ui['setup-heading'].textContent = mode.setupHeading;
   ui['setup-description'].textContent = mode.setup;
   ui['config-files'].replaceChildren();
-  if (!sources || !verifiedManifest) return;
+  if (!sources || !profile) return;
   const verified = element('p', 'Verified runtime manifest SHA-256: ' + expectedManifestHash, 'hint');
   ui['config-files'].append(verified);
-  for (const path of verifiedManifest.profiles[token].setupPaths) {
+  const config = element('p', 'Selected browser configuration: ' + profileLabel(profileId) + ' (' + profileId + '). Config SHA-256: ' + profile.configSha256, 'hint');
+  ui['config-files'].append(config);
+  for (const path of profile.setupPaths) {
     const section = element('details', '');
     section.append(element('summary', path.slice(1)), element('pre', sources[path]));
     ui['config-files'].append(section);
@@ -250,26 +302,32 @@ async function load() {
     }
     const data = JSON.parse(decoder.decode(sourceBytes));
     const encoder = new TextEncoder();
-    const tokens = new Set();
+    const profileIds = new Set();
     for (const item of Object.values(starters)) {
       if (typeof data[item.file] !== 'string') throw new Error('Missing starter: ' + item.file);
       if (manifest.scenarios?.[item.scenario] !== item.mode || !MODES[item.mode])
         throw new Error('Starter execution mode disagrees with the runtime manifest: ' + item.scenario);
-      tokens.add(item.mode);
+      const allowed = manifest.scenarioProfiles?.[item.scenario];
+      if (!Array.isArray(allowed) || JSON.stringify(allowed) !== JSON.stringify(item.profiles) ||
+          allowed[0] !== item.mode || new Set(allowed).size !== allowed.length ||
+          allowed.some(id => PROFILE_SETTINGS[id]?.modeToken !== item.mode))
+        throw new Error('Starter configuration choices disagree with the runtime manifest: ' + item.scenario);
+      allowed.forEach(id => profileIds.add(id));
     }
-    for (const token of tokens) {
-      const profile = manifest.profiles?.[token];
-      const expectedProfile = MODES[token];
-      if (!profile || profile.mode !== expectedProfile.mode || profile.timeDomain !== expectedProfile.timeDomain ||
-          profile.configPath !== expectedProfile.configPath ||
+    for (const id of profileIds) {
+      const profile = manifest.profiles?.[id];
+      const settings = PROFILE_SETTINGS[id];
+      const {mode, path, paths} = fixedProfileSetup(id);
+      if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
+          profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick'].every(field => profile[field] === settings[field]) ||
           !Array.isArray(profile.objects) || profile.objects.length === 0 ||
-          JSON.stringify(profile.setupPaths) !== JSON.stringify(expectedProfile.setupPaths) ||
+          JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
-        throw new Error('Unsupported or missing runtime profile: ' + token);
+        throw new Error('Unsupported or missing runtime profile: ' + id);
       const configHash = await digestBytes(encoder.encode(data[profile.configPath]));
       if (configHash !== profile.configSha256 ||
-          (token === 'freertos-browser' && configHash !== manifest.configSha256))
-        throw new Error('Fixed configuration integrity check failed: ' + token);
+          (id === 'freertos-browser' && configHash !== manifest.configSha256))
+        throw new Error('Fixed configuration integrity check failed: ' + id);
     }
     expectedManifestHash = await digestBytes(manifestBytes);
     verifiedManifestBytes = manifestBytes;
@@ -313,14 +371,16 @@ function hex(value, digits = 8) {
 function sourceBundle() {
   if (!sources || !verifiedManifestBytes || !verifiedManifest) return;
   const token = starters[selected].mode;
-  const profile = verifiedManifest.profiles[token];
+  const profileId = selectedProfileId();
+  const profile = activeProfile();
   const description = token === 'concept-model'
     ? 'This archive contains the current editable original C model, model startup/support profile and applicable headers. No FreeRTOS kernel is linked. Logical slots are explicit C model rules and not measurements.'
     : 'This archive contains the current editable main.c, fixed target setup and headers. The browser compiler links against prebuilt FreeRTOS V11.2.0 RV32 kernel objects using the fixed configuration. No physical hardware timing is implied.';
   const entries = [
     ['main.c', ui.code.value],
     ['runtime-manifest.json', verifiedManifestBytes],
-    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nTime domain: ' + profile.timeDomain + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
+    ['selected-profile.json', JSON.stringify({...profile, scenario:selected, modeToken:token, profileId}, null, 2) + '\n'],
+    ['README.txt', 'FreeRTOS Lab browser source export\nMode: ' + profile.mode + '\nBrowser configuration: ' + profileLabel(profileId) + ' (' + profileId + ')\nConfig SHA-256: ' + profile.configSha256 + '\nTime domain: ' + profile.timeDomain + '\n\n' + description + '\n\nCorresponding sources, licences and reproducible build recipes: ' + new URL('experiment/', assetBase).href + '\nRuntime manifest SHA-256: ' + expectedManifestHash + '\n']
   ];
   for (const [path, value] of Object.entries(sources)) {
     if (typeof value !== 'string') continue;
@@ -329,6 +389,11 @@ function sourceBundle() {
       entries.push([path.replace(/^\//, ''), value]);
     }
   }
+  // The selected alternate header is installed at the canonical include path
+  // by the browser compiler. Preserve both its original path and that exact
+  // byte-for-byte canonical copy in the source export.
+  if (token === 'freertos-browser' && profile.configPath !== '/FreeRTOSConfig.h')
+    entries.push(['FreeRTOSConfig.h', sources[profile.configPath]]);
   download('freertos-source.zip', CourseZip.store(entries), 'application/zip');
 }
 
@@ -645,6 +710,7 @@ function detailList(data, localSourceHash) {
   }
   field('Run ID', data.runId);
   field('Execution mode', data.mode);
+  if (data.profileId) field('Browser configuration', profileLabel(data.profileId) + ' (' + data.profileId + ')');
   field('Time domain', data.timeDomain);
   field('Kernel linked', data.kernelLinked === undefined ? undefined : data.kernelLinked ? 'Yes' : 'No');
   field('Submitted C SHA-256', data.sourceHash || localSourceHash, true);
@@ -716,6 +782,9 @@ function render(data, source, scenario, localSourceHash) {
   if (schema === 'comparison') CourseObservations.renderComparison(ui.result, rows, data, item, skipped);
   if (schema === 'accumulators') CourseObservations.renderAccumulators(ui.result, rows, data, item, skipped);
   if (schema === 'lifecycle') CourseObservations.renderLifecycle(ui.result, rows, data, trace, skipped);
+  if (schema === 'scheduling') CourseObservations.renderScheduling(ui.result, rows, data, item, trace, skipped);
+  if (schema === 'timing') CourseObservations.renderTiming(ui.result, rows, data, item, skipped);
+  if (schema === 'wrap-model') CourseObservations.renderWrap(ui.result, rows, data, skipped);
   if (schema !== 'experiment') CourseObservations.renderTimeline(ui.result, rows, data, item, trace, skipped);
   if (rows.length) {
     ui.result.append(element('h3', 'Recorded events'));
@@ -772,12 +841,14 @@ function render(data, source, scenario, localSourceHash) {
       eventSchema: schema,
       mode: data.mode,
       modeToken: item.mode,
+      profileId: data.profileId,
+      profileConfigSHA256: data.configHash,
       timeDomain: data.timeDomain,
       scenario,
       submittedSource: source,
       submittedSourceSha256: data.sourceHash || localSourceHash,
       kernel: model ? null : 'FreeRTOS V11.2.0',
-      fixedSetup: Object.fromEntries(verifiedManifest.profiles[item.mode].setupPaths.map(path => [path, sources[path]])),
+      fixedSetup: Object.fromEntries(verifiedManifest.profiles[data.profileId || selectedProfileId()].setupPaths.map(path => [path, sources[path]])),
       result: data
     }, null, 2), 'application/json');
     const bar = element('div', '', 'action-bar');
@@ -796,7 +867,8 @@ function run() {
   const scenario = selected;
   const requestedManifestHash = expectedManifestHash;
   const requestedMode = starters[scenario].mode;
-  const profile = verifiedManifest.profiles[requestedMode];
+  const requestedProfileId = selectedProfileId();
+  const profile = activeProfile();
   ui.retry.hidden = true;
   cancel('Building…', 'Building the submitted C program locally. Stop can cancel the worker.');
   const thisRun = runId;
@@ -832,11 +904,16 @@ function run() {
       worker.terminate();
       worker = undefined;
       const localSourceHash = await hash;
+      const expectedBuildHash = localSourceHash ? await sha256(JSON.stringify({
+        protocol:1, scenario, mode:requestedMode, profileId:requestedProfileId,
+        sourceHash:localSourceHash, manifestHash:requestedManifestHash, configHash:profile.configSha256
+      })).catch(() => undefined) : undefined;
       if (thisRun !== runId) return;
       if (typeof data.error !== 'string' &&
-          (!localSourceHash || data.sourceHash !== localSourceHash ||
+          (!localSourceHash || !expectedBuildHash || data.buildHash !== expectedBuildHash || data.identity?.protocol !== 1 || data.sourceHash !== localSourceHash ||
            data.identity?.sourceHash !== localSourceHash || data.identity?.manifestHash !== requestedManifestHash ||
            data.identity?.scenario !== scenario || data.identity?.mode !== requestedMode ||
+           data.profileId !== requestedProfileId || data.identity?.profileId !== requestedProfileId ||
            data.identity?.configHash !== profile.configSha256 || data.configHash !== profile.configSha256 ||
            data.modeToken !== requestedMode || data.mode !== profile.mode || data.timeDomain !== profile.timeDomain ||
            data.kernelLinked !== (requestedMode === 'freertos-browser') ||
@@ -854,13 +931,13 @@ function run() {
         : 'Emulator failed');
       render(data, source, scenario, localSourceHash);
       if (data.errorCode === 'MANIFEST_MISMATCH') window.LabShell.setRunnerState('unavailable', 'Runtime manifest mismatch. Retry loading the verified source.');
-      const summary = byId('periodic-summary') || byId('deadline-summary') || byId('comparison-summary') || byId('accumulator-summary') || byId('lifecycle-summary');
+      const summary = byId('periodic-summary') || byId('deadline-summary') || byId('comparison-summary') || byId('accumulator-summary') || byId('lifecycle-summary') || byId('scheduling-summary') || byId('timing-summary') || byId('wrap-summary');
       if (data.status === 1 && data.completionReason !== 'main-return' && summary && summary.dataset.successfulCapture !== 'true')
         setStatus('Capture incomplete');
       ui['inspect-results'].hidden = false;
       if (data.errorCode === 'MANIFEST_MISMATCH') ui.retry.hidden = false;
     };
-    worker.postMessage({protocol: 1, runId: thisRun, source, scenario, mode: requestedMode, expectedManifestHash: requestedManifestHash});
+    worker.postMessage({protocol: 1, runId: thisRun, source, scenario, mode: requestedMode, profileId: requestedProfileId, expectedManifestHash: requestedManifestHash});
   } catch (error) {
     cancel('Worker failed', 'Could not start the compiler or emulator: ' + String(error), true);
   }
@@ -869,12 +946,23 @@ function run() {
 ui.scenario.addEventListener('change', () => {
   if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
+  ui['hardware-status'].textContent = '';
   invalidateFirmware('New program — build the current draft to enable Download UF2.');
   cancel('Ready');
   showProfile();
   setEditor(readDraft(selected) ?? sources[starters[selected].file]);
   ui['scenario-description'].textContent = starters[selected].description;
   updateDraftStatus();
+});
+ui['profile-select'].addEventListener('change', () => {
+  if (!sources) return;
+  const value = ui['profile-select'].value;
+  if (!starters[selected].profiles.includes(value) || value === selectedProfileId()) return;
+  profileChoices.set(selected, value);
+  // Only this browser run changes. The board targets' exact source and
+  // configuration identity is independent, including in-flight builds.
+  cancel('Browser configuration changed — no current result');
+  showProfile();
 });
 ui.code.addEventListener('input', () => {
   persistDraft(selected, ui.code.value);
