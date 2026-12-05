@@ -134,7 +134,16 @@ completion (value A,value B,tick or logical slot, according to the
 selected mode). Build identity hashes the selected scenario, its mode
 token, explicit fixed profile ID, submitted C bytes, selected fixed profile config digest and the
 manifest of all runtime/binary inputs. The separate ELF digest is the hash of linked
-machine-code artifact. The manifest contains the exact asset hashes and
+machine-code artifact. The read-only Editor tools setup displays the exact
+fixed TinyCC and GNU ld argument arrays for the selected browser profile,
+and separately for the qualified Pico 2 RISC-V board profile. The release
+generator reads the JSON-compatible command templates used by the actual
+worker/builder and combines them with verified linked objects or board
+include/wrap settings. The manifest records these complete arrays; the
+workers reject metadata mismatches and invoke only their own fixed
+arguments. Paths are the private WASM compiler filesystems, not shell
+commands. No extra learner-editable flags, board execution claim, or
+native Arm argv claim is introduced. The manifest contains the exact asset hashes and
 kernel, compiler, port, emulator identities. The editor checks the manifest
 and its source/config receipt; the worker checks the editor manifest and
 all fetched input receipts. It verifies fetched compiler glue receipts and imports these modules via

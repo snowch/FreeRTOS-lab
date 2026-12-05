@@ -113,11 +113,13 @@ self.onmessage=async({data})=>{
         const profile=board.profiles?.[token];
         if(await digest(await fetchBytes('pico2-worker.js?v='+manifestHash,131072))!==board.workerSha256)
             throw Error('Pico 2 worker version does not match the generated manifest');
-        const [{validateProfile,buildBoardFirmware},{pico2Uf2}]=await Promise.all([
+        const [{validateProfile,buildBoardFirmware,boardBuildCommands},{pico2Uf2}]=await Promise.all([
             checkedModule('pico2/build.js',board.builderSha256,131072),
             checkedModule('pico2/uf2.js',board.converterSha256,131072)
         ]);
         validateProfile(profile,token);
+        if(JSON.stringify(manifest.buildCommands?.pico2?.[token])!==JSON.stringify(boardBuildCommands(profile)))
+            throw Error('Pico 2 build argument metadata mismatch');
         if(board.consoleStartPolicy!==profile.consoleStartPolicy)throw Error('Pico 2 console start policy mismatch');
         const portPatch=board.pins?.portPatch;
         if(portPatch?.file!=='preserve-tick-switch.patch'||!['sha256','originalSha256','patchedSha256'].every(key=>/^[a-f0-9]{64}$/.test(portPatch[key]))||

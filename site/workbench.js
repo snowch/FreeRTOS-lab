@@ -6,6 +6,7 @@ const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'scenario', 'profile-field', 'profile-select', 'profile-description', 'code', 'run', 'stop', 'reset', 'restore-draft', 'draft-status',
   'status', 'results-status', 'inspect-results', 'result', 'retry', 'download-source', 'download-bundle',
+  'source-import-file', 'source-import-status', 'source-import-review', 'source-import-preview', 'source-import-apply', 'source-import-cancel',
   'scenario-description', 'config-files', 'execution-mode', 'mode-label', 'mode-description',
   'setup-heading', 'setup-description', 'stdout', 'console-note', 'compiler-diagnostics', 'diagnostics-output', 'trace-details', 'download-pico2', 'hardware-description', 'hardware-status', 'hardware-tools',
   'firmware-unavailable', 'firmware-port-note', 'firmware-controls', 'build-pico2', 'stop-pico2', 'download-uf2', 'download-elf',
@@ -23,6 +24,8 @@ let sources;
 let expectedManifestHash;
 let verifiedManifestBytes;
 let verifiedManifest;
+let verifiedBoardBuildSetup = false;
+let boardBuildSetupError = false;
 const MODES = Object.freeze({
   'freertos-browser': {
     mode: 'FreeRTOS (browser)', label: 'FreeRTOS (browser) · RV32 emulated CPU',
@@ -82,7 +85,10 @@ function fixedProfileSetup(id) {
   const settings = PROFILE_SETTINGS[id];
   const mode = MODES[settings.modeToken];
   const path = id === settings.modeToken ? mode.configPath : '/profiles/' + id + '/FreeRTOSConfig.h';
-  return {mode, path, paths: [path, ...mode.setupPaths.slice(1)]};
+  const prefix=id==='freertos-browser'?'':'profiles/'+id+'/';
+  const objects=settings.modeToken==='concept-model'?['model_start.o','model_support.o','console.o']:
+    ['start.o','support.o','tasks.o','queue.o','event_groups.o',...(settings.timersEnabled?['timers.o']:[]),'list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
+  return {mode, path, paths: [path, ...mode.setupPaths.slice(1)], objects};
 }
 let worker;
 let deadline;
@@ -100,6 +106,11 @@ let selected = ui.scenario.value;
 const drafts = new Map();
 const previousDrafts = new Map();
 let storageAvailable = true;
+// An asynchronous file read is scoped to exactly the draft/configuration
+// that was visible when the learner chose it. It can never apply itself.
+let importGeneration = 0;
+let importReading = false;
+let pendingSourceImport;
 
 function draftKey(scenario) {
   return 'freertos-lab:draft:v1:' + workbenchConfig.key + ':' + scenario;
@@ -160,6 +171,8 @@ function controls(running = Boolean(worker)) {
   ui.stop.hidden = !running;
   ui['download-source'].disabled = !ready;
   ui['download-bundle'].disabled = !ready;
+  ui['source-import-file'].disabled = !ready;
+  ui['source-import-apply'].disabled = !ready || !pendingSourceImport;
   const kitAvailable = Boolean(picoKitDescriptor());
   ui['download-pico2'].disabled = !ready || ui['hardware-tools'].hidden || !kitAvailable;
   if (ready && !ui['hardware-tools'].hidden && !kitAvailable) {
@@ -169,6 +182,9 @@ function controls(running = Boolean(worker)) {
   const firmwareProfile = firmwareProfileDescriptor();
   ui['firmware-controls'].hidden = !firmwareProfile;
   ui['firmware-unavailable'].hidden = !ready || Boolean(firmwareProfile);
+  ui['firmware-unavailable'].textContent = boardBuildSetupError
+    ? 'The verified Pico 2 build argument metadata is unavailable or inconsistent. Browser experiments remain available.'
+    : 'A browser-built UF2 is not qualified for this lesson and release. The separate source project may be available below.';
   ui['build-pico2'].disabled = !ready || !firmwareProfile || running || firmwareBusy;
   ui['stop-pico2'].disabled = !firmwareBusy;
   ui['stop-pico2'].hidden = !firmwareBusy;
@@ -220,8 +236,84 @@ function setEditor(value) {
   ui.code.scrollLeft = 0;
 }
 
+function clearSourceImport(message = '', clearFile = true) {
+  importGeneration++;
+  importReading = false;
+  pendingSourceImport = undefined;
+  if (clearFile) ui['source-import-file'].value = '';
+  ui['source-import-preview'].textContent = '';
+  ui['source-import-review'].hidden = true;
+  ui['source-import-apply'].disabled = true;
+  ui['source-import-cancel'].hidden = true;
+  ui['source-import-status'].textContent = message;
+}
+function abandonSourceImport() {
+  if (importReading || pendingSourceImport)
+    clearSourceImport('The draft or configuration changed. Choose a C file again if you want to replace it.');
+}
+function importContextMatches(context) {
+  return Boolean(sources && context.scenario === selected && context.profile === selectedProfileId() &&
+    context.manifest === expectedManifestHash && context.draft === ui.code.value);
+}
+async function chooseSourceImport() {
+  const input = ui['source-import-file'];
+  const file = input.files?.[0];
+  const count = input.files?.length;
+  // Preserve the native chooser's filename while the new file is being
+  // read/reviewed. All finish/cancel/context invalidation paths clear it.
+  clearSourceImport('', false);
+  if (!sources || !count) {
+    clearSourceImport('No file selected. Your draft is unchanged.');
+    return;
+  }
+  if (count !== 1) {
+    clearSourceImport('Choose one C file. Your draft is unchanged.');
+    return;
+  }
+  const generation = importGeneration;
+  const context = {scenario:selected,profile:selectedProfileId(),manifest:expectedManifestHash,draft:ui.code.value};
+  importReading = true;
+  ui['source-import-cancel'].hidden = false;
+  ui['source-import-status'].textContent = 'Reading the selected local C file…';
+  try {
+    const result = await CourseSourceImport.read(file);
+    if (generation !== importGeneration) return;
+    if (!importContextMatches(context)) { abandonSourceImport(); return; }
+    importReading = false;
+    const changes = [result.bom ? 'UTF-8 BOM removed.' : '', result.newlineChanged ? 'Line endings normalized to LF.' : ''].filter(Boolean).join(' ');
+    const fileNote = result.name + ' (' + result.bytes + ' bytes).' + (changes ? ' ' + changes : '');
+    if (result.source === context.draft) {
+      clearSourceImport(fileNote + ' This is already your current draft. No replacement or run was made.');
+      return;
+    }
+    pendingSourceImport = {context,result};
+    ui['source-import-preview'].textContent = result.source;
+    ui['source-import-review'].hidden = false;
+    ui['source-import-apply'].disabled = false;
+    ui['source-import-status'].textContent = fileNote + ' Review the replacement for this draft. No source has changed yet.';
+  } catch (error) {
+    if (generation !== importGeneration) return;
+    clearSourceImport(error.message + ' Your draft is unchanged.');
+  }
+}
+function applySourceImport() {
+  const candidate = pendingSourceImport;
+  if (!candidate || !importContextMatches(candidate.context)) { abandonSourceImport(); return; }
+  const {result,context} = candidate;
+  const returnFocus = document.activeElement === ui['source-import-apply'];
+  clearSourceImport();
+  previousDrafts.set(selected, context.draft);
+  setEditor(result.source);
+  // Use the same edit path as typing/pasting C: persist, cancel active
+  // work, clear stdout/trace and invalidate any physical-target build.
+  ui.code.dispatchEvent(new Event('input', {bubbles:true}));
+  ui['source-import-status'].textContent = 'Imported ' + result.name + ' into main.c. Build & run when you are ready. Restore prior draft can undo this replacement.';
+  if (returnFocus) ui['source-import-file'].focus({preventScroll:true});
+}
+
 function reset() {
   if (!sources) return;
+  abandonSourceImport();
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Reset — build the current draft to enable Download UF2.');
   cancel('Ready');
@@ -244,6 +336,71 @@ async function digestBytes(bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function validBuildCommands(commands) {
+  return commands && typeof commands==='object' && !Array.isArray(commands) &&
+    JSON.stringify(Object.keys(commands).sort())===JSON.stringify(['compile','link']) &&
+    [commands.compile,commands.link].every(args=>Array.isArray(args)&&args.length>=1&&args.length<=128&&
+      args.every(arg=>typeof arg==='string'&&/^[!-~]{1,240}$/.test(arg)));
+}
+// Verify the display against the exact fixed invocation source, fetched
+// as inert bounded text. No user-provided template, eval, import or flag
+// can become executable through this inspection.
+async function readBuildArgvTemplate(path,expectedHash,name,keys) {
+  if (!validSha256(expectedHash)) throw new Error('Missing build argument source identity.');
+  const bytes=await fetchBoundedScriptBytes(path+'?v='+expectedHash);
+  if (await digestBytes(bytes)!==expectedHash) throw new Error('Build argument source integrity check failed.');
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  const matches=[...text.matchAll(new RegExp('^const '+name+'=Object\\.freeze\\((\\{[\\s\\S]*?\\})\\);$','gm'))];
+  if (matches.length!==1) throw new Error('Missing or duplicate build argument template.');
+  const template=JSON.parse(matches[0][1]);
+  if (!template||typeof template!=='object'||Array.isArray(template)||
+      JSON.stringify(Object.keys(template).sort())!==JSON.stringify([...keys].sort())||
+      Object.values(template).some(args=>!Array.isArray(args)||args.length<1||args.length>128||
+        args.some(arg=>typeof arg!=='string'||!/^[!-~]{1,240}$/.test(arg))))
+    throw new Error('Invalid fixed build argument template.');
+  return template;
+}
+async function verifyBrowserBuildSetup(manifest){
+  const template=await readBuildArgvTemplate('worker.js',manifest.workerSha256,'BROWSER_BUILD_ARGV',['actualCompile','modelCompile','linkPrefix','linkSuffix']);
+  const commands=manifest.buildCommands?.browser;
+  if(!commands||JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(Object.keys(PROFILE_SETTINGS).sort()))
+    throw new Error('Fixed browser build argument metadata unavailable or inconsistent.');
+  for(const [id,settings] of Object.entries(PROFILE_SETTINGS)){
+    const {objects}=fixedProfileSetup(id);
+    const expected={compile:template[settings.modeToken==='concept-model'?'modelCompile':'actualCompile'],
+      link:[...template.linkPrefix,...objects.map(name=>'/'+name),...template.linkSuffix]};
+    if(!validBuildCommands(commands[id])||JSON.stringify(commands[id])!==JSON.stringify(expected))
+      throw new Error('Fixed browser build argument metadata mismatch: '+id);
+  }
+}
+async function verifyBoardBuildSetup(manifest){
+  const template=await readBuildArgvTemplate('pico2/build.js',manifest.pico2?.builderSha256,'PICO2_BUILD_ARGV',['compilePrefix','compileSuffix','linkPrefix','linkSuffix']);
+  const commands=manifest.buildCommands?.pico2;
+  const tokens=['actual','actual-memory','model'];
+  if(!commands||JSON.stringify(Object.keys(commands).sort())!==JSON.stringify(tokens))
+    throw new Error('Missing fixed Pico 2 build argument metadata.');
+  for(const token of tokens){
+    const profile=manifest.pico2?.profiles?.[token];
+    const include=token==='model'?['/headers','/model']:['/headers','/FreeRTOS/include','/port','/'];
+    const wrap=['__ctzdi2','malloc','calloc','realloc','free','sprintf','snprintf','vsnprintf','printf','vprintf','puts','putchar','getchar'];
+    if(!profile||JSON.stringify(profile.includePaths)!==JSON.stringify(include)||JSON.stringify(profile.wrapSymbols)!==JSON.stringify(wrap))
+      throw new Error('Fixed Pico 2 include/wrap metadata mismatch.');
+    const expected={compile:[...template.compilePrefix,...include.map(path=>'-I'+path),...template.compileSuffix],
+      link:[...template.linkPrefix,...wrap.map(name=>'--wrap='+name),...template.linkSuffix]};
+    if(!validBuildCommands(commands[token])||JSON.stringify(commands[token])!==JSON.stringify(expected))
+      throw new Error('Fixed Pico 2 build argument metadata mismatch.');
+  }
+}
+function showBuildArguments(parent, target, prefix, commands) {
+  if (!validBuildCommands(commands)) return;
+  parent.append(element('h3', target));
+  for (const [kind,label] of [['compile','TinyCC RV32 compiler arguments'],['link','GNU ld linker arguments']]) {
+    const id=prefix+'-'+kind+'-arguments';
+    const pre=element('pre',commands[kind].join(' '),'build-arguments');
+    pre.id=id;pre.tabIndex=0;pre.setAttribute('aria-label',target+' — '+label);
+    parent.append(element('p',label,'hint'),pre);
+  }
+}
 function showProfile() {
   const item = starters[selected];
   const token = item.mode;
@@ -289,14 +446,25 @@ function showProfile() {
   ui['config-files'].append(verified);
   const config = element('p', 'Selected browser configuration: ' + profileLabel(profileId) + ' (' + profileId + '). Config SHA-256: ' + profile.configSha256, 'hint');
   ui['config-files'].append(config);
+  ui['config-files'].append(element('p','These are the fixed arguments passed to the browser compiler and linker, not a shell command to execute. Slash-prefixed paths are private compiler/linker filesystem paths. Scroll across to inspect all arguments. Only main.c is editable.','hint'));
+  showBuildArguments(ui['config-files'],'Browser guest build — '+profile.mode,'browser',verifiedManifest.buildCommands.browser[profileId]);
   for (const path of profile.setupPaths) {
     const section = element('details', '');
     section.append(element('summary', path.slice(1)), element('pre', sources[path]));
     ui['config-files'].append(section);
   }
+  const board=firmwareProfileDescriptor();
+  if (board) {
+    ui['config-files'].append(element('p','Separate Pico 2 / RP2350 RISC-V build. Board profile: '+board.profile+
+      '. Config SHA-256: '+board.config.configSha256+'. Fixed headers: '+board.config.headers+
+      '; runtime object: '+board.config.runtime+'; linker script: '+board.config.script+
+      '. These arguments do not run firmware on the board or describe the separate native Arm build.','hint'));
+    showBuildArguments(ui['config-files'],'Physical-target firmware build (not hardware execution)','pico2',verifiedManifest.buildCommands.pico2[board.profile]);
+  }
 }
 
 async function load() {
+  abandonSourceImport();
   if (sources && ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Build the current draft to enable Download UF2.');
@@ -305,6 +473,8 @@ async function load() {
   expectedManifestHash = undefined;
   verifiedManifestBytes = undefined;
   verifiedManifest = undefined;
+  verifiedBoardBuildSetup = false;
+  boardBuildSetupError = false;
   showProfile();
   cancel('Loading source', 'Verifying the local source bundle and target configuration.');
   try {
@@ -341,11 +511,11 @@ async function load() {
     for (const id of profileIds) {
       const profile = manifest.profiles?.[id];
       const settings = PROFILE_SETTINGS[id];
-      const {mode, path, paths} = fixedProfileSetup(id);
+      const {mode, path, paths, objects} = fixedProfileSetup(id);
       if (!profile || profile.modeToken !== settings.modeToken || profile.mode !== mode.mode || profile.timeDomain !== mode.timeDomain ||
           profile.configPath !== path || !['preemption','timeSlicing','tickRateHz','timerIncrementsPerTick','timersEnabled','timerDaemonPriority','timerQueueLength','timerStackDepthWords'].every(field => profile[field] === settings[field]) ||
           MEMORY_FIELDS.some(field => id===MEMORY_PROFILE ? profile[field]!==true : Object.hasOwn(profile,field)) ||
-          !Array.isArray(profile.objects) || profile.objects.length === 0 ||
+          JSON.stringify(profile.objects) !== JSON.stringify(objects) ||
           JSON.stringify(profile.setupPaths) !== JSON.stringify(paths) ||
           profile.setupPaths.some(path => typeof data[path] !== 'string'))
         throw new Error('Unsupported or missing runtime profile: ' + id);
@@ -354,6 +524,13 @@ async function load() {
           (id === 'freertos-browser' && configHash !== manifest.configSha256) ||
           (id === MEMORY_PROFILE && configHash !== 'eca78d6899040cda44cf1da3658a721a52b53cfdefc2cfd8fca8bb7b66677ef5'))
         throw new Error('Fixed configuration integrity check failed: ' + id);
+    }
+    await verifyBrowserBuildSetup(manifest);
+    if (workbenchConfig.key.startsWith('lesson:')) {
+      try {
+        await verifyBoardBuildSetup(manifest);
+        verifiedBoardBuildSetup = true;
+      } catch { boardBuildSetupError = true; }
     }
     expectedManifestHash = await digestBytes(manifestBytes);
     verifiedManifestBytes = manifestBytes;
@@ -369,6 +546,7 @@ async function load() {
     verifiedManifestBytes = undefined;
     verifiedManifest = undefined;
     sources = undefined;
+    verifiedBoardBuildSetup = false;
     ui['config-files'].replaceChildren();
     cancel('Source loading failed', 'The verified source bundle is unavailable. Retry when it is accessible.');
     ui.result.append(element('p', String(error), 'result-note error'));
@@ -464,7 +642,7 @@ function validAssetDescriptor(name, maxBytes = Number.MAX_SAFE_INTEGER) {
 }
 
 function firmwareProfileDescriptor() {
-  if (!sources || !expectedManifestHash || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
+  if (!sources || !expectedManifestHash || !verifiedBoardBuildSetup || ui['hardware-tools'].hidden || !workbenchConfig.key.startsWith('lesson:')) return undefined;
   const mode = starters[selected].mode;
   const board = verifiedManifest?.pico2;
   const profile = board?.scenarioProfiles?.[selected];
@@ -475,7 +653,8 @@ function firmwareProfileDescriptor() {
   if (!board || board.target !== FIRMWARE_TARGET || board.scenarios?.[selected] !== mode ||
       board.consoleStartPolicy !== 'wait-for-usb-cdc-dtr' || config?.consoleStartPolicy !== board.consoleStartPolicy ||
       !validSha256(board.workerSha256) || !validSha256(board.builderSha256) || !validSha256(board.converterSha256) ||
-      !config || config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
+      !config || !validBuildCommands(verifiedManifest.buildCommands?.pico2?.[profile]) ||
+      config.configSha256!==BOARD_CONFIG_SHA[profile] || config.kernelLinked !== (profile !== 'model') ||
       BOARD_MEMORY_FIELDS.some(field=>profile==='actual-memory'?config[field]!==true:Object.hasOwn(config,field)) ||
       config.configPath !== (profile !== 'model' ? '/FreeRTOSConfig.h' : '/model/lab_model.h') ||
       (profile !== 'model' ? !validSha256(config.portAssemblySha256)||config.portAssemblySha256!==board.pins?.portPatch?.patchedSha256 : config.portAssemblySha256!==null) ||
@@ -487,11 +666,11 @@ function firmwareProfileDescriptor() {
   return {mode, profile, config, workerHash: board.workerSha256};
 }
 
-async function fetchFirmwareWorkerBytes(path, signal) {
+async function fetchBoundedScriptBytes(path, signal) {
   const response = await fetch(new URL(path, assetBase), {cache:'no-store', redirect:'error', signal});
   if (!response.ok) throw new Error(path + ' (HTTP ' + response.status + ')');
   const reader = response.body?.getReader();
-  if (!reader) throw new Error('Missing firmware worker response body.');
+  if (!reader) throw new Error('Missing local script response body.');
   const chunks = [];
   let length = 0;
   try {
@@ -499,7 +678,7 @@ async function fetchFirmwareWorkerBytes(path, signal) {
       const {done, value} = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > 131072) throw new Error('Firmware worker exceeds the size limit.');
+      if (length > 131072) throw new Error('Local script exceeds the size limit.');
       chunks.push(value);
     }
   } catch (error) {
@@ -608,7 +787,7 @@ async function buildFirmware() {
     if (id !== firmwareRunId) return;
     const workerPath = 'pico2-worker.js?v=' + manifestHash;
     firmwarePreparation = new AbortController();
-    const workerBytes = await fetchFirmwareWorkerBytes(workerPath, firmwarePreparation.signal);
+    const workerBytes = await fetchBoundedScriptBytes(workerPath, firmwarePreparation.signal);
     if (id !== firmwareRunId) return;
     if (await digestBytes(workerBytes) !== workerHash) throw new Error('Firmware worker integrity check failed. Reload the matching course release.');
     if (id !== firmwareRunId) return;
@@ -1042,6 +1221,7 @@ function run() {
 }
 
 ui.scenario.addEventListener('change', () => {
+  abandonSourceImport();
   if (ui.code.value !== sources[starters[selected].file]) persistDraft(selected, ui.code.value);
   selected = ui.scenario.value;
   ui['hardware-status'].textContent = '';
@@ -1056,6 +1236,7 @@ ui['profile-select'].addEventListener('change', () => {
   if (!sources) return;
   const value = ui['profile-select'].value;
   if (!starters[selected].profiles.includes(value) || value === selectedProfileId()) return;
+  abandonSourceImport();
   profileChoices.set(selected, value);
   // Only this browser run changes. The board targets' exact source and
   // configuration identity is independent, including in-flight builds.
@@ -1063,14 +1244,23 @@ ui['profile-select'].addEventListener('change', () => {
   showProfile();
 });
 ui.code.addEventListener('input', () => {
+  abandonSourceImport();
   persistDraft(selected, ui.code.value);
   ui['hardware-status'].textContent = '';
   invalidateFirmware('Edited — build again to enable Download UF2.');
   cancel('Edited — no current result');
 });
+ui['source-import-file'].addEventListener('change', chooseSourceImport);
+ui['source-import-file'].addEventListener('cancel', () => clearSourceImport('File selection cancelled. Your draft is unchanged.'));
+ui['source-import-cancel'].addEventListener('click', () => {
+  clearSourceImport('Import cancelled. Your draft is unchanged.');
+  ui['source-import-file'].focus({preventScroll:true});
+});
+ui['source-import-apply'].addEventListener('click', applySourceImport);
 ui.reset.addEventListener('click', reset);
 ui['restore-draft'].addEventListener('click', () => {
   if (!previousDrafts.has(selected)) return;
+  abandonSourceImport();
   const restored = previousDrafts.get(selected);
   previousDrafts.delete(selected);
   persistDraft(selected, restored);

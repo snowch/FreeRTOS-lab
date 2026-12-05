@@ -191,3 +191,13 @@ advanced native Arm source ZIP can be exported offline, but its separate
 first-time host build may need network dependencies. Validate starter and
 meaningful named edits through the all-route offline CI matrix, including
 firmware and any selectable profiles.
+
+
+The shared editor supports explicit local UTF-8 C file import (not project
+archive import). File bytes are bounded at the existing 65,536-byte source
+limit, including any BOM; strict UTF-8 decoding removes one leading BOM
+and normalizes CRLF/CR to LF, as required by the textarea. Learners see the
+exact resulting text and confirm replacement; identity hashes apply to
+that actual editor text. Cancel/invalid/stale reads preserve current
+draft/results, and an accepted replacement uses the ordinary edit path.
+Do not add automatic source replacement or execute an imported file.
