@@ -395,7 +395,7 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         const retained=await cancelAtAsset(newTab,server,b,{previous:manifest});
         server.network(false);await context.setOffline(true);
         const during=await context.newPage();await loaded(during,server.base,'chapters/07/queue-copy-and-capacity/');await readyEditor(during);assert.equal(await during.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id,'A remains active offline after B cancelled');await during.close();
-        await context.setOffline(false);server.network(true);
+        server.network(true);await context.setOffline(false);
         const resumeMark=server.requests.length;await saveAction(newTab);await completeSave(newTab,b);await verifyStored(newTab,server.base,b);
         assert(!server.requests.slice(resumeMark).some(r=>r.path===retained),'Resume reuses retained verified data instead of re-downloading');
         assert.deepEqual(seen,[],'No forced reload of another tab');assert.equal(await oldTab.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id);assert.equal(await oldTab.locator('#code').inputValue(),drafts.quant);
@@ -407,10 +407,10 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         server.network(false);await context.setOffline(true);
         const fresh=await context.newPage();await loaded(fresh,server.base,'chapters/05/tick-quantization/');await readyEditor(fresh);assert.equal(await fresh.locator('meta[name="lab-release"]').getAttribute('content'),b.id);
         assert.equal(await fresh.locator('#code').inputValue(),drafts.quant,'Learner draft retained across explicit B navigation');await fresh.locator('#profile-select').selectOption('freertos-preemptive-200hz');await run(fresh,drafts.quant,bhash,r=>assert.match(r.stdout,/45 ms -> 9 ticks/));
-        await context.setOffline(false);server.network(true);
+        server.network(true);await context.setOffline(false);
         const keep=await preserveSentinel(fresh);await removeSaved(fresh,server.base,keep);
         console.log('PASS exact A→B update, prior verified release during cancelled update, old saved/unsaved tab uses retained A, new offline tab runs B, drafts preserved');
-    }finally{await context.setOffline(false);server.network(true);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
+    }finally{server.network(true);await context.setOffline(false);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
 }
 async function primary(browser,base,manifest,server){
     const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true,serviceWorkers:'allow'});
@@ -453,12 +453,12 @@ async function primary(browser,base,manifest,server){
         const second=await context.newPage();const drafts=await verifyFreshRun(second,base,manifest,{local:Boolean(server)});
         if(server){const attempts=server.requests.slice(networkMark);assert(attempts.every(r=>r.denied),'No response bytes served by local origin after network cut');console.log('Offline origin cut: denied background/navigation requests',attempts.map(r=>r.path));}
         assert.deepEqual(nonSW,[],'All successful offline responses came from Service Worker');
-        offline=false;await context.setOffline(false);server?.network(true);
+        offline=false;server?.network(true);await context.setOffline(false);
         await corruptRepair(second,base,manifest,server);
         if(server)await runAtoB(browser,context,server,manifest,second,drafts);
         else {const keep=await preserveSentinel(second);await removeSaved(second,base,keep);}
         assert.deepEqual(external,[],'No off-site asset or compile requests');
-    }finally{await context.setOffline(false);server?.network(true);await context.close();}
+    }finally{server?.network(true);await context.setOffline(false);await context.close();}
 }
 async function unsupported(browser,base){
     const page=await browser.newPage({serviceWorkers:'block'});
