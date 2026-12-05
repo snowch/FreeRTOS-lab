@@ -25,11 +25,15 @@ const canonicalSourceRoot=resolve(process.env.CANONICAL_SITE_DIR||'site');
 const siteRoot=resolve(process.env.SITE_DIR||'.build/site');
 
 async function serve(initialRoot){
-    let current=initialRoot,gate=null,forced=null,requests=[];
+    let current=initialRoot,gate=null,forced=null,networkAllowed=true,requests=[];
     const server=createServer(async(req,res)=>{
         try {
             const path=new URL(req.url,'http://localhost').pathname;
-            requests.push({path,method:req.method});
+            requests.push({path,method:req.method,denied:!networkAllowed});
+            // Chromium can issue background Service Worker registration update
+            // checks outside the offline emulation of a document. Cut the
+            // local origin itself as well: no byte may be served while offline.
+            if(!networkAllowed){req.socket.destroy();return;}
             if(!path.startsWith(basePath))return res.writeHead(404).end();
             if(forced&&path===forced.path)return res.writeHead(forced.status,{'Content-Type':'text/plain','Cache-Control':'no-store'}).end('Independent online failure');
             // Hold one genuine immutable release response so the learner can
@@ -46,7 +50,7 @@ async function serve(initialRoot){
     });
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
     const base=new URL(`http://127.0.0.1:${server.address().port}${basePath}`);
-    return {base,requests,change(root){current=root;},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
+    return {base,requests,change(root){current=root;},network(allowed){networkAllowed=allowed;},fail(path,status){forced={path:new URL(path,base).pathname,status};return ()=>{forced=null;};},hold(path){
         let reached,release;
         const waiting=new Promise(r=>{reached=r;});
         const promise=new Promise(r=>{release=r;});
@@ -263,18 +267,18 @@ async function mutateCached(page,base,manifest,path){
         await cache.put(url,new Response(bytes,{headers:prior.headers,status:200}));
     },{name:cacheName(base,manifest.id),url:new URL(`releases/${manifest.id}/${path}`,base).href});
 }
-async function corruptRepair(page,base,manifest){
+async function corruptRepair(page,base,manifest,server){
     await mutateCached(page,base,manifest,'assets/tcc-rv32.wasm');
     const broken=await directStatus(page);assert.equal(broken.active,manifest.id);assert.equal(broken.activeReady,false,'Same-length corruption never counts as ready');
     await openOffline(page);await page.locator('#offline-verify').click();await statusText(page,/needs repair|incomplete|corrupt/i);
-    await page.context().setOffline(true);
+    server?.network(false);await page.context().setOffline(true);
     try {
         const brokenPage=await page.context().newPage();try {
             const response=await brokenPage.goto(new URL('chapters/04/preemption-at-a-release/',base).href);
             assert.equal(response.status(),503,'Corrupted active graph cannot be advertised as an offline lesson');
             assert.match(await brokenPage.locator('body').textContent(),/No complete verified offline copy/);assert.equal(await brokenPage.locator('#code').count(),0);
         }finally{await brokenPage.close();}
-    }finally{await page.context().setOffline(false);}
+    }finally{await page.context().setOffline(false);server?.network(true);}
     // Repair is explicit. Never invoke a fake success message or bypass UI.
     await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
     await closeOffline(page);
@@ -357,9 +361,9 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         const newTab=await context.newPage();await loaded(newTab,server.base);assert.equal(await newTab.locator('meta[name="lab-release"]').getAttribute('content'),b.id);
         const seen=[];oldTab.on('framenavigated',f=>{if(f===oldTab.mainFrame())seen.push(f.url());});
         await cancelAtAsset(newTab,server,b,{previous:manifest});
-        await context.setOffline(true);
+        server.network(false);await context.setOffline(true);
         const during=await context.newPage();await loaded(during,server.base,'chapters/07/queue-copy-and-capacity/');await readyEditor(during);assert.equal(await during.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id,'A remains active offline after B cancelled');await during.close();
-        await context.setOffline(false);
+        await context.setOffline(false);server.network(true);
         await saveAction(newTab);await completeSave(newTab,b);await verifyStored(newTab,server.base,b);
         assert.deepEqual(seen,[],'No forced reload of another tab');assert.equal(await oldTab.locator('meta[name="lab-release"]').getAttribute('content'),manifest.id);assert.equal(await oldTab.locator('#code').inputValue(),drafts.quant);
         // Both a saved old tab and an unsaved old tab execute genuine A after
@@ -367,13 +371,13 @@ async function runAtoB(browser,context,server,manifest,offlinePage,drafts){
         const ahash=manifest.files.find(f=>f.path==='assets/manifest.json').sha256,bhash=b.files.find(f=>f.path==='assets/manifest.json').sha256;
         await oldTab.locator('#profile-select').selectOption('freertos-preemptive-200hz');await run(oldTab,drafts.quant,ahash,r=>assert.match(r.stdout,/45 ms -> 9 ticks/));
         await unsaved.locator('#profile-select').selectOption('freertos-preemptive-200hz');await run(unsaved,other,ahash,r=>assert.match(r.stdout,/35 ms -> 7 ticks/));
-        await context.setOffline(true);
+        server.network(false);await context.setOffline(true);
         const fresh=await context.newPage();await loaded(fresh,server.base,'chapters/05/tick-quantization/');await readyEditor(fresh);assert.equal(await fresh.locator('meta[name="lab-release"]').getAttribute('content'),b.id);
         assert.equal(await fresh.locator('#code').inputValue(),drafts.quant,'Learner draft retained across explicit B navigation');await fresh.locator('#profile-select').selectOption('freertos-preemptive-200hz');await run(fresh,drafts.quant,bhash,r=>assert.match(r.stdout,/45 ms -> 9 ticks/));
-        await context.setOffline(false);
+        await context.setOffline(false);server.network(true);
         const keep=await preserveSentinel(fresh);await removeSaved(fresh,server.base,keep);
         console.log('PASS exact A→B update, prior verified release during cancelled update, old saved/unsaved tab uses retained A, new offline tab runs B, drafts preserved');
-    }finally{await context.setOffline(false);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
+    }finally{await context.setOffline(false);server.network(true);await unsavedContext.close();if(fixture)await rm(fixture.temp,{recursive:true,force:true});}
 }
 async function primary(browser,base,manifest,server){
     const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true,serviceWorkers:'allow'});
@@ -411,16 +415,16 @@ async function primary(browser,base,manifest,server){
             }finally{await failure.close();} }finally{fail();}
         }
         const networkMark=server?.requests.length;
-        offline=true;await context.setOffline(true);
+        offline=true;server?.network(false);await context.setOffline(true);
         const second=await context.newPage();const drafts=await verifyFreshRun(second,base,manifest,{local:Boolean(server)});
-        if(server)assert.equal(server.requests.length,networkMark,'No actual network traffic after disabling browser network');
+        if(server){const attempts=server.requests.slice(networkMark);assert(attempts.every(r=>r.denied),'No response bytes served by local origin after network cut');console.log('Offline origin cut: denied background/navigation requests',attempts.map(r=>r.path));}
         assert.deepEqual(nonSW,[],'All successful offline responses came from Service Worker');
-        offline=false;await context.setOffline(false);
-        await corruptRepair(second,base,manifest);
+        offline=false;await context.setOffline(false);server?.network(true);
+        await corruptRepair(second,base,manifest,server);
         if(server)await runAtoB(browser,context,server,manifest,second,drafts);
         else {const keep=await preserveSentinel(second);await removeSaved(second,base,keep);}
         assert.deepEqual(external,[],'No off-site asset or compile requests');
-    }finally{await context.setOffline(false);await context.close();}
+    }finally{await context.setOffline(false);server?.network(true);await context.close();}
 }
 async function unsupported(browser,base){
     const page=await browser.newPage({serviceWorkers:'block'});
