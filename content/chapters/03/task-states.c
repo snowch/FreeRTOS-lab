@@ -46,8 +46,10 @@ static void sample_state(TaskHandle_t task)
     eTaskState state = eTaskGetState(task);
     unsigned tick = xTaskGetTickCount();
     configASSERT(sample_count < 5);
-    samples[sample_count++] =
-        (StateSample){task == observer_handle ? "Observer" : "Worker", tick, state};
+    samples[sample_count].task = task == observer_handle ? "Observer" : "Worker";
+    samples[sample_count].tick = tick;
+    samples[sample_count].state = state;
+    ++sample_count;
     lab_event(61, (unsigned)task, tick, (unsigned)state);
 }
 
@@ -87,9 +89,9 @@ static void observer(void *parameter)
     unsigned horizon = xTaskGetTickCount();
     lab_trace_seal(horizon);
     for (unsigned i = 0; i < sample_count; ++i) {
-        StateSample sample = samples[i];
-        printf("%s at tick %u: %s\n", sample.task, sample.tick,
-               state_name(sample.state));
+        const StateSample *sample = &samples[i];
+        printf("%s at tick %u: %s\n", sample->task, sample->tick,
+               state_name(sample->state));
     }
     printf("Worker entered delay at tick %u, continued at tick %u\n",
            worker_start, worker_continue);

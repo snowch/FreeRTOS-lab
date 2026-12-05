@@ -46,7 +46,10 @@ static void sensor_task(void *parameter)
         while (xTaskGetTickCount() - start < WORK_TICKS)
             ++work;
         TickType_t completion = xTaskGetTickCount();
-        jobs[job - 1] = (Job){release, due, start, completion};
+        jobs[job - 1].release = release;
+        jobs[job - 1].due = due;
+        jobs[job - 1].start = start;
+        jobs[job - 1].completion = completion;
         lab_event(32, job, completion, 0);
     }
     delay_until(origin + HORIZON_TICKS);
@@ -54,12 +57,12 @@ static void sensor_task(void *parameter)
     lab_trace_seal(horizon);
     unsigned misses = 0;
     for (unsigned i = 0; i < JOB_COUNT; ++i) {
-        Job job = jobs[i];
-        unsigned late = job.completion > job.due;
+        const Job *job = &jobs[i];
+        unsigned late = job->completion > job->due;
         misses += late;
         printf("Job %u: release %u, due %u, start %u, completion %u, response %u, %s\n",
-               i + 1, job.release, job.due, job.start, job.completion,
-               job.completion - job.release, late ? "late" : "on time");
+               i + 1, job->release, job->due, job->start, job->completion,
+               job->completion - job->release, late ? "late" : "on time");
     }
     printf("Completed jobs: %u; misses: %u; capture ticks: %u\n",
            (unsigned)JOB_COUNT, misses, horizon - (unsigned)origin);

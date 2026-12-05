@@ -54,7 +54,8 @@ static void worker(void *parameter)
     for (unsigned n = 0; n < SAMPLE_COUNT; ++n) {
         delay_until(origin + n * args->period);
         /* Accumulator checkpoint: task tag, tick, value. */
-        samples[args->id - 1][n] = (Sample){xTaskGetTickCount(), value};
+        samples[args->id - 1][n].tick = xTaskGetTickCount();
+        samples[args->id - 1][n].value = value;
         lab_event(60, args->id, samples[args->id - 1][n].tick, value);
         value += args->increment;
     }
@@ -66,9 +67,9 @@ static void worker(void *parameter)
         lab_trace_seal(horizon);
         for (unsigned i = 0; i < 2; ++i) {
             for (unsigned n = 0; n < SAMPLE_COUNT; ++n) {
-                Sample sample = samples[i][n];
+                const Sample *sample = &samples[i][n];
                 printf("Task %c: tick %u, value %u\n",
-                       i == 0 ? 'A' : 'B', sample.tick, sample.value);
+                       i == 0 ? 'A' : 'B', sample->tick, sample->value);
             }
         }
         lab_event(100, 2 * SAMPLE_COUNT, 0, horizon);

@@ -39,7 +39,8 @@ static void sensor_task(void *parameter)
     for (unsigned n = 0; n < READING_COUNT; ++n) {
         delay_until(origin + n * READING_PERIOD_TICKS);
         last_reading = READING_BASE + n; /* Synthetic sensor reading. */
-        readings[n] = (Sample){xTaskGetTickCount(), last_reading};
+        readings[n].tick = xTaskGetTickCount();
+        readings[n].value = last_reading;
         lab_event(20, n + 1, readings[n].tick, readings[n].value);
     }
     delay_until(origin + HORIZON_TICKS);
@@ -68,7 +69,8 @@ static void status_task(void *parameter)
         if (n == 80) {
             for (;;) vTaskDelay(portMAX_DELAY);
         }
-        statuses[n] = (Sample){xTaskGetTickCount(), indicator};
+        statuses[n].tick = xTaskGetTickCount();
+        statuses[n].value = indicator;
         ++status_count;
         lab_event(21, n + 1, statuses[n].tick, statuses[n].value);
     }
