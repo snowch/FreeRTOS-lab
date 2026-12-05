@@ -168,7 +168,35 @@ export async function runCh1011Tests(browser,base){
     function identity(r,src){const p=manifest.profiles[ACTUAL],expected={protocol:1,scenario:sc(currentCh,currentId),mode:ACTUAL,profileId:ACTUAL,sourceHash:sha(src),manifestHash:mhash,configHash:sha(sources[p.configPath])};assert.deepEqual(r.identity,expected);assert.equal(r.buildHash,sha(JSON.stringify(expected)));assert.equal(r.sourceHash,expected.sourceHash);assert.equal(r.configHash,expected.configHash);assert.equal(r.modeToken,ACTUAL);assert.equal(r.profileId,ACTUAL);assert.equal(r.kernelLinked,true);assert.equal(r.kernelRevision,'0adc196d4bd52a2d91102b525b0aafc1e14a2386');assert.deepEqual(r.linkedObjects,p.objects);assert(p.objects.includes('event_groups.o'));assert.match(r.elfHash,/^[0-9a-f]{64}$/);}
     async function set(src){await editor.fill(src);assert.equal(await page.evaluate(()=>window.output),null);await assertConsoleCleared(page);}
     async function run(){await page.click('#run');await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});const r=await page.evaluate(()=>window.output);await assertConsole(page,r);await showTrace(page);return r;}
-    async function check(edits,oracle,transform=x=>x){const src=transform(editDefines(source,edits));await set(src);const r=await run();assert.equal(r.status,1,JSON.stringify({id:currentId,edits,error:r.error,stdout:r.stdout}));assert.equal(r.error,0);assert.equal(r.truncated,false);assert(r.stepCount>0&&r.stepCount<r.stepLimit);assert.equal(r.events.at(-1)[0],100);assertSealedOutput(r);identity(r,src);oracle(r);assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'true');assert(await page.locator('#trace-table tbody tr').count()>=4);return r;}
+    async function tableRows(id){const table=page.locator('#'+id);assert(await table.isVisible(),id);assert((await table.locator('caption').innerText()).length>0);const scroll=table.locator('xpath=..');assert.equal(await scroll.getAttribute('tabindex'),'0');assert((await scroll.getAttribute('aria-label'))?.length>0);return table.locator('tbody tr').evaluateAll(es=>es.map(e=>({...e.dataset}))); }
+    async function viewMatches(r){
+        const view=page.locator('#'+summary);
+        if(summary==='priority-inversion-summary'){
+            assert.equal(Number(await view.getAttribute('data-mode')),rows(r,120)[0][2]);assert.equal(Number(await view.getAttribute('data-high-wait')),r.events.at(-1)[1]);
+            const samples=await tableRows('priority-sample-table'),points=await tableRows('priority-resource-table');
+            assert.deepEqual(samples.map(e=>[123,+e.tick,+e.basePriority,+e.effectivePriority]),rows(r,123));
+            assert.deepEqual(samples.map(e=>+e.stateCode),rows(r,61).map(e=>e[3]));
+            assert.deepEqual(points.map(e=>[122,+e.taskTag,+e.tick,+e.phase]),rows(r,122));
+            if(currentId===ch10[1]){
+                const work=await tableRows('priority-work-table'),records=await tableRows('priority-record-table');
+                assert.deepEqual(work.map(e=>[124,+e.taskTag,+e.tick,+e.phase]),rows(r,124));assert.deepEqual(records.map(e=>[127,+e.taskTag,+e.count,+e.checksum]),rows(r,127));
+                assert.equal(+await view.getAttribute('data-high-completion'),rows(r,126)[0][2]);assert.equal(await view.getAttribute('data-on-time'),String(Boolean(rows(r,126)[0][3])));
+            }
+        }else{
+            const group=summary==='event-group-summary',ops=await tableRows(group?'event-group-table':'notifications-table');
+            const calls=rows(r,111),ret=rows(r,112),pol=rows(r,113),payload=rows(r,114);
+            assert.deepEqual(ops.map(e=>[111,+e.operationId,+e.callTick,100*(+e.operation)+(+e.requestedWait)]),calls);
+            for(const op of ops){const id=+op.operationId,returned=ret.find(e=>e[1]===id),policy=pol.find(e=>e[1]===id),p=payload.find(e=>e[1]===id);
+                assert.deepEqual([+op.returnTick,+op.result],returned.slice(2));assert.equal(+op.taskTag,Math.floor(id/100));
+                if(policy)assert.deepEqual([+op.mask,+op.policy],policy.slice(2));else {assert.equal(op.mask,undefined);assert.equal(op.policy,undefined);}
+                if(p)assert.equal(+op.payload,p[3]);else assert.equal(op.payload,undefined);
+            }
+            if(group){const samples=await tableRows('event-bits-sample-table');assert.deepEqual(samples.map(e=>[115,+e.operationId,+e.tick,+e.bits]),rows(r,115));}
+            const states=await tableRows('notification-state-table');assert.deepEqual(states.map(e=>[+e.tick,+e.stateCode]),rows(r,61).map(e=>e.slice(2)));
+            assert.equal(+await view.getAttribute('data-operation-count'),calls.length);assert.equal(+await view.getAttribute('data-success-count'),r.events.at(-1)[2]);
+        }
+    }
+    async function check(edits,oracle,transform=x=>x){const src=transform(editDefines(source,edits));await set(src);const r=await run();assert.equal(r.status,1,JSON.stringify({id:currentId,edits,error:r.error,stdout:r.stdout}));assert.equal(r.error,0);assert.equal(r.truncated,false);assert(r.stepCount>0&&r.stepCount<r.stepLimit);assert.equal(r.events.at(-1)[0],100);assertSealedOutput(r);identity(r,src);oracle(r);assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'true');await viewMatches(r);assert.equal(await page.locator('#trace-table tbody tr').count(),r.events.length);return r;}
     async function variants(cases,make){const observed=[];for(const [edits,...args] of cases)observed.push(await check(edits,make(...args)));assert.notEqual(observed[0].buildHash,observed[1].buildHash);assert.notEqual(observed[0].elfHash,observed[1].elfHash);return observed;}
     async function widths(){for(const width of [320,375,390,430,820,1440]){await page.setViewportSize({width,height:820});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Page overflow '+width);assert(await page.locator('#stdout').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Console wraps '+width);}await page.setViewportSize({width:390,height:820});}
     async function incomplete(src,{assertion=false}={}){assert.notEqual(src,source);await set(src);const r=await run();if(assertion){assert.equal(r.status,2);assert.equal(r.error,99);assert(!rows(r,100).length);}else{assert.equal(r.status,1);assert(rows(r,100).length===1);}assert.equal(await page.locator('#'+summary).getAttribute('data-successful-capture'),'false');if(!assertion)assert.match(await page.locator('#status').innerText(),/incomplete/i);return r;}
