@@ -278,7 +278,7 @@ async function corruptRepair(page,base,manifest,server){
             assert.equal(response.status(),503,'Corrupted active graph cannot be advertised as an offline lesson');
             assert.match(await brokenPage.locator('body').textContent(),/No complete verified offline copy/);assert.equal(await brokenPage.locator('#code').count(),0);
         }finally{await brokenPage.close();}
-    }finally{await page.context().setOffline(false);server?.network(true);}
+    }finally{server?.network(true);await page.context().setOffline(false);}
     // Repair is explicit. Never invoke a fake success message or bypass UI.
     await saveAction(page);await completeSave(page,manifest);await verifyStored(page,base,manifest);
     await closeOffline(page);

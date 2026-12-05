@@ -67,6 +67,7 @@
   let progress = null;
   let pending = null;
   let checking = false;
+  let queuedLatest = false;
   let cancelling = false;
   let checkNumber = 0;
   let connectionError = '';
@@ -291,8 +292,20 @@
     snapshot = value;
     progress = value.progress || null;
   }
+  function drainLatestCheck() {
+    if (!queuedLatest || pending || checking || !navigator.onLine) return;
+    queuedLatest = false;
+    // Coalesce online/visible/dialog requests arriving while an earlier
+    // offline metadata/status check is still settling.
+    queueMicrotask(() => refresh(true));
+  }
   async function refresh(checkLatest = true) {
-    if (!supported || pending || checking) return;
+    if (!supported) return;
+    if (pending || checking) {
+      if (checkLatest) queuedLatest = true;
+      return;
+    }
+    if (checkLatest) queuedLatest = false;
     const generation = ++checkNumber;
     checking = true;
     connectionError = '';
@@ -304,7 +317,7 @@
       if (generation === checkNumber) setSnapshot(result.status);
     } catch (error) { if (generation === checkNumber) { snapshot = null; progress = null; connectionError = String(error.message || error); } }
     await online;
-    if (generation === checkNumber) { checking = false; render(); }
+    if (generation === checkNumber) { checking = false; render(); drainLatestCheck(); }
   }
   async function mutate(action, id, expectedBytes, expectedManifestSha256) {
     if (!supported || pending || checking) return;
@@ -322,7 +335,7 @@
       if (!result.ok) operationError = result.error || 'Offline operation failed.';
       else if (result.status) connectionError = '';
     } catch (error) { operationError = String(error.message || error); }
-    finally { pending = null; render(); announce.post(); }
+    finally { pending = null; render(); announce.post(); drainLatestCheck(); }
     // Query actual persisted state again if a worker failed to reply.
     if (operationError) refresh(false);
   }
