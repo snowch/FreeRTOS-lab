@@ -6,7 +6,7 @@
     {
       "id": "priority-inversion-comparison",
       "title": "See how a mutex reduces priority inversion",
-      "goal": "Find out why High waits for Low even while Medium runs. Change the binary gate into a mutex with `LOCK_MODE`.",
+      "goal": "Find out why High waits for Low even while Medium runs. Switch the one-token semaphore (binary gate) to a mutex with `LOCK_MODE`.",
       "firstRun": "Build & run. In the Console, find High's observed wait of 5 ticks. Change `LOCK_MODE` from 1 (binary gate) to 2 (mutex), run again, and compare Low's effective priority and High's wait.",
       "minutes": 13,
       "mode": "freertos-browser",
