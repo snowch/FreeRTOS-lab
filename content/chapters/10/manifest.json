@@ -6,8 +6,8 @@
     {
       "id": "priority-inversion-comparison",
       "title": "See how a mutex reduces priority inversion",
-      "goal": "Find out why High waits for Low even while Medium runs. Switch the one-token semaphore (binary gate) to a mutex with `LOCK_MODE`.",
-      "firstRun": "Build & run. In the Console, find High's observed wait of 5 ticks. Change `LOCK_MODE` from 1 (binary gate) to 2 (mutex), run again, and compare Low's effective priority and High's wait.",
+      "goal": "Find out why High waits for Low. Switch the one-token semaphore (binary gate) to a mutex: `LOCK_MODE` 1 → 2.",
+      "firstRun": "Build & run. Find High's wait of 5 ticks in the Console. After the edit, compare Low's effective priority and High's wait.",
       "minutes": 13,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
@@ -45,8 +45,8 @@
     {
       "id": "shorten-mutex-hold",
       "title": "Keep the mutex hold short",
-      "goal": "Reduce High's wait without sacrificing a shared record's consistency. Move independent preparation before the mutex.",
-      "firstRun": "Build & run. In the Console, find Low's observed hold of 4 ticks and High's missed due tick. Change `WORK_INSIDE_LOCK` from 1 to 0 and run again. Check High's completion and the final record.",
+      "goal": "Reduce High's wait while preserving the shared record. Move preparation before the mutex: `WORK_INSIDE_LOCK` 1 → 0.",
+      "firstRun": "Build & run. Find Low's 4-tick hold and High's missed due tick in the Console. After the edit, check High's completion and the final record.",
       "minutes": 11,
       "mode": "freertos-browser",
       "profiles": ["freertos-browser"],
