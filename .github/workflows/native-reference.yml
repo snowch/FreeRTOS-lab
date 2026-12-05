@@ -1,11 +1,13 @@
-name: Native FreeRTOS reference
+name: FreeRTOS Lab qualification
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   native-reference:
     runs-on: ubuntu-24.04
@@ -16,3 +18,95 @@ jobs:
         run: gcc --version
       - name: Compile and run actual pinned FreeRTOS
         run: tests/native/run.sh
+      - name: Validate captured alternative investigation records (not a live run)
+        run: python3 research/direct-wasm/verify.py --recorded
+
+  static-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - name: Install locked test dependencies
+        run: npm ci
+      - name: Build pinned runtime, compiler assets and corresponding source
+        run: bash tools/prepare-browser-runtime.sh
+      - name: Install browser test runner
+        run: npx playwright install --with-deps chromium
+      - name: Record exact checkout revision in the published artifact
+        run: printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > site/build-info.json
+      - name: Verify generated artifact on static project subpath
+        run: node tests/browser/spike.mjs
+      - name: Upload the tested Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: site
+
+  qualification:
+    if: always()
+    needs: [native-reference, static-browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every qualification check
+        env:
+          NATIVE: ${{ needs.native-reference.result }}
+          BROWSER: ${{ needs.static-browser.result }}
+        run: |
+          test "$NATIVE" = success
+          test "$BROWSER" = success
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [qualification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the validated Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
+  public-verification:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - name: Wait for the exact published revision
+        env:
+          EXPECTED: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 30); do
+            actual=$(curl -fsSL --max-time 10 "https://snowch.github.io/FreeRTOS-lab/build-info.json?commit=$EXPECTED" | jq -r '.commit' || true)
+            if [ "$actual" = "$EXPECTED" ]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "The exact revision has not reached the public site"
+          exit 1
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Re-run actual browser checks on public Pages
+        env:
+          BASE_URL: https://snowch.github.io/FreeRTOS-lab/
+        run: node tests/browser/spike.mjs

@@ -1,0 +1,12 @@
+{
+  "name": "freertos-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:browser": "bash tools/prepare-browser-runtime.sh",
+    "test:browser": "node tests/browser/spike.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

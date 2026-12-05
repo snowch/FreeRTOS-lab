@@ -1,0 +1,158 @@
+const PROTOCOL=1;
+const RAM_BASE=0x80000000;
+const RAM_BYTES=1048576;
+const STEP_LIMIT=1000000;
+const port='kernel112/portable/GCC/RISC-V';
+const diagnostics=[];
+function log(line) {
+    if(diagnostics.length<300)diagnostics.push(String(line).slice(0,1000));
+}
+async function sha256(bytes) {
+    const hash=await crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function fetchBytes(path) {
+    const response=await fetch(path);
+    if(!response.ok)throw new Error(`Could not load ${path} (HTTP ${response.status})`);
+    return new Uint8Array(await response.arrayBuffer());
+}
+async function checkedAsset(manifest,name) {
+    const expected=manifest.assets[name];
+    if(!expected)throw new Error('Unlisted asset '+name);
+    const bytes=await fetchBytes('assets/'+name);
+    if(bytes.byteLength!==expected.bytes||await sha256(bytes)!==expected.sha256)
+        throw new Error('Asset integrity failure: '+name);
+    return bytes;
+}
+// Emscripten's generated factory requires a normal script URL to resolve
+// its directory. Bind the module URL to the receipt, and independently
+// verify fetched bytes; this is mixed-cache protection, not attestation.
+async function importFactory(manifest,name) {
+    const path='assets/'+name+'?v='+manifest.assets[name].sha256;
+    const expected=manifest.assets[name];
+    const bytes=await fetchBytes(path);
+    if(bytes.byteLength!==expected.bytes||await sha256(bytes)!==expected.sha256)
+        throw Error('Asset integrity failure: '+name);
+    const module=await import(new URL(path,self.location.href).href);
+    if(typeof module.default!=='function')throw Error('Missing compiler factory');
+    return module.default;
+}
+function write(FS,path,data) {
+    const slash=path.lastIndexOf('/');
+    if(slash>0)FS.mkdirTree(path.slice(0,slash));
+    FS.writeFile(path,data);
+}
+
+/** Load only ELF32 little-endian executable RISC-V PT_LOAD segments.
+ * All guest addresses must fit guest RAM; BSS starts zero. */
+function loadElf(elf,memory) {
+    if(elf.byteLength<52 || elf.byteLength>524288)throw Error('Invalid ELF size');
+    const d=new DataView(elf.buffer,elf.byteOffset,elf.byteLength);
+    if(d.getUint32(0,true)!==0x464c457f || elf[4]!==1 || elf[5]!==1 ||
+       d.getUint16(16,true)!==2 || d.getUint16(18,true)!==243 ||
+       d.getUint32(24,true)!==RAM_BASE)throw Error('Unexpected RV32 executable ELF header');
+    const off=d.getUint32(28,true),size=d.getUint16(42,true),count=d.getUint16(44,true);
+    if(size!==32 || count>64 || off+size*count>elf.length)throw Error('Invalid ELF program header table');
+    let loaded=0, entryCovered=false;
+    const ranges=[];
+    for(let n=0;n<count;n++){
+        const p=off+n*size;
+        if(d.getUint32(p,true)!==1)continue;
+        const fileOff=d.getUint32(p+4,true),vaddr=d.getUint32(p+8,true),paddr=d.getUint32(p+12,true);
+        const fileSize=d.getUint32(p+16,true),memorySize=d.getUint32(p+20,true);
+        const offset=vaddr-RAM_BASE;
+        if(vaddr!==paddr||offset<0||memorySize<fileSize||offset+memorySize>RAM_BYTES-131072||
+           fileOff+fileSize>elf.length||ranges.some(([a,b])=>offset<b&&offset+memorySize>a))
+            throw Error('ELF segment is invalid or outside guest RAM');
+        ranges.push([offset,offset+memorySize]);
+        if(offset===0&&fileSize>=4)entryCovered=true;
+        memory.set(elf.subarray(fileOff,fileOff+fileSize),offset);
+        loaded+=fileSize;
+    }
+    if(!entryCovered)throw Error('ELF does not contain the entry point');
+    return loaded;
+}
+
+self.onmessage=async({data})=>{
+    let sequence=0;
+    const send=message=>self.postMessage({protocol:PROTOCOL,runId:data.runId,sequence:sequence++,...message});
+    try{
+        const start=performance.now();
+        if(data.protocol!==PROTOCOL)throw Error("Unsupported worker protocol");
+        if(typeof data.source!=='string'||new TextEncoder().encode(data.source).length>65536)
+            throw Error('Enter at most 65536 UTF-8 bytes of C.');
+        const manifestBytes=await fetchBytes('assets/manifest.json');
+        const manifestHash=await sha256(manifestBytes);
+        if(data.expectedManifestHash!==manifestHash) {
+            send({done:true,error:'Asset manifest changed since editor load; retry loading.',errorCode:'MANIFEST_MISMATCH',diagnostics});
+            return;
+        }
+        const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));
+        if(manifest.version!==1)throw Error('Unsupported asset manifest');
+        const [sourcesBytes,compilerBytes,linkerBytes,emulatorBytes,...objects]=await Promise.all(
+            ['sources.json','tcc-rv32.wasm','ld-new.wasm','emulator.wasm',...manifest.objects]
+                .map(n=>checkedAsset(manifest,n))
+        );
+        const [createTcc,createLd]=await Promise.all(
+            ['tcc-rv32.mjs','ld.mjs'].map(n=>importFactory(manifest,n))
+        );
+        if(await sha256(await fetchBytes('worker.js?v='+manifestHash))!==manifest.workerSha256)
+            throw Error('Worker version does not match the generated manifest');
+        const sources=JSON.parse(new TextDecoder().decode(sourcesBytes));
+        const sourceHash=await sha256(new TextEncoder().encode(data.source));
+        const scenario=typeof data.scenario==='string'?data.scenario:'custom';
+        // Full identity includes exact source, immutable config, and all generated
+        // compiler, port, kernel, emulator and runtime identities. ELF hash is
+        // separate because equivalent source may produce the same machine code.
+        const identity={protocol:PROTOCOL,scenario,sourceHash,manifestHash,configHash:manifest.configSha256};
+        const buildHash=await sha256(new TextEncoder().encode(JSON.stringify(identity)));
+        const loaded=performance.now();
+        const toolOptions={noInitialRun:true,print:log,printErr:log};
+        const compiler=await createTcc({...toolOptions,wasmBinary:compilerBytes});
+        for(const [name,text] of Object.entries(sources)) {
+            if(name.endsWith('.h'))write(compiler.FS,name,text);
+        }
+        write(compiler.FS,'/main.c',data.source);
+        let status=compiler.callMain(['-nostdinc','-I/headers','-I/','-I/kernel112/include','-I/'+port,'-c','/main.c','-o','/main.o']);
+        if(status)throw Error('Compiler exited '+status);
+        const object=Uint8Array.from(compiler.FS.readFile('/main.o'));
+        const od=new DataView(object.buffer,object.byteOffset,object.byteLength);
+        if(object.length<52||od.getUint32(0,true)!==0x464c457f||object[4]!==1||
+           object[5]!==1||od.getUint16(16,true)!==1||od.getUint16(18,true)!==243)
+            throw Error('Compiler did not emit a relocatable RISC-V ELF32 object');
+        send({progress:'main.c'});
+        const linker=await createLd({...toolOptions,wasmBinary:linkerBytes});
+        write(linker.FS,'/image.ld',sources['/image.ld']);
+        manifest.objects.forEach((name,i)=>write(linker.FS,'/'+name,objects[i]));
+        write(linker.FS,'/main.o',object);
+        status=linker.callMain(['-melf32lriscv','--no-relax','--require-defined=_start','--require-defined=main',
+            '-T','/image.ld','-o','/out.elf',...manifest.objects.map(n=>'/'+n),'/main.o']);
+        if(status)throw Error('Linker exited '+status);
+        const elf=Uint8Array.from(linker.FS.readFile('/out.elf'));
+        const elfHash=await sha256(elf);
+        send({progress:'linked ELF'});
+        const compiled=performance.now();
+        const {instance}=await WebAssembly.instantiate(emulatorBytes,{});
+        const e=instance.exports;
+        e.emulator_init();
+        const machineRAM=new Uint8Array(e.memory.buffer,e.memory_ptr(),RAM_BYTES);
+        const binaryBytes=loadElf(elf,machineRAM);
+        let result=0;
+        for(let i=0;i<STEP_LIMIT/10000&&!result;i++)result=e.emulator_run(10000);
+        const events=new Uint32Array(e.memory.buffer,e.events_ptr(),e.events_count()*4);
+        const rows=[];
+        for(let i=0;i<events.length;i+=4)rows.push(Array.from(events.slice(i,i+4)));
+        send({
+            done:true, buildHash,elfHash,identity,sourceHash,configHash:manifest.configSha256,
+            mode:'FreeRTOS (browser)', timeDomain:'virtual FreeRTOS ticks / emulated steps',
+            kernelRevision:manifest.kernelRevision,emulatorRevision:manifest.emulatorRevision,
+            traceSchemaVersion:1, events:rows, status:result,error:e.emulator_error(),
+            stepCount:e.emulator_steps(),stepLimit:STEP_LIMIT,eventLimit:4096,
+            truncated:e.emulator_error()===3, cause:e.emulator_mcause()>>>0,
+            stats:{assetMs:loaded-start,compileMs:compiled-loaded,runMs:performance.now()-compiled,binaryBytes},
+            diagnostics
+        });
+    }catch(error){
+        send({done:true,error:String(error),diagnostics});
+    }
+};

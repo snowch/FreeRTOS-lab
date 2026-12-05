@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FreeRTOS Lab — browser runtime experiment</title>
+  <link rel="stylesheet" href="workbench.css">
+  <script defer src="workbench.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell">
+      <p class="site-name">FreeRTOS Lab <span class="stage">Feasibility experiment</span></p>
+    </div>
+  </header>
+  <main class="shell">
+    <h1>Run real FreeRTOS in your browser</h1>
+    <p class="intro">Edit a complete C program, compile it locally, and inspect events produced by the FreeRTOS kernel and your application.</p>
+    <aside class="mode" aria-label="Execution mode">
+      <strong>FreeRTOS (browser) · RV32 emulated CPU</strong>
+      <p>Actual FreeRTOS V11.2.0 on a single emulated RISC-V CPU. The timer advances with emulation steps. Event ticks are <strong>modeled time</strong>, not physical Pico 2 measurements or a real-time guarantee. This is a limited runtime qualification experiment, not a finished chapter.</p>
+    </aside>
+    <div class="workspace">
+      <section class="panel source-panel" aria-labelledby="source-heading">
+        <h2 id="source-heading">1. Edit the program</h2>
+        <div class="field">
+          <label for="scenario">Starter program</label>
+          <select id="scenario" disabled>
+            <option value="starter" selected>Two-task queue starter</option>
+            <option value="reference">Priority inheritance</option>
+            <option value="busy">Timer and preemption</option>
+          </select>
+          <p id="scenario-description" class="hint"></p>
+        </div>
+        <div class="editor-heading">
+          <label for="code">main.c <span class="subtle">· editable</span></label>
+          <button id="download-source" type="button" class="text-button" disabled>Download C</button>
+        </div>
+        <textarea id="code" rows="20" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="source-note" disabled></textarea>
+        <div class="controls">
+          <button id="run" type="button" class="primary" disabled>Build &amp; run</button>
+          <button id="stop" type="button" disabled>Stop</button>
+          <button id="reset" type="button" disabled>Reset to starter</button>
+        </div>
+        <p class="hint" id="source-note">Your changes apply only to this program. Editing or switching programs clears the current result; drafts remain in memory until you reload. Reset to starter discards changes to this program.</p>
+        <details class="secondary">
+          <summary>Target setup (read-only)</summary>
+          <p>Fixed setup for this experiment: single RV32 machine, FreeRTOS RISC-V port, machine-timer tick, 1 MiB emulated RAM. The kernel and port objects are prebuilt. Each run compiles the edited application and links it to those fixed objects. Only <code>main.c</code> is editable.</p>
+          <div id="config-files"></div>
+        </details>
+      </section>
+      <section class="panel results-panel" aria-labelledby="results-heading">
+        <h2 id="results-heading">2. Inspect the observed events</h2>
+        <div class="status-row">
+          <p id="status" role="status" aria-live="polite">Loading source</p>
+          <button id="retry" type="button" hidden>Retry loading</button>
+        </div>
+        <div id="result">
+          <p class="empty">Build and run to see the trace from your current source.</p>
+        </div>
+      </section>
+    </div>
+    <footer>Results are experimental evidence from the selected browser runtime. No physical board is connected.</footer>
+    <p class="hint"><a href="sources/THIRD-PARTY.md">Browser compiler and linker: licences and corresponding source</a> · <a href="sources/RUNTIME-PROVENANCE.md">Kernel, emulator and build provenance</a></p>
+  <details class="secondary">
+    <summary>Download corresponding source and build recipes</summary>
+    <ul>
+      <li><a href="sources/tcc-rv32-source.tar.gz">TinyCC source</a>, <a href="sources/tcc-rv32-correctness.patch">patch</a>, <a href="sources/build-rv32-compiler.sh">recipe</a>, <a href="sources/COPYING-TCC">LGPL notice</a></li>
+      <li><a href="sources/binutils-2.46.0.tar.xz">GNU linker source</a>, <a href="sources/build-binutils.sh">recipe</a>, <a href="sources/riscv64-linux-gnu-ld.js">original glue</a>, <a href="sources/COPYING3">GPL notice</a></li>
+      <li><a href="sources/FreeRTOS-Kernel-source.tar.gz">FreeRTOS Kernel source</a>, <a href="sources/FreeRTOS-Kernel-LICENSE.md">MIT notice</a></li>
+      <li><a href="sources/mini-rv32ima-source.tar.gz">CPU interpreter source</a>, <a href="sources/mini-rv32ima-LICENSE">MIT notice</a></li>
+      <li><a href="sources/lab-rv32-runtime-source.tar.gz">Lab integration source and build recipes</a></li>
+    </ul>
+  </details>
+</main>
+</body>
+</html>

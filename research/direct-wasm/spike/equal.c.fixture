@@ -1,0 +1,17 @@
+#include "FreeRTOS.h"
+#include "task.h"
+#include "lab.h"
+static void worker(void *arg) {
+    unsigned id=(uintptr_t)arg;
+    for(unsigned i=0;i<3;i++) {
+        lab_value(100+id,i);
+        lab_tick();
+    }
+    vTaskSuspend(NULL);
+}
+int main(void){
+    configASSERT(xTaskCreate(worker,"A",8192,(void *)1,2,NULL)==pdPASS);
+    configASSERT(xTaskCreate(worker,"B",8192,(void *)2,2,NULL)==pdPASS);
+    vTaskStartScheduler();
+    return 0;
+}

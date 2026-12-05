@@ -1,0 +1,5 @@
+#include "lab.h"
+int main(void){
+  for(unsigned i=0;i<1030;i++) lab_value(100,i);
+  return 0;
+}

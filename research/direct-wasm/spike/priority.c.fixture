@@ -1,0 +1,37 @@
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
+#include "lab.h"
+static SemaphoreHandle_t resource;
+static void high(void *unused) {
+    vTaskDelay(2);
+    lab_value(100,1); // attempts
+    configASSERT(xSemaphoreTake(resource,portMAX_DELAY)==pdPASS);
+    lab_value(100,2); // acquired
+    xSemaphoreGive(resource);
+    vTaskSuspend(NULL);
+}
+static void medium(void *unused) {
+    vTaskDelay(3);
+    lab_value(101,1); // medium started
+    for(unsigned i=0;i<4;i++) lab_tick();
+    lab_value(101,2);
+    vTaskSuspend(NULL);
+}
+static void low(void *unused) {
+    configASSERT(xSemaphoreTake(resource,0)==pdPASS);
+    lab_value(102,1); // low acquired
+    for(unsigned i=0;i<5;i++) lab_tick();
+    lab_value(102,2); // releasing
+    xSemaphoreGive(resource);
+    vTaskSuspend(NULL);
+}
+int main(void) {
+    resource=xSemaphoreCreateMutex();
+    configASSERT(resource);
+    configASSERT(xTaskCreate(high,"high",8192,NULL,3,NULL)==pdPASS);
+    configASSERT(xTaskCreate(medium,"medium",8192,NULL,2,NULL)==pdPASS);
+    configASSERT(xTaskCreate(low,"low",8192,NULL,1,NULL)==pdPASS);
+    vTaskStartScheduler();
+    return 0;
+}

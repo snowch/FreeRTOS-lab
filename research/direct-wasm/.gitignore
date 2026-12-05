@@ -1,0 +1,7 @@
+kernel/
+spike/node_modules/
+spike/files.json
+spike/compiler-assets/
+spike/worker.bundle.mjs
+/worker-results.json
+/extra-results.json

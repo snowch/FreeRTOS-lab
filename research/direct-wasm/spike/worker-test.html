@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8">
+<script type="module">
+import {startRun} from './controller.mjs';
+window.testRun=async (fixture='app.c',opts={},replace) => {
+ const source=(await fetch(fixture).then(r=>r.text()));
+ const edit=replace===undefined?source:source.replaceAll(...replace);
+ const run=startRun(edit,{...opts,onMessage:m=>console.log(JSON.stringify(m.type==='phase'?m:m.type))});
+ return await run.done;
+};
+window.testStop=async () => {
+ const source='int main(void){volatile unsigned x=0;while(1)x++;}';
+ let run;
+ run=startRun(source,{timeoutMs:40000,onMessage:m=>{
+  if(m.phase==='executing')setTimeout(()=>run.stop(),150);
+ }});
+ return await run.done;
+};
+</script>

@@ -1,0 +1,373 @@
+{
+  "native-order": {
+    "version": 1,
+    "runId": 1,
+    "seq": 6,
+    "type": "result",
+    "buildId": "ca69c26ec5e18fe026eed4ec705a63b8bc53cd9e5fec4317fb76291037b9cbb5",
+    "events": [
+      {
+        "seq": 1,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 2,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 1
+      },
+      {
+        "seq": 3,
+        "kind": 0,
+        "tick": 0,
+        "task": 99136,
+        "value": 2
+      },
+      {
+        "seq": 4,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 5,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 2
+      },
+      {
+        "seq": 6,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 7,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 8,
+        "kind": 3,
+        "tick": 0,
+        "task": 82640,
+        "value": 3
+      },
+      {
+        "seq": 9,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 3
+      },
+      {
+        "seq": 10,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 4
+      },
+      {
+        "seq": 11,
+        "kind": 4,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 12,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 13,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 5
+      },
+      {
+        "seq": 14,
+        "kind": 0,
+        "tick": 0,
+        "task": 99136,
+        "value": 2
+      },
+      {
+        "seq": 15,
+        "kind": 101,
+        "tick": 0,
+        "task": 99136,
+        "value": 6
+      },
+      {
+        "seq": 16,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 17,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 7
+      },
+      {
+        "seq": 18,
+        "kind": 0,
+        "tick": 0,
+        "task": 148512,
+        "value": 0
+      },
+      {
+        "seq": 19,
+        "kind": 0,
+        "tick": 3,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 20,
+        "kind": 101,
+        "tick": 3,
+        "task": 115632,
+        "value": 8
+      },
+      {
+        "seq": 21,
+        "kind": 102,
+        "tick": 3,
+        "task": 115632,
+        "value": 731
+      },
+      {
+        "seq": 22,
+        "kind": 103,
+        "tick": 3,
+        "task": 115632,
+        "value": 42
+      },
+      {
+        "seq": 23,
+        "kind": 0,
+        "tick": 3,
+        "task": 148512,
+        "value": 0
+      }
+    ],
+    "guestBytes": 21375,
+    "buildMs": 4260.800000000047,
+    "runMs": 5.299999999930151,
+    "executionMode": "freertos-browser",
+    "timeDomain": "virtual ticks at explicit boundaries",
+    "compiler": "clang-22.1.8-ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/clang-wasm-0.3.0/binaryen-132.0.0",
+    "kernel": "FreeRTOS-Kernel/V11.2.0/0adc196d4bd52a2d91102b525b0aafc1e14a2386",
+    "runtime": "direct-wasm-static-spike-v1",
+    "config": {
+      "timeSlicing": 1
+    },
+    "crossOriginIsolated": false
+  },
+  "native-order-edit": {
+    "version": 1,
+    "runId": 2,
+    "seq": 6,
+    "type": "result",
+    "buildId": "152afe163c3dbaeb68e56567a9ba45f9ad95483022e01ea2f7e656612571e571",
+    "events": [
+      {
+        "seq": 1,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 2,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 1
+      },
+      {
+        "seq": 3,
+        "kind": 0,
+        "tick": 0,
+        "task": 99136,
+        "value": 2
+      },
+      {
+        "seq": 4,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 5,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 2
+      },
+      {
+        "seq": 6,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 7,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 8,
+        "kind": 3,
+        "tick": 0,
+        "task": 82640,
+        "value": 3
+      },
+      {
+        "seq": 9,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 3
+      },
+      {
+        "seq": 10,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 4
+      },
+      {
+        "seq": 11,
+        "kind": 4,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 12,
+        "kind": 0,
+        "tick": 0,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 13,
+        "kind": 101,
+        "tick": 0,
+        "task": 115632,
+        "value": 5
+      },
+      {
+        "seq": 14,
+        "kind": 0,
+        "tick": 0,
+        "task": 99136,
+        "value": 2
+      },
+      {
+        "seq": 15,
+        "kind": 101,
+        "tick": 0,
+        "task": 99136,
+        "value": 6
+      },
+      {
+        "seq": 16,
+        "kind": 0,
+        "tick": 0,
+        "task": 82640,
+        "value": 1
+      },
+      {
+        "seq": 17,
+        "kind": 101,
+        "tick": 0,
+        "task": 82640,
+        "value": 7
+      },
+      {
+        "seq": 18,
+        "kind": 0,
+        "tick": 0,
+        "task": 148512,
+        "value": 0
+      },
+      {
+        "seq": 19,
+        "kind": 0,
+        "tick": 3,
+        "task": 115632,
+        "value": 3
+      },
+      {
+        "seq": 20,
+        "kind": 101,
+        "tick": 3,
+        "task": 115632,
+        "value": 8
+      },
+      {
+        "seq": 21,
+        "kind": 102,
+        "tick": 3,
+        "task": 115632,
+        "value": 1937
+      },
+      {
+        "seq": 22,
+        "kind": 103,
+        "tick": 3,
+        "task": 115632,
+        "value": 42
+      },
+      {
+        "seq": 23,
+        "kind": 0,
+        "tick": 3,
+        "task": 148512,
+        "value": 0
+      }
+    ],
+    "guestBytes": 21375,
+    "buildMs": 3381.9000000000233,
+    "runMs": 10.599999999976717,
+    "executionMode": "freertos-browser",
+    "timeDomain": "virtual ticks at explicit boundaries",
+    "compiler": "clang-22.1.8-ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/clang-wasm-0.3.0/binaryen-132.0.0",
+    "kernel": "FreeRTOS-Kernel/V11.2.0/0adc196d4bd52a2d91102b525b0aafc1e14a2386",
+    "runtime": "direct-wasm-static-spike-v1",
+    "config": {
+      "timeSlicing": 1
+    },
+    "crossOriginIsolated": false
+  },
+  "event-cap": {
+    "version": 1,
+    "runId": 3,
+    "seq": 6,
+    "type": "error",
+    "message": "Trace event limit exceeded"
+  }
+}
