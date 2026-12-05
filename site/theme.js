@@ -34,7 +34,13 @@
   theme.addEventListener('click', () => save(value === 'dark' || (value === 'system' && dark.matches) ? 'light' : 'dark'));
   runner.addEventListener('click', () => dialog.showModal());
   byId('close-runner-dialog').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => runner.focus());
+  // Modal close events are queued. Native dialog focus restoration may
+  // already have happened, and the learner may have moved to another
+  // control by the time this event arrives. Never steal that newer focus.
+  dialog.addEventListener('close', () => {
+    const active = document.activeElement;
+    if (!dialog.open && (!active || active === document.body || dialog.contains(active))) runner.focus();
+  });
 
   const states = {idle:'Not initialized',loading:'Loading source',busy:'Building / running',unavailable:'Unavailable'};
   window.LabShell = Object.freeze({

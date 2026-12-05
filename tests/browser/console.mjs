@@ -40,12 +40,29 @@ export function assertSealedOutput(result) {
     assert.equal(result.stdoutBytes,Buffer.byteLength(result.stdout,'utf8'));
     assert.equal(result.stdoutTruncated,false);
 }
+// Native modal close events are queued. Waiting only for hidden/open=false
+// can race the close listener and the next keyboard action. Observe the
+// actual close event after registered application listeners have run.
+async function afterRunnerClose(page, action) {
+    await page.locator('#runner-dialog').evaluate(dialog=>{
+        dialog.__qaCloseObserved=false;
+        dialog.addEventListener('close',()=>{dialog.__qaCloseObserved=true;},{once:true});
+    });
+    await action();
+    await page.waitForFunction(()=>{
+        const dialog=document.querySelector('#runner-dialog');
+        return !dialog.open&&dialog.__qaCloseObserved===true;
+    },{}, {timeout:5000});
+}
 export async function setTheme(page,choice) {
     const selection=page.locator('#theme-select');
     if(!await selection.isVisible()) await page.locator('#runner-control').click();
     assert(await selection.isVisible(),'Theme selector reachable from runner settings');
     await selection.selectOption(choice);
-    if(await page.locator('#runner-dialog').isVisible()) await page.keyboard.press('Escape');
+    if(await page.locator('#runner-dialog').isVisible()) {
+        await afterRunnerClose(page,()=>page.keyboard.press('Escape'));
+    }
+    await page.waitForFunction(choice=>document.documentElement.dataset.theme===choice,choice);
 }
 
 // Independently authored probes use actual compiled C in the same browser
@@ -200,18 +217,38 @@ export async function runConsoleTests(browser, base) {
         await page.locator('#runner-control').focus();
         await page.keyboard.press('Enter');
         assert(await page.locator('#runner-dialog').isVisible(),'Runner settings keyboard-accessible');
-        await page.keyboard.press('Escape');
+        await afterRunnerClose(page,()=>page.keyboard.press('Escape'));
         assert(!await page.locator('#runner-dialog').isVisible());
         assert.equal(await page.evaluate(()=>document.activeElement.id),'runner-control');
         await page.emulateMedia({colorScheme:'light'});
         await setTheme(page,'system');
+        await page.waitForFunction(()=>!matchMedia('(prefers-color-scheme: dark)').matches&&
+            document.querySelector('#theme-control').dataset.resolved==='light');
         const light=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
-        await page.locator('#theme-control').focus();
+
+        // Deterministically exercise the actual queued close/focus race.
+        // Moving focus to Theme in the same task as close simulates focus
+        // already transferred before that event arrives. Its late handler
+        // must not steal the newer focus. Then use a real keyboard action.
+        await page.locator('#runner-control').focus();
         await page.keyboard.press('Enter');
-        assert.notEqual(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),light);
+        assert(await page.locator('#runner-dialog').isVisible());
+        await afterRunnerClose(page,()=>page.evaluate(()=>{
+            document.querySelector('#runner-dialog').close();
+            document.querySelector('#theme-control').focus();
+        }));
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'theme-control',
+            'Queued runner close must not steal newer focus');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(light=>document.documentElement.dataset.theme==='dark'&&
+            getComputedStyle(document.body).backgroundColor!==light,light,{timeout:5000});
+        const dark=await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor);
+        assert.notEqual(dark,light,'Keyboard Theme activation changes rendered background');
         await page.reload();
         await page.waitForFunction(()=>document.querySelector('#status')?.innerText==='Ready');
         assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+        assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),dark,
+            'Dark selection and rendered background persist on reload');
         assert.equal(await page.locator('#mark-complete').getAttribute('aria-pressed'),'false','Successful run does not mark lesson complete');
         await page.locator('#mark-complete').focus();
         await page.keyboard.press('Enter');
