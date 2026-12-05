@@ -1,6 +1,11 @@
+import argparse
 import json
 from pathlib import Path
-r=json.loads(Path('worker-results.json').read_text())
+parser = argparse.ArgumentParser(description="Validate both independent browser-result matrices")
+parser.add_argument("--recorded", action="store_true", help="Validate committed captured evidence instead of latest local test results")
+args = parser.parse_args()
+directory = Path("records") if args.recorded else Path(".")
+r=json.loads((directory / "worker-results.json").read_text())
 assert all(r[k]['type']=='result' and r[k]['crossOriginIsolated'] is False for k in
            ['starter','starter-edit','replay','equal','no-slicing','mutex','semaphore','critical','isr'])
 def events(case,kind=None):
@@ -32,14 +37,13 @@ assert events('isr',5)[0]['seq']<events('isr',6)[0]['seq']<events('isr',101)[0][
 assert r['syntax']['type']=='error' and 'expected expression' in r['syntax']['message'] and 'lab/app.c:18:22' in r['syntax']['message'] and 'events' not in r['syntax']
 assert r['stop']['type']=='stopped'
 print('PASS: 11 dedicated browser-worker scenarios, actual kernel invariants')
-if Path('extra-results.json').exists():
- ext=json.loads(Path('extra-results.json').read_text())
- for case,sensor in [('native-order',731),('native-order-edit',1937)]:
-  row=ext[case]
-  assert row['type']=='result',row
-  assert row['crossOriginIsolated'] is False
-  for kind,expected in [(101,list(range(1,9))),(102,[sensor]),(103,[42])]:
-   assert [e['value']for e in row['events'] if e['kind']==kind]==expected
- assert ext['native-order']['buildId']!=ext['native-order-edit']['buildId']
- assert ext['event-cap']['type']=='error' and 'Trace event limit exceeded' in ext['event-cap']['message']
- print('PASS: native reference equivalent invariant under browser 4x throttle and trace cap')
+ext=json.loads((directory / 'extra-results.json').read_text())
+for case,sensor in [('native-order',731),('native-order-edit',1937)]:
+ row=ext[case]
+ assert row['type']=='result',row
+ assert row['crossOriginIsolated'] is False
+ for kind,expected in [(101,list(range(1,9))),(102,[sensor]),(103,[42])]:
+  assert [e['value']for e in row['events'] if e['kind']==kind]==expected
+assert ext['native-order']['buildId']!=ext['native-order-edit']['buildId']
+assert ext['event-cap']['type']=='error' and 'Trace event limit exceeded' in ext['event-cap']['message']
+print('PASS: native reference equivalent invariant under browser 4x throttle and trace cap')
