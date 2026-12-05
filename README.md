@@ -1,16 +1,39 @@
 # FreeRTOS Lab
 
-An original browser-first course in development, using the actual FreeRTOS kernel and an optional Raspberry Pi Pico 2 hardware track.
+An original browser-first course in active development, using the actual FreeRTOS kernel and an optional Raspberry Pi Pico 2 hardware track.
 
-**Status:** architecture feasibility investigation. There are no published or qualified chapters yet. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [runtime qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2). The native reference test is an independent Linux/POSIX check, not a browser course or hardware measurement.
+**Status:** runtime feasibility qualification. The [browser experiment](https://snowch.github.io/FreeRTOS-lab/) is intended as an experimental vertical slice, not a completed chapter. No physical hardware measurements are claimed. See [epic #1](https://github.com/snowch/FreeRTOS-lab/issues/1) and [qualification #2](https://github.com/snowch/FreeRTOS-lab/issues/2) for the current deployment and acceptance record.
 
-- [Reference lab findings and staged curriculum plan](docs/architecture/reference-and-delivery-plan.md)
-- [Native test, reproducibility and limitations](docs/architecture/native-reference.md)
+## Architecture and course plan
 
-From the repository root, run native reference tests on x86_64 Linux with Git, GCC, Bash and GNU coreutils. Internet access is needed to fetch the pinned kernel, or pass a pristine pinned checkout path as an argument:
+- [ADR: browser execution target](docs/architecture/adr-001-browser-target.md)
+- [Execution modes and supported-feature matrix](docs/architecture/scope-matrix.md)
+- [Reference lab findings, staged curriculum and authoring criteria](docs/architecture/reference-and-delivery-plan.md)
+- [Selected RV32 runtime, trace schema and reproducibility](docs/browser-rv32-runtime.md)
+- [Browser compiler/linker third-party provenance](docs/third-party-browser.md)
+- [Independent native tests and limitations](docs/architecture/native-reference.md)
+- [Alternative direct WASM investigation (source-only)](research/direct-wasm/README.md)
+
+## Reproduce and test
+
+From the repository root on x86_64 Ubuntu 24.04 or compatible Linux with Git, GCC, Bash, GNU coreutils, curl, Python 3, dpkg-deb, Node 22, npm and the tool dependencies documented in the runtime guide:
 
 ```sh
 tests/native/run.sh
+npm ci
+bash tools/prepare-browser-runtime.sh
+npx playwright install chromium
+node tests/browser/spike.mjs
 ```
 
-Original course licence is not yet selected. The test fetches an unmodified MIT-licensed upstream FreeRTOS Kernel at a fixed revision and preserves its notices in the separate checkout.
+Internet access is needed to fetch pinned build inputs. The optional argument to `tests/native/run.sh` allows using an existing pristine pinned kernel checkout. The browser build installs no remote compiler or service for the learner. Static generated assets and corresponding source are under `site/`; to serve locally:
+
+```sh
+python3 -m http.server 3000 --directory site
+```
+
+Use the browser experiment to edit `main.c`, compile and link it locally in a disposable worker, and inspect recorded kernel and application events. The target is emulated RV32, **not Pico 2**. The kernel configuration is read-only for now. Browser elapsed time, emulator steps and hardware measurements are different domains.
+
+## Licensing
+
+Original course licence is not yet selected. Pinned MIT-licensed FreeRTOS Kernel and mini-rv32ima notices and source, the applicable TinyCC and GNU binutils corresponding source and licences, and original build recipes are included in generated site downloads. See [provenance](docs/third-party-browser.md).
