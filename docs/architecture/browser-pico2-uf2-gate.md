@@ -43,3 +43,28 @@ not assume it can mount or program a USB device directly. Board reset/USB serial
 observation, transfer on a physical Android device, and physical firmware timing
 remain **unverified** until recorded actual hardware evidence is supplied. A
 successful file copy alone is not evidence of program behavior.
+
+## Reproducible software evidence
+
+See [native SDK preparation](pico2-rv32-native-preparation.md) for the pinned
+RISC-V compiler, actual SDK/port object generation, restricted application
+headers, native comparisons and source licence archives. Browser worker
+builds use the current unchanged C source, renamed only through the `main`
+entry-symbol compiler option for the board adapter. No emulator objects enter
+the firmware link. The UI actually launches the verified worker Blob, resolves
+only the same-origin project base, checks module/asset hashes, and verifies
+current source/manifest/config/build/ELF/UF2 hashes before enabling downloads.
+
+The qualification suite builds and downloads both starters and named edits
+of all 11 current lesson routes (16 actual kernel builds, 6 model builds),
+then independently compares all file-backed ELF bytes, boot metadata/ABI,
+actual port/SDK symbols, and UF2 conversion (including the RP2350 E10
+absolute block) against pinned native picotool. It separately builds the same
+22 source variants with native GCC and the actual Pico SDK, checking their
+source and board profile metadata. Different compilers/linkers may produce
+different ELFs; picotool comparison for each exact ELF is byte-identical.
+
+Source archives are available through the published Pico 2 firmware sources
+and provenance link; the large GCC source archive is split into deterministic
+parts with reassembly hashes. These are optional compliance downloads and
+are never loaded as part of the learner's build.
