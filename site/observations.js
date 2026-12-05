@@ -549,10 +549,11 @@
         // occur when its wake target equals or predates the actual call.
         const callAndReturn = tick(job.call) && tick(job.returned) && tick(job.target) &&
           job.callSequence < job.returnedSequence && job.call <= job.returned && job.returned <= horizon &&
-          (job.returnCode === 0 || job.returned >= job.target);
+          job.returned >= job.target;
         if (!callAndReturn) return false;
         if (quantization) return job.startSequence < job.callSequence && job.returnedSequence < job.completionSequence &&
-          job.call >= job.start && job.returned <= job.completion;
+          job.call >= job.start && job.returned <= job.completion && job.returnCode === 2 &&
+          job.target === job.call + conversions[0].ticks;
         return job.completionSequence < job.callSequence && job.call >= job.completion &&
           job.returnedSequence < ordered[i+1].startSequence && job.returned <= ordered[i+1].start;
       });
@@ -608,7 +609,7 @@
     const samples = rows.filter(row => row[0] === 73);
     const naive = samples.find(row => row[1]&1)?.[2];
     const safe = samples.find(row => row[1]&2)?.[2];
-    const successfulCapture = horizon !== null && samples.length === horizon+1 && samples.every((row,i) => row[2] === i && row[1] <= 3 && row[3] <= 255 && (!i || row[3] === (samples[i-1][3]+1)%256)) && naive !== undefined && safe !== undefined && rows.at(-1)[1] === naive && rows.at(-1)[2] === safe;
+    const successfulCapture = horizon !== null && horizon < 256 && samples.length === horizon+1 && samples.every((row,i) => row[2] === i && row[1] <= 3 && row[3] <= 255 && (!i || row[3] === (samples[i-1][3]+1)%256)) && naive !== undefined && safe !== undefined && rows.at(-1)[1] === naive && rows.at(-1)[2] === safe;
     const section = el('section', '', 'observation-section');
     section.id = 'wrap-summary';
     datasetValues(section, {horizon, successfulCapture, firstNaive:successfulCapture?naive:null, firstSafe:successfulCapture?safe:null});
