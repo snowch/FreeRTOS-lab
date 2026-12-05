@@ -90,14 +90,16 @@ python3 tools/check-site.py
 npx playwright install chromium
 node tests/browser/spike.mjs
 tests/native/run.sh
-tests/firmware/run.sh # optional candidate build; required in qualification CI
+tests/firmware/run.sh # qualification candidate
+tests/firmware/run-lessons.sh /path/to/cache /path/to/fresh-output # same-source lesson matrix
 ```
 
 The runtime preparation script validates pins, builds generated assets
 and corresponding-source archives, generates canonical HTML/inventory,
 and checks local routes/assets/anchors. The browser suite covers the
-original qualification experiment plus the current course, source edits
-and real event invariants. `BASE_URL=https://snowch.github.io/FreeRTOS-lab/`
+original qualification experiment plus the current course, source edits,
+actual stdout and real event invariants. The firmware suite checks exact
+starter and named edited source in the board build matrix. `BASE_URL=https://snowch.github.io/FreeRTOS-lab/`
 runs the same browser assertions on the public project subpath.
 Public CI verifies the exact published commit in `build-info.json`.
 

@@ -37,10 +37,10 @@ Internet access is needed to fetch pinned build inputs. The optional argument to
 python3 -m http.server 3000 --directory site
 ```
 
-Use a lesson or the independent playground to edit `main.c`, compile and link it locally in a disposable worker, and inspect actual recorded evidence. Actual-kernel activities link pinned FreeRTOS and use emulated RV32, **not Pico 2**; standalone conceptual C models link no FreeRTOS kernel and use explicit logical slots. Each activity declares its mode and fixed visible setup. Browser elapsed time, model slots, kernel ticks, emulator steps and hardware measurements are different domains.
+Use a lesson or the independent playground to edit `main.c`, compile and link it locally in a disposable worker, and inspect the program’s actual standard output in the Console. The optional trace, timeline and metrics show recorded evidence, not simulated console text. Actual-kernel activities link pinned FreeRTOS and use emulated RV32, **not Pico 2**; standalone conceptual C models link no FreeRTOS kernel and use explicit logical slots. Each activity declares its mode and fixed visible setup. Browser elapsed time, model slots, kernel ticks, emulator steps and hardware measurements are different domains.
 
 ## Licensing
 
 Original course licence is not yet selected. Pinned MIT-licensed FreeRTOS Kernel and mini-rv32ima notices and source, the applicable TinyCC and GNU binutils corresponding source and licences, and original build recipes are included in generated site downloads. See [provenance](docs/third-party-browser.md).
 
-The optional Pico 2 candidate has a separate pinned Arm Secure build and independent ELF/UF2 checks. On a supported Linux host, run `tests/firmware/run.sh` (see [firmware setup and validation](firmware/pico2/README.md)); compiling firmware is not proof that it ran on a board.
+The optional Pico 2 track offers each published lesson as a project ZIP containing the current edited C draft and a pinned Arm Secure build adapter (or the standalone conceptual-model profile). On the supported x86_64 Linux host, run `tests/firmware/run.sh` for the qualification candidate and `tests/firmware/run-lessons.sh CACHE OUTPUT` for the lesson starter and meaningful-edit build matrix (see [firmware setup and validation](firmware/pico2/README.md)). The matrix verifies exact source, target/profile linkage and ELF/UF2 consistency. An exported arbitrary edit is not automatically firmware-validated; compiling firmware is not proof that it ran on a board.
