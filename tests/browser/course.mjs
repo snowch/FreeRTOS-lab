@@ -240,7 +240,9 @@ export async function runCourseTests(browser, base) {
         assert.equal(timelineReplay.elfHash,timelineChanged.elfHash);
         await reset(timeline);
         assert.equal((await run()).buildHash,timelineBase.buildHash);
-        await edit(timelineEdit);
+        await page.click('#restore-draft');
+        assert.equal(await editor.inputValue(),timelineEdit,'Restore prior draft after reset');
+        assert.equal(await page.evaluate(()=>window.output),null);
         await page.reload(); await ready();
         assert.equal(await editor.inputValue(),timelineEdit,'Timeline draft survives reload');
         await openLesson('first-run');
@@ -320,6 +322,19 @@ export async function runCourseTests(browser, base) {
         assert.equal(await unfinished.getAttribute('data-response-ticks'),'');
         assert.equal(await unfinished.getAttribute('data-missed'),'');
         assert.match(await unfinished.innerText(),/incomplete/i);
+        // App markers are conventions. A complete terminal horizon without
+        // every declared job record is not a successful evidence capture.
+        let missing=deadlineSource;
+        for(const marker of ['lab_event(30, job, release, due);','lab_event(31, job, start, 0);','lab_event(32, job, xTaskGetTickCount(), 0);'])
+            missing=replace(missing,marker,'if (job != 3) '+marker);
+        await edit(missing);
+        const missingRecords=await run();
+        assertComplete(missingRecords);
+        assert.deepEqual(missingRecords.events.at(-1),[100,4,2,32]);
+        assert.deepEqual(rows(missingRecords,32).map(e=>e[1]),[1,2,4]);
+        assert.equal(await page.locator('#deadline-summary').getAttribute('data-complete-jobs'),'3');
+        assert.equal(await page.locator('#deadline-summary').getAttribute('data-successful-capture'),'false');
+        assert.equal(await page.locator('#deadline-summary').getAttribute('data-throughput'),null);
         const outsideWorkload=replace(deadlineSource,'WORK_TICKS 2','WORK_TICKS 8');
         await edit(outsideWorkload);
         const guard=await run();
