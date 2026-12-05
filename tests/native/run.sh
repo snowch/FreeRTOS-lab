@@ -75,7 +75,7 @@ done
 # Independent task-context priority inheritance, notification and event-group
 # operations with the original pinned host port. Timing is generous only to
 # establish event order/partial-order invariants, not compare numerical ticks.
-for case in 0 1 2 3 4; do
+for case in 0 1 2 3 4 5; do
   for edit in 0 1; do
     compile priority-events priority-events -DCASE="$case" -DEDIT="$edit"
     case "$case" in
@@ -84,6 +84,7 @@ for case in 0 1 2 3 4; do
       2) expected="PASS: native notification bits edit=$edit mask=3 timeout=0 mask=$((1+2*edit))" ;;
       3) expected="PASS: native shared event bits edit=$edit first=1/1 second=$edit final=$edit" ;;
       4) expected="PASS: native all event bits edit=$edit returned=3 final=$((3*edit))" ;;
+      5) expected="PASS: native event condition all=$edit returned=1 final=$edit" ;;
     esac
     run_bounded 10s "$build/priority-events" | grep -Fx "$expected"
   done

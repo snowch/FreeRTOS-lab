@@ -876,8 +876,8 @@ SDK and the separate native Arm SDK build/verify recipe, all passed.
 The separate native POSIX `tests/native/priority-events.c` independently
 checks real basic inversion (1/1 vs 1/3, priority restored to 1,
 medium completion before vs after release), notification counts and
-bits, shared and AND event flags, both clear behaviors. All ten
-new native variants and previous suite including watchdog passed.
+bits, shared and AND event flags, both clear behaviors, OR match versus
+unmet AND timeout with a partial snapshot. All twelve new native variants and previous suite including watchdog passed.
 Native delays establish ordering and invariants only; numerical ticks
 are not compared across host/emulator/board.
 

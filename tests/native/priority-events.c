@@ -66,7 +66,8 @@ static void notify_sender(void *p) {
 }
 static void event_high(void *p){
     (void)p;
-    values[0]=xEventGroupWaitBits(group,CASE==3?1:3,EDIT?pdFALSE:pdTRUE,CASE==4?pdTRUE:pdFALSE,25);
+    values[0]=xEventGroupWaitBits(group,CASE==3?1:3,CASE==5?pdTRUE:(EDIT?pdFALSE:pdTRUE),
+                                 (CASE==4||(CASE==5&&EDIT))?pdTRUE:pdFALSE,CASE==5?12:25);
     if(CASE==3){vTaskDelay(3);values[2]=xEventGroupWaitBits(group,1,EDIT?pdFALSE:pdTRUE,pdFALSE,5);}
     done[0]=1;park();
 }
@@ -104,6 +105,12 @@ static void report(void *p){
         current=xEventGroupGetBits(group);
         configASSERT(done[2]&&values[0]==3&&current==(EDIT?3:0));
         printf("PASS: native all event bits edit=%u returned=%u final=%u\n",EDIT,values[0],current);break;
+    case 5:
+        current=xEventGroupGetBits(group);
+        /* OR succeeds on bit 1 and clears; the AND wait expires without bit 2,
+         * yielding a partial snapshot and leaving bit 1 set. */
+        configASSERT(done[2]&&values[0]==1&&current==(EDIT?1:0));
+        printf("PASS: native event condition all=%u returned=%u final=%u\n",EDIT,values[0],current);break;
     }
     fflush(stdout);exit(0);
 }
