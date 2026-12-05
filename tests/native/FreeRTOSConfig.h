@@ -5,7 +5,9 @@
 #define configUSE_PREEMPTION 1
 #endif
 #define configUSE_IDLE_HOOK 0
+#ifndef configUSE_TICK_HOOK
 #define configUSE_TICK_HOOK 0
+#endif
 #ifndef configUSE_TIME_SLICING
 #define configUSE_TIME_SLICING 1
 #endif

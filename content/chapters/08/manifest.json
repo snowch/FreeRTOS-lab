@@ -1,0 +1,267 @@
+{
+  "chapter": 8,
+  "title": "Shared data and critical sections",
+  "provenance": "Original FreeRTOS Lab C model, actual C experiments, explanations, exercises and assessments. The actual-kernel lessons refer to FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c (vTaskSuspendAll, xTaskIncrementTick suspended tick processing and configured hook, xTaskResumeAll), https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/include/task.h and the selected RISC-V port at https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/0adc196d4bd52a2d91102b525b0aafc1e14a2386/portable/GCC/RISC-V (critical-region interrupt acceptance and nesting), and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c (copied contribution exchange). The standalone model links no kernel and explicitly sequences logical operations. Application checkpoints record actual values and outside-region observations; kernel switch-in hooks record actual selection. The fixed local diagnostic loop only exposes ordering in the selected default single-core RV32 browser configuration, not physical time, CPU demand, all ports, multicore ordering or C11 atomics. The separately built Pico 2 firmware uses its fixed board configuration; physical execution, USB delivery and timing remain unverified.",
+  "lessons": [
+    {
+      "id": "lost-update-interleaving",
+      "title": "Why can two increments lose one?",
+      "goal": "Follow two actors' updates to one total in a standalone C model. Change `UPDATE_MODE` from 0 to 1.",
+      "firstRun": "Build & run. Compare Intended increments, observed increase, and Final count before and after the edit.",
+      "minutes": 9,
+      "mode": "concept-model",
+      "profiles": [
+        "concept-model"
+      ],
+      "prerequisites": [
+        "kernel-list-selection",
+        "pointer-queue-ownership"
+      ],
+      "objectives": [
+        "Predict each local read and shared value in an explicitly interleaved read/modify/write schedule.",
+        "Explain how the same two intended increments can produce one observed increment, and why one successful schedule proves little.",
+        "Compare modeled indivisibility with private subtotals followed by aggregation, without claiming a real atomic instruction."
+      ],
+      "context": "Two workers each want to increase a counter by one. Even if an individual load or store is completed, an increment also computes the new value before storing it. Here the two actors' steps are called in an explicit order by one standalone C program: no FreeRTOS tasks, interrupts, host threads or concurrent C accesses are used. This isolates the logical problem before the actual kernel experiment.",
+      "definitions": [
+        {
+          "term": "Shared state",
+          "meaning": "A value that more than one actor can read or modify. The model's local[] entries are separate logical snapshots for A and B, not the locals of concurrently running tasks."
+        },
+        {
+          "term": "Read/modify/write (RMW)",
+          "meaning": "Read the old shared value, compute a new value, then store it. Other activity may occur between the read and store."
+        },
+        {
+          "term": "Interleaving",
+          "meaning": "A possible ordering of separate actors’ operations. The model selects the order explicitly rather than predicting a scheduler."
+        },
+        {
+          "term": "Lost update",
+          "meaning": "One modification overwrites a result computed from an old snapshot, so the final increase is smaller than the intended total."
+        },
+        {
+          "term": "Mutual exclusion",
+          "meaning": "A protocol that prevents competing actors from performing a vulnerable update together. Indivisibility in this model means treating the whole RMW as one logical step."
+        },
+        {
+          "term": "Actual atomic RMW",
+          "meaning": "A genuinely indivisible operation as supported by a particular target/compiler, with the required memory-ordering rules. The indivisible function here is only a model action; it does not use or qualify any C11 atomic operation."
+        }
+      ],
+      "source": "lost-update-interleaving.c",
+      "scenario": "ch8-lost-update-interleaving",
+      "events": "interleaving-model",
+      "taskLabels": {
+        "1": "A",
+        "2": "B",
+        "0": "Aggregator"
+      },
+      "prediction": "Begin with START_COUNT = 0 and UPDATE_MODE = 0. A reads, B reads, A stores, then B stores. What value does each read retain? What shared value will each store calculate? Predict the final count.",
+      "run": "Read read_count and store_increment. Each read records the actor's local snapshot; the store uses that snapshot rather than reading shared_count again. Build & run the complete model, then inspect Console. Each Step line shows the local value held after that operation and the resulting shared count. The logical operation index is C's explicit sequence, not elapsed time.",
+      "inspect": "Follow Steps 1–4. Locate when both locals hold 0, and the two stores of 1. Compare Intended increments with observed increase. In the optional observation panel, verify the actual model records agree with the Console; there are no kernel switches or physical time measurements.",
+      "edit": "Change only UPDATE_MODE from 0 to 1. Predict the final value. Build & run; compare the two indivisible model actions and Final count. They take place as whole logical actions in the explicit model sequence.",
+      "interpret": "The split schedule yields final 1, because B stores from its old snapshot of 0 and overwrites A's completed update. Mode 1 gives final 2, because each modeled increment uses the current value before the next logical action. This is not a real atomic primitive or evidence about specific hardware instructions. Mode 2 instead keeps two private subtotals, each 1, and explicitly aggregates them with START_COUNT: that is a different design, not two competing writes to one shared counter. A volatile qualifier may preserve required source accesses, but does not make an RMW atomic or supply a lock.",
+      "exercise": "Reset to starter. Change START_COUNT from 0 to 7. Predict final count in mode 0, then run. Next set UPDATE_MODE to 1 and compare how much larger the count becomes. Try mode 2 and inspect the separate aggregation step.",
+      "hint": "The store adds one to that actor's retained model snapshot in local[], not the current shared value. In private mode the shared count does not change until the aggregator acts.",
+      "assessment": {
+        "prompt": "Both actors intend one increment. Why does split interleaving give a smaller increase? Does volatile make the entire RMW indivisible? What are two different designs that could preserve the two intended contributions?",
+        "answer": "Both split reads can use the same old value, and both stores therefore write the same new value. Volatile does not supply exclusion or an atomic RMW. A qualified exclusion protocol (or a truly supported atomic RMW) can protect the shared update; each actor can also keep its own subtotal and use a separate aggregation protocol."
+      },
+      "transfer": "Reset to the starter and set UPDATE_MODE to 3. Predict the four steps and final count. This schedule reads and stores for A, then reads and stores for B. Run it and explain why a correct result in this particular ordering is not a general proof of concurrent safety."
+    },
+    {
+      "id": "protect-shared-update",
+      "title": "Protect a shared read/modify/write",
+      "goal": "See two tasks lose one counter increment. Change `PROTECT_UPDATE` from 0 to 1 to protect the full read, add and store.",
+      "firstRun": "Build & run. Compare Low and High's read/write values and Final count before and after protection.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "lost-update-interleaving",
+        "preemption-at-a-release"
+      ],
+      "objectives": [
+        "Use actual application checkpoints and kernel switch-in records to distinguish a lost update from two completed protected increments.",
+        "Explain how a bounded critical region prevents competing preemptive activity on this selected single-core profile.",
+        "Distinguish an observed correct unprotected result from a safety guarantee and choose short exclusion regions rather than slow work inside them."
+      ],
+      "context": "The low-priority task intends one increment. The high-priority task delays for one initial tick, then also increments. Low's local fixed-iteration work deliberately stretches the interval between its read and store so the emulated timer can make High eligible in the middle. The diagnostic loop is calibrated for the selected browser RV32 target, not a measured amount of physical work. When enabled, both increments are bracketed by balanced taskENTER_CRITICAL and taskEXIT_CRITICAL. The individual read and store use volatile shared state; no compound atomic operation is assumed.",
+      "definitions": [
+        {
+          "term": "Preemption",
+          "meaning": "The scheduler can select a higher-priority eligible task before a lower-priority task finishes its current computation."
+        },
+        {
+          "term": "Critical region",
+          "meaning": "A bounded piece of code protected against competing accesses by an exclusion mechanism. Here the selected single-core RISC-V port's enter/exit critical operations mask and restore machine interrupt acceptance with nesting state; participating task updates cannot interleave within that region."
+        },
+        {
+          "term": "Volatile",
+          "meaning": "A C qualifier used here to preserve the toy shared accesses and the bounded local loop. Volatile alone does not provide a lock, an atomic RMW, or a general cross-core ordering guarantee."
+        },
+        {
+          "term": "Application checkpoint",
+          "meaning": "A bounded record emitted by the running C code. These read/store markers record actual values immediately after each access, but the marker itself is not the memory instruction: a preemption may occur between an unprotected access and recording."
+        },
+        {
+          "term": "Outside-region tick",
+          "meaning": "A sample of xTaskGetTickCount before the region is entered or after its release returns. The program never polls or waits on ticks inside a protected region."
+        }
+      ],
+      "source": "protect-shared-update.c",
+      "scenario": "ch8-protect-shared-update",
+      "events": "shared-update",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Low",
+        "2": "High",
+        "3": "Reporter"
+      },
+      "prediction": "Keep START_COUNT = 0, PROTECT_UPDATE = 0, WORK_ITERATIONS = 3000 and RELEASE_TICKS = 1. Low begins at tick 0 and takes its shared snapshot before its stretched local loop. If High runs before Low stores, which old snapshot will each retain? Predict both writes and the final value.",
+      "run": "Build & run the complete actual FreeRTOS program. Read Low and High's before/after tick samples and read/write values, then Final count. The reporter waits for completion and seals the capture before printf. Follow update: the only work inside the protected region is finite local computation, state/log accesses and the bounded lab_event marker; no ordinary task API call, timer wait, allocation, console or peripheral I/O is performed there. The bounded diagnostic lab_event helper emits a memory-mapped record to the emulator; it is deliberately permitted here, unlike ordinary device I/O.",
+      "inspect": "Open optional Trace, timeline and metrics. Follow actual kernel switch-in hooks and the ordered read/store marker records. In the starter, High is selected at tick 1 before Low's store record, and both read 0 and write 1. The console confirms the lost update. Compare the order with the protected run after your edit; a tick sample outside a critical region is not a physical interrupt timestamp.",
+      "edit": "Change only PROTECT_UPDATE from 0 to 1. Predict whether High can read the counter before Low's protected store. Build & run and compare actual read/write values, the order of records, and Final count.",
+      "interpret": "The qualified unprotected browser starter records Low reading 0, High reading 0 and writing 1 at tick 1, then Low writing 1 from its stale snapshot. It observes only one increment. With protection enabled Low's store establishes count 1 before High's read, so High observes 1 and writes 2. Low's outside after sample can include time spent while High runs after release; do not infer handler latency or an exact interrupt arrival from those samples. The intentionally long local region lets this browser experiment show the ordering contrast and is not production advice. Real critical regions should be as short as practical, with no blocking calls, console output or ordinary peripheral I/O. Pico 2 uses its separately fixed board port/configuration and physical timing is unverified.",
+      "exercise": "Keep PROTECT_UPDATE = 1 and change START_COUNT from 0 to 7. Predict Low's and High's read/write values and final count. Run and check that both increments are preserved. For comparison reset protection to 0 while keeping START_COUNT = 7 and rerun.",
+      "hint": "A task computes the new value from its own retained local. The protection covers the whole read/modify/write, not just the store.",
+      "assessment": {
+        "prompt": "Why is masking only the store insufficient? Why shouldn't a protected task wait in a loop for xTaskGetTickCount to advance? What would a successful unprotected capture prove?",
+        "answer": "Masking only the store leaves a stale read/compute window before it. In this selected port the relevant interrupts can be held off while the critical region is active, so waiting for tick progress can hang. Use finite work and balanced short entry/release, with no blocking calls. A successful unprotected capture establishes only that this observed ordering happened not to lose an update, not that competing updates are safe."
+      },
+      "transfer": "Reset to the starter, then shorten WORK_ITERATIONS from 3000 to 10 with protection still 0. Predict what happens if Low finishes before High is eligible. Run and inspect the actual evidence: this short window may not show a lost update. Explain why shrinking the window does not turn the update into an atomic RMW."
+    },
+    {
+      "id": "scheduler-lock-vs-interrupts",
+      "title": "Suspend scheduling or mask interrupts?",
+      "goal": "Compare the tick hook (a callback during kernel timer activity) in two regions. Change `PROTECTION_MODE` from 0 to 1.",
+      "firstRun": "Build & run. The hook delta is the difference between the two inside samples. Compare it and when High runs.",
+      "minutes": 10,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "protect-shared-update"
+      ],
+      "objectives": [
+        "Compare actual tick-hook activity inside a scheduler-suspended region and inside a critical region.",
+        "Use task and application marker order to demonstrate that timer activity and selecting another task are distinct events.",
+        "Explain the limitations of hook samples, safety restrictions while holding a region, and deferred tick processing."
+      ],
+      "context": "This time Low performs no shared RMW; it simply executes the same finite local loop while High initially delays one tick. In mode 0 Low calls vTaskSuspendAll before the loop and xTaskResumeAll afterward. In mode 1 it uses taskENTER_CRITICAL and taskEXIT_CRITICAL. A configured application tick hook is the only writer of hook_calls; Low takes a naturally aligned unsigned sample just inside entry and another just before release. This single-load sampling is qualified on the selected single-core RV32 browser target; it is not a general atomic API, cross-core ordering technique or measure of all interrupts.",
+      "definitions": [
+        {
+          "term": "Scheduler suspension",
+          "meaning": "vTaskSuspendAll defers scheduling decisions and tick-driven readiness processing without itself disabling interrupt acceptance. xTaskResumeAll processes pending work and can select a higher-priority task before it returns."
+        },
+        {
+          "term": "Interrupt acceptance",
+          "meaning": "Whether the CPU can service a machine interrupt now. The selected RV32 port brackets a critical region by masking/restoring machine interrupt acceptance, preserving nesting state. Other ports may differ."
+        },
+        {
+          "term": "Tick hook",
+          "meaning": "The configured vApplicationTickHook callback when the kernel services modeled timer tick activity. The program increments one bounded counter here, without printf or blocking calls."
+        },
+        {
+          "term": "Pending tick processing",
+          "meaning": "In the pinned tasks.c xTaskIncrementTick suspended branch, pended ticks accumulate and the configured tick hook can execute while the scheduler is suspended. xTaskResumeAll later processes pendings. Hook activity, processed kernel ticks and a physical clock are not interchangeable."
+        },
+        {
+          "term": "Diagnostic window",
+          "meaning": "A deliberately stretched but finite loop that crosses timer opportunities in the qualified browser configuration. Its iteration count is not a wall-clock calibration or hardware execution-time claim."
+        }
+      ],
+      "source": "scheduler-lock-vs-interrupts.c",
+      "scenario": "ch8-scheduler-lock-vs-interrupts",
+      "events": "context-protection",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "Low",
+        "2": "High",
+        "3": "Reporter"
+      },
+      "prediction": "With PROTECTION_MODE = 0 and WORK_ITERATIONS = 3000, predict if the timer tick hook can increment hook_calls during the locked region, and whether High can be selected before the region is released. Now predict what changes with a critical region.",
+      "run": "Build & run mode 0. Read Low's outside before and outside after ticks; then the two tick-hook samples and the delta. The High checkpoint has its own actual tick. The inside raw markers carry hook counts rather than tick values; the code does not call timing APIs within either kind of region. The reporter checks both completions, seals the capture, and prints these genuine observations.",
+      "inspect": "Open optional Trace, timeline and metrics to compare High's actual checkpoint with Low's two inside sample markers and its outside-before/after markers. In mode 0 the hook delta is positive but High's checkpoint follows the inside markers; High may execute before xTaskResumeAll returns to Low. Compare the same order and hook delta after your edit. A sample precedes its record, so these observations are not a continuous trace of interrupt-mask values.",
+      "edit": "Change only PROTECTION_MODE from 0 to 1. Build & run. Predict and check the difference in inside hook delta, and whether High runs during the protected region. Compare the outside tick samples without treating them as physical time spent with interrupts masked.",
+      "interpret": "In the qualified browser starter the mode-0 hook delta is positive (4 in the default captured run), but High is not selected between Low's inside markers. The pinned tasks.c suspended branch records pending ticks and calls the configured hook; scheduling is deferred until resume. In the critical mode the inside delta is 0 on this actual RV32 port; High runs only after release, and pending timer activity can be serviced then. A zero delta alone does not prove that a timer boundary occurred: a short unmasked interval can have zero hook calls too. The bounds and actual records matter. xTaskResumeAll's return is not a count of deferred switches. Neither lock is a substitute for short bounded work and correct context-specific APIs; no blocking calls, console output, ordinary peripheral I/O, allocation or waiting for ticks in either region. The bounded lab_event helper is a diagnostic memory-mapped record, not ordinary peripheral I/O. This browser timer behavior does not qualify physical board interrupt timing.",
+      "exercise": "Reset to starter (mode 0); change WORK_ITERATIONS from 3000 to 6000. Predict the direction of change in the inside hook delta, but do not predict a physical duration. Build & run and compare the actual counts. Then set PROTECTION_MODE to 1 with the same loop and compare.",
+      "hint": "Look at Low's inside sample delta separately from High's actual checkpoint. The scheduler can defer selection even when timer-hook activity is recorded.",
+      "assessment": {
+        "prompt": "A task needs to wait for a value from another task. Is scheduler suspension or interrupt masking a safe way to hold a region while waiting? Does a zero hook delta prove that no interrupt arrived? How do the selected port's two mechanisms differ?",
+        "answer": "No. Both regions are for bounded nonblocking work with balanced release; waiting on another task/ticks can prevent progress. Zero observed calls can also mean that the interval was too short to encounter timer service. Scheduler suspension defers scheduler decisions while timer activity can still occur, whereas the selected critical-region implementation masks interrupt acceptance. Sampled tick-hook activity is not a physical interrupt arrival or latency measurement."
+      },
+      "transfer": "Reset to starter, then set PROTECTION_MODE to 2 (neither mechanism). Predict and run: with the default long work High can be selected between Low's inside records. Now try WORK_ITERATIONS = 10 with mode 2 and inspect the delta. Explain why zero hook activity during a shorter unmasked interval does not prove interrupts are masked."
+    },
+    {
+      "id": "single-owner-shared-total",
+      "title": "Give one task ownership of the total",
+      "goal": "Send copied contributions to one task that owns the total. Change `B_INCREMENT` from 3 to 5.",
+      "firstRun": "Build & run. Compare A and B's private subtotals with Owner total and the receipt sequence.",
+      "minutes": 9,
+      "mode": "freertos-browser",
+      "profiles": [
+        "freertos-browser"
+      ],
+      "prerequisites": [
+        "lost-update-interleaving",
+        "pointer-queue-ownership",
+        "protect-shared-update"
+      ],
+      "objectives": [
+        "Explain why only one task modifies the running total, and distinguish copied message data from a shared mutable counter.",
+        "Validate every received contribution, the owner’s cumulative total, and the completed queue protocol from actual results.",
+        "Compare private subtotals with queue-based ownership and bounded critical protection; select a suitable design for an application."
+      ],
+      "context": "Two producers each make three contributions. A's amount is 2 and B's is 3. They send the complete Contribution value (source ID, ordinal and amount) through a queue of depth two with a finite wait; each maintains only its own private subtotal after successful sends. The higher-priority Owner task receives the expected number with a finite timeout and alone updates its own local total. It checks source IDs, amounts and unique ordinals. The reporter observes results only after all tasks have completed and parked; it checks the actual conservation invariant. A protocol failure produces an assertion, not a fabricated accounted total.",
+      "definitions": [
+        {
+          "term": "Single owner",
+          "meaning": "Exactly one participating task is responsible for changing a particular mutable value. Other tasks request changes by messages, rather than updating the shared value directly."
+        },
+        {
+          "term": "Contribution",
+          "meaning": "A copied queue value with source, ordinal within that source, and increment amount. The owner validates it before applying the increment."
+        },
+        {
+          "term": "Private subtotal",
+          "meaning": "A local sum maintained independently by each producer. It is not a shared counter and is recorded only after completed sends."
+        },
+        {
+          "term": "Conservation check",
+          "meaning": "A verification that the owner received every expected distinct contribution, the queue is empty, and the owner's recorded total equals the sum of both completed subtotals."
+        },
+        {
+          "term": "Bounded protocol",
+          "meaning": "A sender has a finite wait for space and the owner has a finite wait for an item. If a required operation fails, the protocol reports failure instead of silently treating the item as delivered."
+        }
+      ],
+      "source": "single-owner-shared-total.c",
+      "scenario": "ch8-single-owner-shared-total",
+      "events": "single-owner",
+      "taskLabels": {
+        "0": "Idle",
+        "1": "A",
+        "2": "B",
+        "3": "Owner",
+        "4": "Reporter"
+      },
+      "prediction": "With A_COUNT = B_COUNT = 3, A_INCREMENT = 2 and B_INCREMENT = 3, predict each private subtotal, the number of received contributions, and the final owner total. The owner blocks when there is no item; producers do not modify its running total.",
+      "run": "Build & run and read each A/B sent line, each private subtotal, then the Owner receipt lines. The receipt order records actual successful receives and their cumulative effect. The printed send reports are grouped by producer, not global chronology. The source uses checked xQueueSend/xQueueReceive operations and treats any missing/duplicate contribution as a failed protocol rather than a successful total.",
+      "inspect": "Look at Owner receipt 1 and the last receipt. Compare each requested amount and running total, then Received and final queue count. Open optional Trace, timeline and metrics to compare the actual send-attempt/return and receipt records. A higher-priority owner can receive before a waking producer records its own send return; use capture order rather than assuming the sender returns first. This is message exchange through the actual FreeRTOS queue, not a claim that its implementation is lock-free.",
+      "edit": "Change only B_INCREMENT from 3 to 5. Predict A's private subtotal, B's subtotal and the new Owner total; the number of distinct contributions does not change. Build & run and inspect the actual results.",
+      "interpret": "The starter delivers six unique contributions. The observed order is A1, B1, A2, A3, B2, B3 in the qualified browser case. A's subtotal is 6 and B's 9; only Owner updates its own total and reaches 15. The edited B subtotal is 15, so Owner reaches 21. The checks depend on completed operations and value identities, not a fixed expected dispatch order. Private local totals need an explicit collection/aggregation protocol; a protected shared RMW instead coordinates competing accesses to a common value and may delay interrupt service. A single-owner message protocol avoids those competing total writes but requires capacity/wait/ownership design and accounting for failures. It does not make queues unbounded or guarantee fairness. The optional Pico 2 build is independently fixed; hardware schedule and timings are unverified.",
+      "exercise": "Keep B_INCREMENT = 5 and change A_INCREMENT from 2 to 4. Predict the two private subtotals and Owner total. Build & run and verify every receipt is still counted exactly once.",
+      "hint": "Multiply each producer's count by its increment, but also check the actual completed receipt count and owner total. Only a successful receive supplies an item.",
+      "assessment": {
+        "prompt": "A slow printing task and several workers need to contribute to one count. Why is a volatile shared count insufficient? What are trade-offs between a short protected update and messages to one owner? What must happen if a send or receive times out?",
+        "answer": "Volatile is not a serialized RMW. A short protected update can be suitable for tiny common state but must avoid blocking or slow I/O while protection is held. One owner can manage the total using copied messages and other tasks' private totals, but queue storage is bounded and wait failures must be handled. A failed operation cannot be silently counted as a delivered contribution; this example asserts a protocol failure when delivery is required."
+      },
+      "transfer": "Reset to starter. Change A_COUNT from 3 to 2, leaving B_COUNT = 3. Predict five distinct receipts, A subtotal 4 and the expected final total. Build & run and check the actual receipt IDs, final queue sample and total 13. Explain how the owner's expected number adapts to producer counts, and when a single-owner design is preferable to holding protection across slow work."
+    }
+  ]
+}

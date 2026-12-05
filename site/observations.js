@@ -16,7 +16,7 @@
   const STATE_NAMES = ['Running', 'Ready', 'Blocked', 'Suspended', 'Deleted', 'Invalid'];
   const REQUEST_NAMES = {1: 'Suspend request', 2: 'Resume request', 3: 'Self-delete request'};
   const REQUEST_KEYS = {1: 'suspend-request', 2: 'resume-request', 3: 'self-delete-request'};
-  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 99, 100]);
+  const MODEL_KINDS = new Set([50, 51, 52, 53, 54, 55, 73, 79, 80, 81, 90, 91, 92, 93, 99, 100]);
   const ADDRESS_KINDS = new Set([1, 40, 41, 42, 61, 62]);
 
   function tagName(item, tag) {
@@ -98,6 +98,18 @@
 
   const CONTEXT_PHASES = {75:'Outer local before nested call', 76:'Nested local before delay', 77:'Nested local after delay', 78:'Outer return result'};
   const QUEUE_OPERATIONS = {1:'Send', 2:'Receive', 3:'Peek'};
+  const SYNC_OPERATIONS = {1:'Give', 2:'Take'};
+  const INTERLEAVING_OPERATIONS = {1:'Read',2:'Store',3:'Indivisible modeled update',4:'Private increment',5:'Aggregate'};
+  const PROTECTION_MODES = {0:'Scheduler suspended',1:'Critical region',2:'Neither'};
+  function modelOperation(item, id) {
+    const actor = Math.floor(id/10), operation = id%10;
+    return {actor,operation,label:(actor===0?'Aggregator':tagName(item,actor))+' · '+(INTERLEAVING_OPERATIONS[operation]||'Unknown')};
+  }
+  function regionPhase(kind, phase, protection) {
+    if (kind===91) return ({1:'Before region',2:'After region returned',3:'High checkpoint'})[phase]||'Unknown phase '+phase;
+    return (protection ? {1:'Hook count just inside entry',2:'Hook count before exit'} : {1:'Recorded shared read',2:'Recorded stored value'})[phase]||'Unknown phase '+phase;
+  }
+  function singleOwnerName(item,id) { return tagName(item,Math.floor(id/10))+' item '+id%10; }
   function queueName(id) { return ({0:'Reading queue',1:'Free queue',2:'Ready queue'})[id] || 'Queue ' + id; }
   function decodeQueueCall(code) {
     return {queue:Math.floor(code / 1000), operation:Math.floor((code % 1000) / 100), wait:code % 100};
@@ -116,7 +128,7 @@
   function formatEvent(row, trace, index, item) {
     const [kind, id, a, b] = row;
     const model = item.mode === 'concept-model';
-    const time = item.events === 'ready-model' ? 'Decision ' : model ? 'Slot ' : 'Tick ';
+    const time = item.events === 'ready-model' ? 'Decision ' : item.events === 'interleaving-model' ? 'Operation ' : model ? 'Slot ' : 'Tick ';
     const units = model ? 'slots' : 'ticks';
     const waiting = item.comparisonKind === 'waiting';
     const life = trace.contexts[index];
@@ -141,6 +153,35 @@
       if (kind === 87) return ['Queue capacity (application record)', time + a, queueName(id) + ' · ' + b + ' items'];
       if (kind === 88) return ['Observer queue occupancy sample', time + a, queueName(id) + ' · ' + b + ' items'];
       if (kind === 89) return ['Application retained payload sample', 'Not logged', op + ' · sequence ' + a + ' · value ' + b];
+    }
+    if (item.events === 'interleaving-model') {
+      if (kind===93) return ['Model setup','Not a time sample','Initial shared value '+a+' · mode '+b];
+      if (kind===91 || kind===92) return [kind===91?'Model shared value after operation':'Model local value after operation',time+a,modelOperation(item,id).label+' · '+b];
+    }
+    if (item.events === 'shared-update' || item.events==='context-protection') {
+      const protection=item.events==='context-protection';
+      if (kind===93) return ['Application setup','Not logged',protection?'Local iterations '+a+' · '+(PROTECTION_MODES[b]||'Unknown mode'):'Initial counter '+a+' · '+(b===1?'Protected':b===0?'Unprotected':'Unknown mode')];
+      if (kind===94) return ['Application setup','Not logged',protection?'High release delay '+a+' ticks · capture target '+b+' ticks':'Local iterations '+a+' · High release delay '+b+' ticks'];
+      if (kind===91) return ['Application outside-region checkpoint',time+a,tagName(item,id)+' · '+regionPhase(kind,b,protection)];
+      if (kind===92) return ['Application within-region record','Not logged',tagName(item,id)+' · '+regionPhase(kind,a,protection)+': '+b];
+    }
+    if (item.events === 'single-owner') {
+      if (kind===110) return ['Producer setup','Not logged',tagName(item,id)+' · items '+a+' · contribution '+b];
+      if (kind===91) return ['Send call checkpoint',time+a,singleOwnerName(item,id)+' · amount '+b];
+      if (kind===92) return ['Send return checkpoint',time+a,singleOwnerName(item,id)+' · '+(b===1?'Success':b===0?'Failure':'Unknown')];
+      if (kind===93) return ['Successful owner receive',time+a,singleOwnerName(item,id)+' · amount '+b];
+      if (kind===94) return ['Owner cumulative total',time+a,singleOwnerName(item,id)+' · total '+b];
+      if (kind===96) return ['Producer private subtotal','Not logged',tagName(item,id)+' · completed items '+a+' · subtotal '+b];
+      if (kind===97) return ['Observer queue count sample',time+a,b+' items'];
+    }
+    if (item.events === 'synchronization') {
+      const op=operationName(item,id);
+      if (kind===82) { const call=decodeQueueCall(b); return ['Synchronization API call',time+a,op+' · '+(SYNC_OPERATIONS[call.operation]||'Unknown API')+' · requested wait '+call.wait+' ticks']; }
+      if (kind===83) return ['Synchronization API return',time+a,op+' · '+(b===1?'Success':b===0?'Failure':'Unknown return '+b)];
+      if (kind===85) return ['Count sample after API return',time+a,op+' · '+b];
+      if (kind===87) return ['Synchronization capacity (application record)',time+a,'Capacity '+b];
+      if (kind===88) return ['Observer count sample',time+a,'Count '+b];
+      if (kind===95) return ['Application record sample','Not logged',(id===0?'Final observer sample':op+' · recorded under ownership')+' · count '+a+' · checksum '+b];
     }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
@@ -967,6 +1008,299 @@
     container.append(section);
   }
 
+  // Chapter 8–9 event conventions. Completion validity concerns the actual
+  // recorded observation protocol, not whether a learner's prediction was
+  // correct or whether an arbitrary program is generally safe.
+  function observedRows(rows, kinds) {
+    return rows.map((row,index)=>({row,index})).filter(entry=>kinds.includes(entry.row[0]));
+  }
+  function observeOne(entries, kind, id) {
+    const matches=entries.filter(e=>e.row[0]===kind&&(id===undefined||e.row[1]===id));
+    return matches.length===1?matches[0]:null;
+  }
+  function summarySection(container,id,title,hint,horizon,valid,stats={}) {
+    const section=el('section','','observation-section');
+    section.id=id; datasetValues(section,{horizon,successfulCapture:Boolean(valid),...stats});
+    section.append(el('h3',title),el('p',hint,'hint'));
+    if (!valid) section.append(el('p','Capture incomplete or inconsistent with the application event convention. Derived summaries are withheld; recorded fields remain visible.','result-note error'));
+    container.append(section);
+    return section;
+  }
+  function metrics(section,values) {
+    const list=el('dl','','metrics');
+    for (const [label,value] of values) metric(list,label,value);
+    section.append(list);
+  }
+  function knownTag(item,trace,tag) {
+    return Object.hasOwn(item.taskLabels||{},String(tag)) && trace.lifetimes.some(life=>life.tag===tag&&life.known&&!life.invalid);
+  }
+  function renderInterleaving(container,rows,data,item,skipped) {
+    const horizon=captureHorizon(rows,data,skipped), marker=rows.at(-1);
+    const entries=observedRows(rows,[91,92,93]);
+    const setup=observeOne(entries,93,0);
+    const operations=entries.filter(e=>e.row[0]!==93);
+    const groups=new Map();
+    for (const entry of operations) {
+      const n=entry.row[2], group=groups.get(n)||[];
+      group.push(entry);groups.set(n,group);
+    }
+    // Verify each recorded model operation and its paired values. Rules here
+    // only validate consistency of the original C model's declared mode.
+    // The display always uses guest-supplied values, never generates them.
+    const modes=[[11,21,12,22],[13,23],[14,24,5],[11,12,21,22]];
+    let valid=horizon!==null&&setup&&entries.filter(e=>e.row[0]===93).length===1&&
+      setup.row[2]<=1000&&Object.hasOwn(modes,setup.row[3])&&marker[1]===groups.size&&marker[3]===groups.size;
+    let shared=setup?.row[2], local=[0,0,0], previous=setup?.index??-1;
+    if (valid) {
+      const sequence=modes[setup.row[3]];
+      valid=sequence.length===groups.size&&[...groups].every(([n,group],i)=>{
+        const [post,held]=group;
+        if (n!==i+1||group.length!==2||post.row[0]!==91||held.row[0]!==92||post.row[1]!==held.row[1]||
+            post.row[1]!==sequence[i]||post.index<=previous||held.index!==post.index+1) return false;
+        const {actor,operation}=modelOperation(item,post.row[1]);
+        let next=shared, snapshot=local[actor];
+        if (operation===1) snapshot=shared;
+        if (operation===2) next=(snapshot+1)>>>0;
+        if (operation===3) snapshot=next=(shared+1)>>>0;
+        if (operation===4) snapshot=(snapshot+1)>>>0;
+        if (operation===5) { snapshot=(local[1]+local[2])>>>0;next=(shared+snapshot)>>>0; }
+        if (post.row[3]!==next||held.row[3]!==snapshot) return false;
+        local[actor]=snapshot;shared=next;previous=held.index;
+        return true;
+      })&&marker[2]===shared;
+    }
+    const section=summarySection(container,'interleaving-summary','Recorded model operations','This is a standalone C model. Operation indices are logical actions, not ticks; an indivisible modeled update is not a compiler or hardware atomic instruction.',horizon,valid,
+      {operationCount:groups.size,finalCount:valid?shared:null});
+    if (valid) metrics(section,[['Initial shared value',setup.row[2]],['Final recorded shared value',shared],['Recorded logical operations',groups.size]]);
+    const table=makeTable('interleaving-table','Explicit model records in operation order.',['Operation','Actor / action','Local value after','Shared value after'],'Scrollable model operation records');
+    for (const [n,group] of groups) {
+      const post=group.find(e=>e.row[0]===91),held=group.find(e=>e.row[0]===92),id=post?.row[1]??held?.row[1];
+      appendRow(table.body,[n,modelOperation(item,id).label,held?.row[3],post?.row[3]],{operationIndex:n,operationId:id,local:held?.row[3],shared:post?.row[3]});
+    }
+    section.append(table.wrap);
+  }
+
+  function renderSharedUpdate(container,rows,data,item,trace,skipped) {
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1);
+    const entries=observedRows(rows,[91,92,93,94]);
+    const setup=observeOne(entries,93,0),work=observeOne(entries,94,0);
+    const observed=entries.filter(e=>e.row[0]===91||e.row[0]===92);
+    let valid=horizon!==null&&!trace.inconsistent&&setup&&work&&entries.length===10&&
+      setup.row[2]<=1000&&[0,1].includes(setup.row[3])&&work.row[2]>=10&&work.row[2]<=6000&&work.row[3]>=1&&work.row[3]<=4&&
+      setup.index<work.index&&work.index<(observed[0]?.index??-1)&&
+      marker[1]===2&&[1,2].every(tag=>{
+        const group=observed.filter(e=>e.row[1]===tag);
+        return knownTag(item,trace,tag)&&group.length===4&&group[0].row[0]===91&&group[0].row[3]===1&&
+          group[1].row[0]===92&&group[1].row[2]===1&&group[2].row[0]===92&&group[2].row[2]===2&&
+          group[3].row[0]===91&&group[3].row[3]===2&&group[0].row[2]<=group[3].row[2]&&group[3].row[2]<=horizon&&
+          group[2].row[3]===((group[1].row[3]+1)>>>0)&&
+          (setup.row[3]===0||(!observed.some(e=>e.row[1]!==tag&&e.index>group[1].index&&e.index<group[2].index&&e.row[0]===92)&&
+            !rows.some((row,index)=>row[0]===1&&index>group[1].index&&index<group[2].index&&trace.contexts[index]?.tag!==tag)));
+      });
+    let final=marker?.[2];
+    if (valid) {
+      const accesses=observed.filter(e=>e.row[0]===92);
+      if (setup.row[3]===1) {
+        // In this balanced protected source protocol accesses and markers
+        // are both within the region, excluding another participating task.
+        let count=setup.row[2];
+        for (const {row} of accesses) {
+          if (row[2]===1&&row[3]!==count) {valid=false;break;}
+          if (row[2]===2) count=row[3];
+        }
+        if (final!==count||final!==setup.row[2]+2) valid=false;
+      } else {
+        // An unprotected task can be preempted between its memory access
+        // and the following diagnostic marker. Don't reconstruct shared
+        // state from marker order. With two bounded increments, a read
+        // observes the initial value or the other task's first increment;
+        // after both finish, one of their recorded stores is the final value.
+        const reads=accesses.filter(e=>e.row[2]===1).map(e=>e.row[3]);
+        const initial=setup.row[2];
+        // At least one task reads the original counter before either store.
+        // If both read it, both stores are initial+1. Otherwise the task
+        // observing initial+1 necessarily writes last, irrespective of
+        // when its post-store event is recorded.
+        if (!reads.includes(initial)||reads.some(value=>![initial,initial+1].includes(value))||
+            !accesses.some(e=>e.row[2]===2&&e.row[3]===final)||
+            final!==initial+(reads.every(value=>value===initial)?1:2)) valid=false;
+      }
+    }
+    const section=summarySection(container,'shared-update-summary','Observed shared-counter actions','Read and store checkpoints follow capture order; no tick is sampled inside the region. In unprotected code preemption can occur between a memory access and its diagnostic marker, so marker order is not an exact memory-access timeline. Outside-region ticks and actual switch-in hooks are separate evidence. A completed unprotected run without loss is not a guarantee of exclusion.',horizon,valid,{finalCount:valid?final:null});
+    if (valid) metrics(section,[['Initial counter',setup.row[2]],['Recorded stores',observed.filter(e=>e.row[0]===92&&e.row[2]===2).length],['Final observed counter',final]]);
+    const table=makeTable('shared-update-table','Actual app records in capture order (untimed inner phases).',['Record','Task','Action','Outside-region tick','Value'],'Scrollable shared-update observations');
+    for (const {row,index} of observed) appendRow(table.body,[index+1,tagName(item,row[1]),regionPhase(row[0],row[0]===91?row[3]:row[2],false),row[0]===91?row[2]:null,row[0]===92?row[3]:null],{sequence:index+1,taskTag:row[1],kind:row[0],phase:row[0]===91?row[3]:row[2],tick:row[0]===91?row[2]:null,value:row[0]===92?row[3]:null});
+    section.append(table.wrap);
+  }
+
+  function renderProtection(container,rows,data,item,trace,skipped) {
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1);
+    const entries=observedRows(rows,[91,92,93,94]);
+    const setup=observeOne(entries,93,0),params=observeOne(entries,94,0);
+    const observed=entries.filter(e=>[91,92].includes(e.row[0]));
+    const low=observed.filter(e=>e.row[1]===1), highs=observed.filter(e=>e.row[1]===2);
+    const [before,entered,finished,returned]=low, high=highs[0];
+    const mode=setup?.row[3];
+    let valid=horizon!==null&&!trace.inconsistent&&setup&&params&&entries.length===7&&marker[1]===2&&
+      Object.hasOwn(PROTECTION_MODES,mode)&&setup.row[2]>=10&&setup.row[2]<=6000&&params.row[2]>=1&&params.row[2]<=4&&params.row[3]===20&&horizon>=params.row[3]&&
+      [1,2].every(tag=>knownTag(item,trace,tag))&&low.length===4&&highs.length===1&&
+      before.row[0]===91&&before.row[3]===1&&entered.row[0]===92&&entered.row[2]===1&&finished.row[0]===92&&finished.row[2]===2&&returned.row[0]===91&&returned.row[3]===2&&
+      high.row[0]===91&&high.row[3]===3&&setup.index<params.index&&params.index<observed[0].index&&
+      before.row[2]<=returned.row[2]&&returned.row[2]<=horizon&&high.row[2]<=horizon&&entered.row[3]<=finished.row[3]&&finished.row[3]<10000;
+    const delta=valid?finished.row[3]-entered.row[3]:null;
+    if (valid&&(delta!==marker[2]||(mode===1&&delta!==0)||(mode!==2&&(
+      high.index>entered.index&&high.index<finished.index||
+      rows.some((row,index)=>row[0]===1&&index>entered.index&&index<finished.index&&trace.contexts[index]?.tag!==1))))) valid=false;
+    const section=summarySection(container,'protection-summary','Observed protection-region checkpoints','Hook-count values are sampled inside the region without reading kernel ticks there. A zero delta alone does not prove a timer opportunity occurred. A reschedule may happen before the suspend/critical API returns; no exact mask duration or physical latency is inferred.',horizon,valid,{mode,hookDelta:valid?delta:null});
+    if (valid) {
+      metrics(section,[['Region choice',PROTECTION_MODES[mode]],['Hook count just inside entry',entered.row[3]],['Hook count before exit',finished.row[3]],['Observed hook-count change',delta]]);
+      if (delta===0) section.append(el('p','No tick-hook call was observed between the two samples. Compare with the same workload in the other mode; this run alone does not establish a timer boundary.','hint'));
+    }
+    const table=makeTable('protection-table','Actual sampled checkpoints in capture order.',['Record','Task','Action','Outside-region tick','Hook count'],'Scrollable protection-region records');
+    for(const {row,index} of observed) appendRow(table.body,[index+1,tagName(item,row[1]),regionPhase(row[0],row[0]===91?row[3]:row[2],true),row[0]===91?row[2]:null,row[0]===92?row[3]:null],{sequence:index+1,taskTag:row[1],kind:row[0],phase:row[0]===91?row[3]:row[2],tick:row[0]===91?row[2]:null,hookCount:row[0]===92?row[3]:null});
+    section.append(table.wrap);
+  }
+
+  function renderSingleOwner(container,rows,data,item,trace,skipped) {
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1);
+    const entries=observedRows(rows,[91,92,93,94,96,97,110]), setup=entries.filter(e=>e.row[0]===110),subtotals=entries.filter(e=>e.row[0]===96),samples=entries.filter(e=>e.row[0]===97);
+    const groups=new Map();
+    for (const entry of entries.filter(e=>[91,92,93,94].includes(e.row[0]))) {
+      const group=groups.get(entry.row[1])||[];group.push(entry);groups.set(entry.row[1],group);
+    }
+    const items=[...groups].map(([id,group])=>({id,group,call:observeOne(group,91),returned:observeOne(group,92),received:observeOne(group,93),total:observeOne(group,94)}));
+    let valid=horizon!==null&&!trace.inconsistent&&setup.length===2&&subtotals.length===2&&samples.length===2&&
+      [1,2].every(tag=>knownTag(item,trace,tag)&&observeOne(setup,110,tag)&&observeOne(subtotals,96,tag))&&
+      knownTag(item,trace,3)&&marker[1]===items.length&&items.length>0&&items.every(({id,group,call,returned,received,total})=>
+        [1,2].includes(Math.floor(id/10))&&id%10>0&&group.length===4&&call&&returned&&received&&total&&
+        call.index<returned.index&&call.index<received.index&&received.index<total.index&&
+        call.row[2]<=returned.row[2]&&call.row[2]<=received.row[2]&&returned.row[2]<=horizon&&received.row[2]<=horizon&&
+        returned.row[3]===1&&call.row[3]===received.row[3]&&received.row[2]===total.row[2]);
+    let final=0;
+    if (valid) {
+      for (const tag of [1,2]) {
+        const plan=observeOne(setup,110,tag),actual=observeOne(subtotals,96,tag),group=items.filter(op=>Math.floor(op.id/10)===tag).sort((a,b)=>a.call.index-b.call.index);
+        if (!group.length||plan.row[2]<1||plan.row[2]>3||plan.row[3]<1||plan.row[3]>100||plan.row[2]!==group.length||actual.row[2]!==group.length||plan.index>=group[0].call.index||
+            actual.index<=group.at(-1).returned.index||!group.every((op,i)=>op.id%10===i+1&&op.call.row[3]===plan.row[3]&&
+              (!i||group[i-1].returned.index<op.call.index&&group[i-1].received.index<op.received.index))||
+            actual.row[3]!==group.reduce((sum,op)=>(sum+op.received.row[3])>>>0,0)) valid=false;
+      }
+      if (!samples.every(e=>e.row[1]===0&&e.row[2]<=horizon&&e.row[3]===0)||samples[1].row[2]!==horizon||
+          samples[0].index>=Math.min(...items.map(op=>op.call.index))||samples[1].index<=Math.max(...items.map(op=>Math.max(op.returned.index,op.total.index)),...subtotals.map(e=>e.index))) valid=false;
+      let previousTotal=-1;
+      for (const op of items.slice().sort((a,b)=>a.received.index-b.received.index)) {
+        final=(final+op.received.row[3])>>>0;
+        if (op.total.row[3]!==final||previousTotal>=op.received.index) valid=false;
+        previousTotal=op.total.index;
+      }
+      if (final!==marker[2]) valid=false;
+    }
+    const section=summarySection(container,'single-owner-summary','Observed contribution messages','Producers send by-value contributions and record private subtotals. One owner records actual received amounts and cumulative values. A higher-priority receiver can return before the sender returns; no internal queue timeline is reconstructed.',horizon,valid,{receivedCount:valid?items.length:null,total:valid?final:null});
+    if (valid) metrics(section,[...subtotals.map(e=>[tagName(item,e.row[1])+' private subtotal',e.row[3]]),['Received items',items.length],['Owner final recorded total',final]]);
+    const table=makeTable('single-owner-table','Observed messages and matching checkpoints, ordered by receive record when present.',['Contribution','Send call tick','Send return tick','Send result','Owner receive tick','Received amount','Owner total'],'Scrollable contribution records');
+    for (const op of items.slice().sort((a,b)=>(a.received?.index??a.call?.index??0)-(b.received?.index??b.call?.index??0))) appendRow(table.body,[singleOwnerName(item,op.id),op.call?.row[2],op.returned?.row[2],op.returned?.row[3]===1?'Success':op.returned?.row[3]===0?'Failure':'Not recorded',op.received?.row[2],op.received?.row[3],op.total?.row[3]],{itemId:op.id,callTick:op.call?.row[2],returnTick:op.returned?.row[2],receiveTick:op.received?.row[2],amount:op.received?.row[3],total:op.total?.row[3]});
+    section.append(table.wrap);
+  }
+
+  function synchronizationObservations(rows,data,item,trace,skipped) {
+    const horizon=sealedHorizon(rows,data,skipped,true),marker=rows.at(-1);
+    const entries=observedRows(rows,[82,83,85,87,88,95]);
+    const capacity=observeOne(entries,87,0),samples=entries.filter(e=>e.row[0]===88),recordSamples=entries.filter(e=>e.row[0]===95);
+    const stateSamples=observedRows(rows,[61]);
+    const groups=new Map();
+    for (const entry of entries.filter(e=>[82,83,85].includes(e.row[0]))) {
+      const group=groups.get(entry.row[1])||[];group.push(entry);groups.set(entry.row[1],group);
+    }
+    const ops=[...groups].map(([id,group])=>({id,tag:Math.floor(id/100),ordinal:id%100,group,call:observeOne(group,82),returned:observeOne(group,83),sample:observeOne(group,85)}));
+    ops.sort((a,b)=>(a.call?.index??Number.MAX_SAFE_INTEGER)-(b.call?.index??Number.MAX_SAFE_INTEGER));
+    for (const op of ops) if(op.call)Object.assign(op,decodeQueueCall(op.call.row[3]));
+    const binary=item.scenario.endsWith('-binary-semaphore-signal'),mutex=item.scenario.endsWith('-mutex-ownership-and-timeout');
+    const maximum=capacity?.row[3],first=samples[0],last=samples.at(-1);
+    let valid=horizon!==null&&!trace.inconsistent&&capacity&&entries.filter(e=>e.row[0]===87).length===1&&maximum>0&&
+      ((binary||mutex)?maximum===1:maximum>=2&&maximum<=3)&&capacity.row[2]<=horizon&&horizon-capacity.row[2]>=10&&samples.length>=2&&
+      samples.every(e=>e.row[1]===0&&e.row[2]<=horizon&&e.row[3]<=maximum&&e.index>capacity.index)&&
+      ops.length===marker[1]&&ops.length>0&&ops.every(op=>{
+        const {group,call,returned,sample}=op;
+        return group.length===3&&call&&returned&&sample&&op.queue===0&&Object.hasOwn(SYNC_OPERATIONS,op.operation)&&
+          knownTag(item,trace,op.tag)&&op.ordinal>0&&(op.operation!==1||op.wait===0)&&
+          call.index<returned.index&&returned.index<sample.index&&call.row[2]<=returned.row[2]&&returned.row[2]<=sample.row[2]&&sample.row[2]<=horizon&&
+          [0,1].includes(returned.row[3])&&sample.row[3]<=maximum&&first.index<call.index&&last.index>sample.index;
+      })&&stateSamples.every(({row,index})=>trace.contexts[index]?.known&&!trace.contexts[index]?.invalid&&row[2]<=horizon&&STATE_NAMES[row[3]]);
+    const successful=ops.filter(op=>op.returned?.row[3]===1),gives=successful.filter(op=>op.operation===1),takes=successful.filter(op=>op.operation===2);
+    if (valid&&(successful.length!==marker[2]||first.row[3]!== (binary?0:maximum)||last.row[2]!==horizon||last.row[3]!==first.row[3]+gives.length-takes.length)) valid=false;
+    if (valid) {
+      // Actual observer snapshots of the waiting worker, paired with
+      // independently sampled counts at the same recorded tick.
+      const middle=samples.slice(1,-1),tag=binary?1:mutex?2:3;
+      const expected=binary?3:mutex?1:2;
+      if (middle.length!==expected||stateSamples.length!==expected||!middle.every((sample,i)=>
+          stateSamples.some(state=>state.index>samples[i].index&&state.index<sample.index&&
+            state.row[2]===sample.row[2]&&trace.contexts[state.index]?.tag===tag))) valid=false;
+    }
+    const tags=[...new Set(ops.map(op=>op.tag))];
+    if (valid) {
+      const participants=mutex||binary?[1,2]:[1,2,3];
+      if(tags.length!==participants.length||!participants.every(tag=>tags.includes(tag)))valid=false;
+      if(binary&&(ops.length!==6||ops.filter(op=>op.tag===1&&op.operation===2).length!==3||
+          ops.filter(op=>op.tag===2&&op.operation===1).length!==3||
+          !ops.every(op=>op.tag!==1||(op.ordinal===1?op.wait===4:op.ordinal===2?op.wait===0:op.wait>=1&&op.wait<=2))))valid=false;
+    }
+    if (valid) for(const tag of tags) {
+      const group=ops.filter(op=>op.tag===tag);
+      if(!group.every((op,i)=>op.ordinal===i+1&&(!i||group[i-1].sample.index<op.call.index)))valid=false;
+      // A binary signal may be given by another task. In these specific
+      // permit/mutex protocols only successful takers later give once.
+      if (!binary&&(group[0].operation!==2||group.length!==(group[0].returned.row[3]===1?2:1)||
+          (group.length===2&&(group[1].operation!==1||group[1].returned.row[3]!==1)))) valid=false;
+    }
+    if (valid&&!binary&&(last.row[3]!==maximum||!ops.every(op=>op.operation!==2||
+        (mutex&&op.tag===1?op.wait===0&&op.returned.row[3]===1:op.wait>=1&&op.wait<=5)))) valid=false;
+    if (valid&&mutex) {
+      // The application logs record values under its own successful take.
+      // Validate paired observations and transfer ordering; do not claim
+      // a hidden holder query or a precise instant of ownership transfer.
+      const orderedTakes=takes.slice().sort((a,b)=>a.returned.index-b.returned.index);
+      const final=observeOne(recordSamples,95,0);
+      if(recordSamples.length!==2*takes.length+1||!final||final.index<=Math.max(...ops.map(op=>op.sample.index))||recordSamples.some(e=>e.row[3]!==2*e.row[2]))valid=false;
+      let previousGive=null,previousValues=null;
+      for(const take of orderedTakes) {
+        const give=gives.find(op=>op.tag===take.tag),before=observeOne(recordSamples,95,take.id),after=give&&observeOne(recordSamples,95,give.id);
+        if(!give||!before||!after||take.sample.index>=before.index||before.index>=after.index||after.index>=give.call.index||
+           (previousGive&&previousGive.call.index>=take.returned.index)||
+           (!previousValues&&before.row[2]!==0)||
+           (previousValues&&(before.row[2]!==previousValues.row[2]||before.row[3]!==previousValues.row[3]))||
+           after.row[2]-before.row[2]<1||after.row[2]-before.row[2]>8){valid=false;break;}
+        previousGive=give;previousValues=after;
+      }
+      if(!previousValues||!final||final.row[2]!==previousValues.row[2]||final.row[3]!==previousValues.row[3])valid=false;
+    } else if (recordSamples.length) valid=false;
+    return {horizon,valid:Boolean(valid),maximum,ops,samples,stateSamples,recordSamples,successful,gives,takes};
+  }
+
+  function renderSynchronization(container,rows,data,item,trace,skipped) {
+    const {horizon,valid,maximum,ops,samples,stateSamples,recordSamples,successful,gives,takes}=synchronizationObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,'synchronization-summary','Observed synchronization operations','API call and return checkpoints are separate from count and state samples. A successful give can enable a waiting task before the giver records return. Counts do not identify a holder or continuously measure wait lists.',horizon,valid,{operationCount:ops.length,successCount:valid?successful.length:null,capacity:maximum,acceptedGives:valid?gives.length:null,acceptedTakes:valid?takes.length:null});
+    if (valid) metrics(section,[['Recorded capacity',maximum],['Successful gives',gives.length],['Successful takes',takes.length],['Initial / final sampled count',samples[0].row[3]+' / '+samples.at(-1).row[3]]]);
+    const table=makeTable('synchronization-table','Actual API brackets in call-record order.',['Call / return record','Task / operation','Requested wait (ticks)','Call tick','Return tick','Result','Elapsed ticks'],'Scrollable synchronization observations');
+    for (const op of ops) appendRow(table.body,[(op.call?op.call.index+1:'—')+' / '+(op.returned?op.returned.index+1:'—'),tagName(item,op.tag)+' · '+(SYNC_OPERATIONS[op.operation]||'Unknown'),op.wait,op.call?.row[2],op.returned?.row[2],op.returned?.row[3]===1?'Success':op.returned?.row[3]===0?'Failure':'Not recorded',valid?op.returned.row[2]-op.call.row[2]:null],{operationId:op.id,taskTag:op.tag,operation:op.operation,requestedWait:op.wait,callTick:op.call?.row[2],returnTick:op.returned?.row[2],success:op.returned?.row[3]});
+    section.append(table.wrap);
+    const counts=[...samples.map(e=>({...e,label:'Observer sample'})),...ops.filter(op=>op.sample).map(op=>({...op.sample,label:'After '+operationName(item,op.id)+' returned'}))].sort((a,b)=>a.index-b.index);
+    const countTable=makeTable('semaphore-count-table','Actual count samples in capture order.',['Record','Tick','Sample origin','Count'],'Scrollable synchronization count samples');
+    for(const {row,index,label} of counts)appendRow(countTable.body,[index+1,row[2],label,row[3]],{sequence:index+1,tick:row[2],count:row[3]});
+    section.append(countTable.wrap);
+    if(stateSamples.length){
+      const states=makeTable('synchronization-state-table','Actual task-state samples, not continuous state.',['Record','Task','Tick','State'],'Scrollable synchronization state samples');
+      for(const {row,index} of stateSamples)appendRow(states.body,[index+1,lifeLabel(trace.contexts[index],row[1]),row[2],STATE_NAMES[row[3]]||'Unknown'],{sequence:index+1,tick:row[2],stateCode:row[3]});
+      section.append(states.wrap);
+    }
+    if(recordSamples.length){
+      const recordTable=makeTable('mutex-record-table','Application-record snapshots under the source protocol or after owners finish.',['Record','Observer / operation','Count','Checksum'],'Scrollable protected application record samples');
+      for(const {row,index} of recordSamples)appendRow(recordTable.body,[index+1,row[1]===0?'Final observer':operationName(item,row[1]),row[2],row[3]],{sequence:index+1,operationId:row[1],count:row[2],checksum:row[3]});
+      section.append(recordTable.wrap);
+    }
+    section.append(el('p','Elapsed ticks are measured between recorded checkpoints, not exact blocked duration or measured CPU time.','hint'));
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -986,7 +1320,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -1050,6 +1384,23 @@
         const label=queue===undefined?'Queue not established':queueName(queue);
         point('queue-samples:'+queue,'Samples: '+label,a,kind===87?'B':'Q',kind===87?'Capacity '+b:('Occupancy sample '+b+' · '+(kind===85?'After '+operationName(item,id)+' returned':'Observer sample')),seq);
       }
+      else if (schema === 'interleaving-model' && kind===91)
+        point('model-shared','Model operations',a,'V',modelOperation(item,id).label+' · shared after '+b,seq);
+      else if (['shared-update','context-protection'].includes(schema)&&kind===91)
+        point('region:'+id,'Outside checkpoints: '+tagName(item,id),a,'W',regionPhase(kind,b,schema==='context-protection'),seq);
+      else if (schema==='single-owner'&&[91,92].includes(kind))
+        point('contribution:'+Math.floor(id/10),'Producer: '+tagName(item,Math.floor(id/10)),a,kind===91?'C':'R',singleOwnerName(item,id)+(kind===91?' · offered '+b:' · '+(b===1?'Success':'Failure')),seq);
+      else if (schema==='single-owner'&&[93,94].includes(kind))
+        point('owner','Owner receipts and totals',a,kind===93?'V':'T',singleOwnerName(item,id)+(kind===93?' · received '+b:' · total '+b),seq);
+      else if (schema==='single-owner'&&kind===97)
+        point('owner-queue','Observer queue samples',a,'Q','Count '+b,seq);
+      else if (schema==='synchronization'&&kind===82) {
+        const call=decodeQueueCall(b);
+        point('sync:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'C',operationName(item,id)+' · '+(SYNC_OPERATIONS[call.operation]||'Unknown')+' · wait '+call.wait+' ticks',seq);
+      } else if (schema==='synchronization'&&kind===83)
+        point('sync:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'R',operationName(item,id)+' · '+(b===1?'Success':'Failure'),seq);
+      else if (schema==='synchronization'&&[85,87,88].includes(kind))
+        point('sync-count','Count samples',a,kind===87?'B':'Q',kind===87?'Capacity '+b:'Count '+b+' · '+(kind===85?'after '+operationName(item,id)+' returned':'observer sample'),seq);
       else if (schema === 'wrap-model' && kind === 73)
         point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
@@ -1068,21 +1419,21 @@
   function renderTimeline(container, rows, data, item, trace, skipped) {
     const schema = item.events;
     const model = item.mode === 'concept-model';
-    const unit = schema === 'ready-model' ? 'decision' : model ? 'slot' : 'tick';
-    const unitUpper = schema === 'ready-model' ? 'Decision' : model ? 'Slot' : 'Tick';
+    const unit = schema === 'ready-model' ? 'decision' : schema==='interleaving-model'?'operation':model ? 'slot' : 'tick';
+    const unitUpper = schema === 'ready-model' ? 'Decision' : schema==='interleaving-model'?'Operation':model ? 'Slot' : 'Tick';
     const allLanes = timelinePoints(rows, item, trace);
     const lanes = allLanes.slice(0, 24);
     if (!lanes.length) return;
-    const horizon = captureHorizon(rows, data, skipped, schema === 'queue');
+    const horizon = captureHorizon(rows, data, skipped, ['queue','synchronization'].includes(schema));
     const maximum = Math.max(1, horizon ?? 0, ...lanes.flatMap(lane => lane.points.map(point => point.time)));
     const width = 880, start = 255, end = 850, height = 42 + lanes.length * 48;
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : ['comparison','wrap-model','queue'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
-      ? (schema === 'ready-model' ? 'Markers show original C model records at explicit decision indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
+      ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
       : 'Markers show observed checkpoints and actual kernel hooks at emulated ticks, not continuous running or blocked durations. Kernel lane names use application task-handle mappings; lifetime numbers follow actual create/delete records. Unmapped tasks remain unnamed. Same-tick order is in Recorded events.',
       'hint'));
     const legends = {
@@ -1099,7 +1450,12 @@
       contexts: 'O outer local · B nested before delay · A nested after delay · R outer result · K kernel switch-in · + kernel create · − kernel delete',
       'kernel-selection': 'Q sampled state · W before-delay / resume checkpoint · K kernel switch-in · + kernel create · − kernel delete',
       'ready-model': 'M model ready membership snapshot · S model selection · N model cursor after selection',
-      queue: 'C API call · R API return · Q occupancy sample (or state sample on state lanes) · B queue capacity · K kernel switch-in · + kernel create · − kernel delete'
+      queue: 'C API call · R API return · Q occupancy sample (or state sample on state lanes) · B queue capacity · K kernel switch-in · + kernel create · − kernel delete',
+      'interleaving-model':'V recorded shared value after logical operation; local values are in the table',
+      'shared-update':'W observed outside-region tick checkpoint · K kernel switch-in · + kernel create · − kernel delete; untimed read/store records are in the table',
+      'context-protection':'W observed outside-region tick checkpoint · K kernel switch-in · + kernel create · − kernel delete; untimed hook-count snapshots are in the table',
+      'single-owner':'C send call · R send return · V receive · T owner total · Q sampled count · K kernel switch-in · + kernel create · − kernel delete',
+      synchronization:'C API call · R API return · Q count or task-state sample · B capacity · K kernel switch-in · + kernel create · − kernel delete'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -1123,7 +1479,7 @@
     let selectedMarker;
     const selector = el('select');
     selector.id = 'timeline-marker-select';
-    const prompt = el('option', 'Choose a ' + unit + ' and lane');
+    const prompt = el('option', 'Choose ' + (unit === 'operation' ? 'an ' : 'a ') + unit + ' and lane');
     prompt.value = '';
     selector.append(prompt);
     const selectedRecords = el('p', 'Select a marker to inspect its recorded fields.', 'hint selected-records');
@@ -1160,7 +1516,7 @@
         const text = group.length > 3 ? '×' + group.length : group.map(point => point.mark).join('/');
         const markWidth = Math.max(16, text.length * 7 + 6);
         const g = svg('g',{class:'timeline-marker' + (group.every(point => point.derived) ? ' derived' : ''),
-          [schema === 'ready-model' ? 'data-decision' : model ? 'data-slot' : 'data-tick']:time});
+          [schema === 'ready-model' ? 'data-decision' : schema==='interleaving-model'?'data-operation':model ? 'data-slot' : 'data-tick']:time});
         g.append(svg('title', {}, group.map(point => (point.derived ? (point.mark === 'P' ? 'Planned release from record ' : 'Due from record ') : 'Record ') + point.sequence + ': ' + point.label).join('\n')));
         g.append(svg('rect',{x:x(time)-markWidth/2,y:y-11,width:markWidth,height:22,rx:4}));
         g.append(svg('text',{x:x(time),y:y+4,'text-anchor':'middle'},text));
@@ -1187,6 +1543,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, renderTimeline
   });
 })();

@@ -63,6 +63,15 @@ for entry in '41 2' '173 1'; do
   run_bounded 10s "$build/queue-context" | grep -Fx "PASS: native queue/context value=$reading; FIFO copy, peek, capacity/drop, finite sender/receiver wake/timeout, nested locals, pool slots=$pool ownership verified"
 done
 
+# Independent semaphore/mutex and native scheduler-lock versus critical
+# fixture with an explicitly enabled tick hook. Native C11 lock-free atomic
+# bookkeeping is host-reference-only, not an asserted browser C capability.
+for entry in '1 1' '2 2'; do
+  read -r permits lock <<< "$entry"
+  compile synchronization synchronization -DconfigUSE_TICK_HOOK=1 -DPERMITS="$permits" -DLOCK_MODE="$lock"
+  run_bounded 10s "$build/synchronization" | grep -Fx "PASS: native binary signal/full/timeout, counting permits=$permits restored, mutex same-owner/timeout/wake invariant, lock mode=$lock exclusion and tick-hook distinction verified"
+done
+
 # Compile and independently check the actual authored C teaching models
 # natively. These intentionally link no FreeRTOS kernel.
 python3 "$here/../model/run.py"

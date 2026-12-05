@@ -66,13 +66,14 @@ jobs:
         run: node tests/browser/offline.mjs
       - name: Independently verify the offline-built firmware with pinned picotool
         run: |
-          python3 tests/firmware/verify_rv32.py \
-            test-results/pico2-offline-firmware/firmware.elf \
-            test-results/pico2-offline-firmware/firmware.uf2 actual \
-            --source test-results/pico2-offline-firmware/lesson.c \
-            --expected-source-hash "$(sha256sum test-results/pico2-offline-firmware/lesson.c | cut -d' ' -f1)" \
-            --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
-            --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool"
+          for dest in test-results/pico2-offline-firmware test-results/pico2-offline-firmware/ch89; do
+            python3 tests/firmware/verify_rv32.py \
+              "$dest/firmware.elf" "$dest/firmware.uf2" actual \
+              --source "$dest/lesson.c" \
+              --expected-source-hash "$(sha256sum "$dest/lesson.c" | cut -d' ' -f1)" \
+              --prefix "$RUNNER_TEMP/pico2-rv32-tools/riscv/bin/riscv32-pico-elf-" \
+              --picotool "$RUNNER_TEMP/pico2-rv32-tools/picotool/picotool/picotool"
+          done
       - name: Independently compare browser-built board ELF/UF2 with pinned native tools
         run: |
           python3 tests/firmware/verify_rv32_matrix.py test-results/pico2-browser-firmware \
