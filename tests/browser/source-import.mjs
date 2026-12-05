@@ -33,20 +33,22 @@ async function openImport(page){await editorTools(page);await openDisclosure(pag
 async function pick(page,bytes,name='main.c'){
     await page.locator('#source-import-file').setInputFiles({name,mimeType:'text/x-c',buffer:Buffer.from(bytes)});
 }
+const selectedFiles=page=>page.locator('#source-import-file').evaluate(input=>Array.from(input.files,file=>file.name));
 async function preview(page,text){
     await page.waitForFunction(()=>!document.querySelector('#source-import-review').hidden);
     assert.equal(await page.locator('#source-import-preview').textContent(),text);
+    assert.equal((await selectedFiles(page)).length,1,'Native file picker still names selected local file while preview is pending');
     assert(await page.locator('#source-import-apply').isEnabled());
 }
 async function apply(page,text,{keyboard=false}={}){
     if(keyboard){await page.locator('#source-import-apply').focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>document.activeElement.id),'source-import-file');}
     else await page.locator('#source-import-apply').click();assert.equal(await page.locator('#code').inputValue(),text);
-    assert(!await page.locator('#source-import-review').isVisible());
+    assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);
     assert.equal(await page.evaluate(()=>window.output),null,'Import is a normal source edit, not Run');
     await assertConsoleCleared(page);
     assert(await page.locator('#download-uf2').isDisabled());assert(await page.locator('#download-elf').isDisabled());
 }
-async function cancel(page){await page.locator('#source-import-cancel').click();assert(!await page.locator('#source-import-review').isVisible());}
+async function cancel(page){await page.locator('#source-import-cancel').click();assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);}
 async function run(page,source,manifest,manifestHash){
     await page.locator('#run').click();await page.waitForFunction(()=>window.output!==null,{},{timeout:35000});const r=await page.evaluate(()=>window.output);
     assert.equal(r.status,1,JSON.stringify(r));assert.equal(r.error,0);assertSealedOutput(r);await assertConsole(page,r);
@@ -149,7 +151,7 @@ async function holdRead(page,name){
         window.__qaFinishRead=()=>{File.prototype.arrayBuffer=original;window.__qaRead.release();};
     },name);
     return {
-        started:()=>page.waitForFunction(()=>window.__qaRead?.began&&typeof window.__qaRead.release==='function'),
+        async started(){await page.waitForFunction(()=>window.__qaRead?.began&&typeof window.__qaRead.release==='function');assert.deepEqual(await selectedFiles(page),[name],'Native file picker retains filename during actual pending read');},
         async finish(){await page.evaluate(()=>window.__qaFinishRead());await page.waitForFunction(()=>window.__qaRead.finished);await page.waitForTimeout(30);}
     };
 }
@@ -173,10 +175,13 @@ export async function runSourceImportTests(browser,base){
         await assertConsole(page,initial);await openImport(page);
         const edited=edit(original,'READING_BASE',263)+'\n/* Learner note: café α, exact imported UTF-8. */\n';
         const bytes=mixedEncoding(edited),before=await snapshot(page),workerCount=workers.length;
-        await pick(page,bytes,'lesson-é.C');await preview(page,edited);
+        await pick(page,bytes,'lesson-é.C');await preview(page,edited);assert.deepEqual(await selectedFiles(page),['lesson-é.C']);
         assert.match(await page.locator('#source-import-status').innerText(),/BOM/i);assert.match(await page.locator('#source-import-status').innerText(),/line endings|CRLF|LF/i);
         assert.deepEqual(await snapshot(page),before,'Selection/preview never applies the file');assert.equal(workers.length,workerCount,'No build or run triggered by local file preview');
         await cancel(page);assert.deepEqual(await snapshot(page),before);assert.equal(workers.length,workerCount);
+        // Native input was cleared; choosing the exact same filename again
+        // must reliably produce a new preview, not require another file.
+        await pick(page,bytes,'lesson-é.C');await preview(page,edited);assert.deepEqual(await selectedFiles(page),['lesson-é.C']);await cancel(page);
         // A normal cancelled picker never erases the current draft/result.
         await page.locator('#source-import-file').setInputFiles([]);assert.deepEqual(await snapshot(page),before);
         for(const [name,value,reason] of [
@@ -188,7 +193,7 @@ export async function runSourceImportTests(browser,base){
             ['too-large.c',Buffer.alloc(65537,0x61),/65,?536|size|large/i],
         ]){
             await pick(page,value,name);await page.waitForFunction(reason=>new RegExp(reason,'i').test(document.querySelector('#source-import-status').textContent),reason.source).catch(async error=>{throw Error(name+': '+await page.locator('#source-import-status').textContent(),{cause:error});});
-            assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before,name+' rejected without changing state');
+            assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);assert.deepEqual(await snapshot(page),before,name+' rejected without changing state');
         }
         // Exact raw byte limit before decoding, including BOM. Observe an
         // actual File.arrayBuffer call: oversized input must not be read.
@@ -204,14 +209,14 @@ export async function runSourceImportTests(browser,base){
         // Real local selection whose read fails or reports the wrong length.
         await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=function(){if(this.name==='unreadable.c')return Promise.reject(Error('QA read failure'));if(this.name==='short.c')return Promise.resolve(new ArrayBuffer(1));return original.call(this);};window.__qaRestoreRead=()=>File.prototype.arrayBuffer=original;});
         try{
-            for(const name of ['unreadable.c','short.c']){await pick(page,bytes,name);await page.waitForFunction(()=>/read|size|length|file/i.test(document.querySelector('#source-import-status').textContent)&&!/Reading/i.test(document.querySelector('#source-import-status').textContent));assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before);}
+            for(const name of ['unreadable.c','short.c']){await pick(page,bytes,name);await page.waitForFunction(()=>/read|size|length|file/i.test(document.querySelector('#source-import-status').textContent)&&!/Reading/i.test(document.querySelector('#source-import-status').textContent));assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);assert.deepEqual(await snapshot(page),before);}
         }finally{await page.evaluate(()=>window.__qaRestoreRead());}
         const inert=edited+'\n/* <img src="https://example.invalid/local-file" onerror="window.__qaFileHtml=true"> */\n';
         await pick(page,Buffer.from(inert),'inert-<b>.c');await preview(page,inert);assert.equal(await page.locator('#source-import-preview img').count(),0);assert.equal(await page.evaluate(()=>window.__qaFileHtml),undefined);await cancel(page);
         // One initial BOM is normalized, not arbitrary U+FEFF characters.
         await pick(page,Buffer.concat([Buffer.from([0xef,0xbb,0xbf,0xef,0xbb,0xbf]),Buffer.from(edited)]),'double-bom.c');await preview(page,'\ufeff'+edited);await cancel(page);
         await pick(page,mixedEncoding(original),'same.c');await page.waitForFunction(()=>/same|identical|already/i.test(document.querySelector('#source-import-status').textContent));
-        assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await snapshot(page),before);
+        assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);assert.deepEqual(await snapshot(page),before);
         // Explicit Replace only; old artifacts and Console must be gone.
         await pick(page,bytes,'lesson-é.C');await preview(page,edited);await apply(page,edited,{keyboard:true});
         assert.equal(workers.length,workerCount);assert(await page.locator('#restore-draft').isVisible());assert(await page.locator('#run').isEnabled());
@@ -230,9 +235,9 @@ export async function runSourceImportTests(browser,base){
         assert(!await page.locator('#source-import-review').isVisible());assert.equal(await page.locator('#code').inputValue(),original);
         read=await holdRead(page,'slow-draft.c');await pick(page,bytes,'slow-draft.c');await read.started();
         const manual=edit(original,'READING_BASE',47);await page.locator('#code').fill(manual);await read.finish();
-        assert.equal(await page.locator('#code').inputValue(),manual);assert(!await page.locator('#source-import-review').isVisible());
+        assert.equal(await page.locator('#code').inputValue(),manual);assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);
         read=await holdRead(page,'older.c');await pick(page,bytes,'older.c');await read.started();
-        const newer=edit(original,'READING_BASE',283);await pick(page,Buffer.from(newer),'newer.c');await preview(page,newer);await read.finish();await preview(page,newer);await apply(page,newer);
+        const newer=edit(original,'READING_BASE',283);await pick(page,Buffer.from(newer),'newer.c');await preview(page,newer);await read.finish();await preview(page,newer);assert.deepEqual(await selectedFiles(page),['newer.c']);await apply(page,newer);
         await pick(page,bytes,'restore-preview.c');await preview(page,edited);await page.locator('#restore-draft').click();assert.equal(await page.locator('#code').inputValue(),manual);assert(!await page.locator('#source-import-review').isVisible());
         // A visible preview is invalidated by a later edit or Reset.
         await pick(page,bytes,'stale-preview.c');await preview(page,edited);await page.locator('#code').fill(manual);assert(!await page.locator('#source-import-review').isVisible());
@@ -266,7 +271,7 @@ export async function runSourceImportTests(browser,base){
         const fixedBoard=await page.locator('#pico2-link-arguments').textContent();await openImport(page);
         read=await holdRead(page,'slow-profile.c');const quantEdit=edit(quant,'REQUEST_MS',55);
         await pick(page,Buffer.from(quantEdit),'slow-profile.c');await read.started();await page.locator('#profile-select').selectOption(fastProfile);await read.finish();
-        assert.equal(await page.locator('#code').inputValue(),quant);assert(!await page.locator('#source-import-review').isVisible());await setup(page,manifest);
+        assert.equal(await page.locator('#code').inputValue(),quant);assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);await setup(page,manifest);
         assert.equal(await page.locator('#pico2-link-arguments').textContent(),fixedBoard);await openImport(page);
         await pick(page,Buffer.from(quantEdit),'quant.c');await preview(page,quantEdit);await apply(page,quantEdit);assert.equal(await page.locator('#profile-select').inputValue(),fastProfile);
         const alt=await run(page,quantEdit,manifest,hash);assert.match(alt.stdout,/Tick rate: 200 Hz/);assert.match(alt.stdout,/55 ms -> 11 ticks/);
@@ -276,7 +281,7 @@ export async function runSourceImportTests(browser,base){
         await ready(page,base,'playground/');const scenario=page.locator('#scenario');await scenario.selectOption('ch1-first-run');
         assert.equal(await page.locator('#code').inputValue(),original);assert.notEqual(await page.locator('#code').inputValue(),edited);await setup(page,manifest);await openImport(page);
         read=await holdRead(page,'slow-scenario.c');await pick(page,bytes,'slow-scenario.c');await read.started();
-        await scenario.selectOption('ch6-ready-list-model');const model=await page.locator('#code').inputValue();await read.finish();assert(!await page.locator('#source-import-review').isVisible());assert.equal(await page.locator('#code').inputValue(),model);
+        await scenario.selectOption('ch6-ready-list-model');const model=await page.locator('#code').inputValue();await read.finish();assert(!await page.locator('#source-import-review').isVisible());assert.deepEqual(await selectedFiles(page),[]);assert.equal(await page.locator('#code').inputValue(),model);
         const modelEdit=edit(edit(model,'A_PRIORITY',3),'H_PRIORITY',1);
         await setup(page,manifest);await openImport(page);await pick(page,mixedEncoding(modelEdit),'logical-model.c');await preview(page,modelEdit);await apply(page,modelEdit);
         const mr=await run(page,modelEdit,manifest,hash);assert.equal(mr.kernelLinked,false);assert.match(mr.stdout,/Decision 0 selected: A p3/);await setup(page,manifest);assert.equal(sha(await rebuildDisplayed(page,base,manifest,modelEdit)),mr.elfHash);
