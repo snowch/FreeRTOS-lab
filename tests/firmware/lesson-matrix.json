@@ -31,5 +31,11 @@
   {"id":"single-owner-shared-total", "source":"08/single-owner-shared-total.c", "profile":"actual", "edits":[["B_INCREMENT", "3", "5"]]},
   {"id":"binary-semaphore-signal", "source":"09/binary-semaphore-signal.c", "profile":"actual", "edits":[["LAST_GIVE_TICK", "4", "7"]]},
   {"id":"counting-semaphore-permits", "source":"09/counting-semaphore-permits.c", "profile":"actual", "edits":[["TAKE_WAIT_TICKS", "3", "5"]]},
-  {"id":"mutex-ownership-and-timeout", "source":"09/mutex-ownership-and-timeout.c", "profile":"actual", "edits":[["B_WAIT_TICKS", "2", "5"]]}
+  {"id":"mutex-ownership-and-timeout", "source":"09/mutex-ownership-and-timeout.c", "profile":"actual", "edits":[["B_WAIT_TICKS", "2", "5"]]},
+  {"id":"priority-inversion-comparison", "source":"10/priority-inversion-comparison.c", "profile":"actual", "edits":[["LOCK_MODE", "1", "2"]]},
+  {"id":"shorten-mutex-hold", "source":"10/shorten-mutex-hold.c", "profile":"actual", "edits":[["WORK_INSIDE_LOCK", "1", "0"]]},
+  {"id":"notification-burst-count", "source":"11/notification-burst-count.c", "profile":"actual", "edits":[["CLEAR_COUNT_ON_EXIT", "1", "0"]]},
+  {"id":"notification-bit-flags", "source":"11/notification-bit-flags.c", "profile":"actual", "edits":[["CLEAR_MASK", "3", "1"]]},
+  {"id":"event-group-any-or-all", "source":"11/event-group-any-or-all.c", "profile":"actual", "edits":[["WAIT_ALL", "1", "0"]]},
+  {"id":"event-group-shared-flags", "source":"11/event-group-shared-flags.c", "profile":"actual", "edits":[["CLEAR_ON_EXIT", "1", "0"]]}
 ]

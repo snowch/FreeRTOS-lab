@@ -110,7 +110,7 @@ for macro, function in [
 sources[port_header]=s
 def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
-base_objects=['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o']
+base_objects=['start.o','support.o','tasks.o','queue.o','event_groups.o','list.o','heap_4.o','port.o','portASM.o']
 objects=[*base_objects,'console.o']
 model_objects=['model_start.o','model_support.o','console.o']
 profiles={}

@@ -368,6 +368,9 @@ footer p + p { margin-top: .5rem; }
 #queue-payload-table { min-width: 30rem; }
 #ownership-table { min-width: 42rem; }
 #queue-observation-table { min-width: 31rem; }
+#priority-sample-table, #priority-record-table, #event-bits-sample-table { min-width: 30rem; }
+#priority-resource-table, #priority-work-table, #notification-state-table { min-width: 34rem; }
+#notifications-table, #event-group-table { min-width: 50rem; }
 
 /* Compact course-family layout, adapted to an editable C workbench. Fonts are
    local OFL subsets, shared by ordinary reading, input, and offline copies. */

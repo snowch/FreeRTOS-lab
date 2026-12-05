@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {runOfflineCourseMatrix} from './offline-course-matrix.mjs';
+import {countNotifyOracle,sharedFlagsOracle} from './ch1011.mjs';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile,stat,mkdtemp,mkdir,writeFile,cp,rm} from 'node:fs/promises';
@@ -161,10 +162,10 @@ async function buildBoard(page,source,scenario='ch5-tick-quantization'){
 }
 async function recordBoard(artifact,manifest,persistent=false,subdir=null){
     const explicit=persistent&&process.env.PICO2_OFFLINE_EVIDENCE_DIR;
-    assert(subdir===null||subdir==='ch89','Fixed evidence subdirectory only');
+    assert(subdir===null||['ch89','ch1011'].includes(subdir),'Fixed evidence subdirectory only');
     const dest=explicit?resolve(explicit,...(subdir?[subdir]:[])):await mkdtemp(join(tmpdir(),'freertos-offline-uf2-'));
     if(explicit){await mkdir(dest,{recursive:true});const {readdir}=await import('node:fs/promises');const names=await readdir(dest);
-        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json',...(!subdir?['ch89']:[])];
+        const owned=['.offline-board-evidence','firmware.elf','firmware.uf2','lesson.c','receipt.json',...(!subdir?['ch89','ch1011']:[])];
         assert(names.length===0||(names.includes(owned[0])&&names.every(n=>owned.includes(n))),'Offline evidence destination empty or prior test-owned');
         await writeFile(join(dest,owned[0]),'Generated offline browser QA artifacts; never flashed.\n');}
     try{
@@ -233,6 +234,19 @@ async function verifyFreshRun(page,base,manifest,{local}={}){
     await assertConsole(page,mutexResult);assert.equal(await page.evaluate(()=>window.output?.buildHash),mutexResult.buildHash);
     await recordBoard(mutexBoard,manifestHash,local,'ch89');
     console.log('PASS offline Ch8 edited interleaving model and genuine Ch9 edited mutex ownership/timeout plus same-source board UF2');
+    // New unvisited notification and event-group routes exercise the added
+    // event_groups.o dependency from the same saved release, with an unseen
+    // combined edit and a real exact-source Pico 2 board build.
+    await loaded(page,base,'chapters/11/notification-burst-count/');await readyEditor(page);
+    const notify=await edit(page,[['#define BURST_COUNT 3','#define BURST_COUNT 2'],['#define CLEAR_COUNT_ON_EXIT 1','#define CLEAR_COUNT_ON_EXIT 0']]);
+    await run(page,notify,manifestHash,r=>{assert.equal(r.kernelLinked,true);countNotifyOracle(2,0)(r);});
+    await loaded(page,base,'chapters/11/event-group-shared-flags/');await readyEditor(page);
+    const flags=await edit(page,[['#define SECOND_SET_TICK 0','#define SECOND_SET_TICK 4'],['#define CLEAR_ON_EXIT 1','#define CLEAR_ON_EXIT 0']]);
+    const flagsResult=await run(page,flags,manifestHash,r=>{assert.equal(r.kernelLinked,true);assert(r.linkedObjects.includes('event_groups.o'));sharedFlagsOracle(0,4)(r);});
+    const flagsBoard=await buildBoard(page,flags,'ch11-event-group-shared-flags');
+    await assertConsole(page,flagsResult);assert.equal(await page.evaluate(()=>window.output?.buildHash),flagsResult.buildHash);
+    await recordBoard(flagsBoard,manifestHash,local,'ch1011');
+    console.log('PASS offline Ch11 edited actual notification count and shared event-group flags plus same-source board UF2');
     return {quant,model};
 }
 async function visual(browser,base,inventory){

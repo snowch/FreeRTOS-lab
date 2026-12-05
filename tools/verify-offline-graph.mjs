@@ -21,7 +21,7 @@ const sharedFiles = ['theme.js','offline.js','offline.css','observations.js','zi
 const fixedActualProfiles=['freertos-browser','freertos-noslice-100hz','freertos-cooperative-100hz','freertos-preemptive-200hz'];
 const coreSourcePaths = ['/image.ld','/console.c','/headers/stddef.h','/headers/stdint.h','/headers/stdio.h',
   '/headers/stdlib.h','/headers/string.h','/kernel112/include/FreeRTOS.h','/kernel112/include/task.h',
-  '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h',
+  '/kernel112/include/queue.h','/kernel112/include/list.h','/kernel112/include/semphr.h','/kernel112/include/event_groups.h',
   '/kernel112/portable/GCC/RISC-V/portmacro.h'];
 const sourceKitFiles = ['README.md','build.sh','firmware/pico2/lesson/README.md','firmware/pico2/lesson/CMakeLists.txt',
   'firmware/pico2/lesson/board.c','firmware/pico2/lesson/FreeRTOSConfig.h','firmware/pico2/pins.json',
@@ -117,7 +117,7 @@ export async function verifyLearnerGraph({names,read}) {
     const prefix=id==='freertos-browser'?'':'profiles/'+id+'/';
     const config=model?'/model/lab_model.h':'/'+prefix+'FreeRTOSConfig.h';
     const objects=model?['model_start.o','model_support.o','console.o']:
-      ['start.o','support.o','tasks.o','queue.o','list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
+      ['start.o','support.o','tasks.o','queue.o','event_groups.o','list.o','heap_4.o','port.o','portASM.o'].map(name=>prefix+name).concat('console.o');
     const setup=[config,model?'/model/start.S':'/start.S',model?'/model/support.c':'/support.c','/image.ld','/console.c'];
     if(profile.configPath!==config || JSON.stringify(profile.objects)!==JSON.stringify(objects) ||
         JSON.stringify(profile.setupPaths)!==JSON.stringify(setup)) fail('incomplete fixed profile '+id);

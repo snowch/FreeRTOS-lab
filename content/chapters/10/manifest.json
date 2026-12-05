@@ -1,0 +1,84 @@
+{
+  "chapter": 10,
+  "title": "Priority inversion",
+  "provenance": "Original FreeRTOS Lab explanations, experiments, C programs and assessments. Base/effective priority queries, ordinary mutex inheritance and release behavior refer to FreeRTOS Kernel V11.2.0 pinned at https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L2638-L2739 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/tasks.c#L6639-L6826 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L1655-L1867 and https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/0adc196d4bd52a2d91102b525b0aafc1e14a2386/queue.c#L2403-L2418 (optional upstream citations only).",
+  "lessons": [
+    {
+      "id": "priority-inversion-comparison",
+      "title": "See how a mutex reduces priority inversion",
+      "goal": "Find out why High waits for Low. Switch the one-token semaphore (binary gate) to a mutex: `LOCK_MODE` 1 → 2.",
+      "firstRun": "Build & run. Find High's wait of 5 ticks in the Console. After the edit, compare Low's effective priority and High's wait.",
+      "minutes": 13,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["mutex-ownership-and-timeout", "preemption-at-a-release", "kernel-list-selection"],
+      "objectives": [
+        "Explain how an unrelated medium-priority task can delay a high-priority task waiting for a lock.",
+        "Observe Low's assigned and effective priorities using actual kernel queries and selection records.",
+        "Compare a binary gate, an ordinary mutex and an unprotected interval without claiming the last is safe."
+      ],
+      "context": "Imagine an urgent display update needs a bus already reserved by a slow task. Higher priority alone cannot help while the bus is unavailable. This experiment uses task Low (priority 1), Medium (2), High (3), and an Observer (4). Low starts an intended exclusive-use interval at tick 0, then deliberately delays for three ticks. High requests entry at 1. Medium becomes ready at 2 and runs a bounded busy loop until tick 6. Medium never needs the lock. Low and High write only their own diagnostic records; there is deliberately no shared mutable resource payload. The Observer samples Low and reports when all three tasks have parked at tick 10.",
+      "definitions": [
+        {"term": "Priority inversion", "meaning": "A higher-priority task waits for a lower-priority task that holds a needed resource. An unrelated medium-priority task can extend this delay by running instead of the lower-priority holder."},
+        {"term": "Base and effective priority", "meaning": "Base is the task's assigned priority; effective is the priority the scheduler uses now. uxTaskBasePriorityGet and uxTaskPriorityGet read these actual values."},
+        {"term": "Priority inheritance", "meaning": "An ordinary mutex can temporarily raise a lower-priority holder's effective priority when a higher-priority task waits for it. The simple single-mutex case here restores the base priority after release."},
+        {"term": "Eligibility", "meaning": "A Ready task is eligible to run; a Blocked task must first become ready. Inheriting a priority cannot end an ordinary delay early."},
+        {"term": "Observed wait", "meaning": "The difference between a task's recorded request tick and entry tick, or failed-take return tick. This is an application measurement in emulated ticks, not exact physical lock latency."}
+      ],
+      "source": "priority-inversion-comparison.c",
+      "scenario": "ch10-priority-inversion-comparison",
+      "events": "priority-inversion",
+      "taskLabels": {"0": "Idle", "1": "Low", "2": "High", "3": "Medium", "4": "Observer"},
+      "prediction": "Keep LOCK_MODE at 1. A binary semaphore with an initial token acts as a gate here. High requests the token at 1, while Low's delay ends at 3 and Medium remains runnable until 6. At which tick can Low actually run and return the token?",
+      "run": "Run the starter. In use_interval, request is recorded before a checked Take, entry after a successful Take, leave before Give, and finish after Give returns. A failed Take does not enter or give. All records are printed at the end of the capture, not in the busy loop.",
+      "inspect": "In the Console, compare High's request and enter ticks, Low's leave and finish ticks, Medium's start/end, and the Observer's base/effective samples at 2 and 3. Open Trace, timeline and metrics to locate Low's switch-in with its recorded effective priority. State samples are discrete queries, not a continuous state monitor.",
+      "edit": "Change only `#define LOCK_MODE 1` to `#define LOCK_MODE 2`. Build & run again. Compare High's wait, Low's base/effective samples and the Low/High/Medium selection order. Then change LOCK_MODE to 0 and run: look for High entry inside Low's intended interval. In mode 0 no Take or Give is called.",
+      "interpret": "With the binary gate, High enters at 6 (wait 5). Low is Ready at 3 but stays priority 1, below Medium. With the mutex, Low is Blocked at 2 with base 1 and effective 3, then Ready at 3 with that inherited priority. Low runs at 3 and calls Give; High enters at 3 (wait 2). Low's Give has not necessarily returned yet: it finishes at 6 after Medium runs. Its final sampled priorities are 1/1. The binary gate does not inherit priority. With no lock, High enters at 1 inside Low's interval (0 to 6). These are overlap diagnostics, not safe shared-resource access; removing the lock would not preserve exclusive ownership. Inheritance does not end Low's delay early or prevent all deadline misses or deadlocks. Nested-lock inheritance is not demonstrated.",
+      "exercise": "Start again at LOCK_MODE = 1. Set MEDIUM_END_TICK to 5. Predict High's wait, run, and then set LOCK_MODE = 2 and run. Compare 4 ticks versus 2: why does shortening Medium's work matter in the first run but not the second?",
+      "hint": "At tick 3 Low becomes Ready. Its effective priority determines whether it can run before Medium. Compare Low's leave marker with High's entry rather than waiting for Low's Give-return marker.",
+      "assessment": {
+        "prompt": "At tick 2 the mutex run reports Low base 1, effective 3, Blocked. Why can't Low release the mutex immediately? Why is the no-lock run not an alternative to a mutex for shared state?",
+        "answer": "Low is still in its ordinary delay. Inheritance changes its scheduling priority once eligible, not when it wakes. Without protection, High enters Low's intended exclusive-use window, so shared-resource ownership is not enforced."
+      },
+      "transfer": "Reset to starter, then set LOCK_MODE = 2 and HOLD_TICKS = 4. Predict and run: when can Low resume, and how long must High wait? In an actual device driver, consider what could be prepared independently before taking its mutex instead of delaying while holding it. The emulated observations do not establish a physical deadline."
+    },
+    {
+      "id": "shorten-mutex-hold",
+      "title": "Keep the mutex hold short",
+      "goal": "Reduce High's wait while preserving the shared record. Move preparation before the mutex: `WORK_INSIDE_LOCK` 1 → 0.",
+      "firstRun": "Build & run. Find Low's 4-tick hold and High's missed due tick in the Console. After the edit, check High's completion and the final record.",
+      "minutes": 11,
+      "mode": "freertos-browser",
+      "profiles": ["freertos-browser"],
+      "prerequisites": ["priority-inversion-comparison"],
+      "objectives": [
+        "Distinguish independent local preparation from a dependent shared-record update.",
+        "Compare observed hold/wait and High's actual completion to its planned due tick.",
+        "Preserve exclusive ownership and the record invariant while reducing High's blocking."
+      ],
+      "context": "Two tasks update a shared record: count and checksum (twice count). Low contributes 2, High contributes 3. Both must hold the same ordinary mutex while reading or changing the record. Low also has independent preparation, represented by a bounded task delay. High's planned release is tick 1 and its job is due by tick 3 inclusive. Low (priority 1), Medium (2), High (3) and Observer (4) use the same schedule as the preceding lesson; Medium is eligible from 2 to 6. The Observer reports after both jobs and Medium are parked. The preparation delay is a teaching choice, not a recommendation to block while holding a mutex.",
+      "definitions": [
+        {"term": "Independent preparation", "meaning": "Work that does not depend on current shared data. Its result can be kept in a local variable until the mutex is acquired."},
+        {"term": "Record invariant", "meaning": "A consistency rule: checksum must equal two times count whenever an owner has finished its update. Only the owner reads or modifies the pair until both workers park."},
+        {"term": "Observed hold", "meaning": "Ticks from a successful Take's return (enter) to the Give call (leave), not the exact transfer instruction or hardware time. Zero ticks can still contain computation."},
+        {"term": "Due tick", "meaning": "The latest planned tick at which High should complete its entire job, here 1 + 2 = 3. The report compares the recorded finish tick against this bound; one passing capture is not a deadline guarantee."}
+      ],
+      "source": "shorten-mutex-hold.c",
+      "scenario": "ch10-shorten-mutex-hold",
+      "events": "priority-inversion",
+      "taskLabels": {"0": "Idle", "1": "Low", "2": "High", "3": "Medium", "4": "Observer"},
+      "prediction": "At WORK_INSIDE_LOCK = 1, Low takes the mutex and then delays for PREPARE_TICKS = 4. High requests the mutex at 1. Can priority inheritance allow High to finish by 3 while Low is delayed?",
+      "run": "Build & run. Read update_job: Low calls prepare either before its Take or after entry. Each successful owner updates both record fields and saves a snapshot before calling Give. On a failed Take it never accesses the record or calls Give. The Observer reads the final record only once the workers have parked.",
+      "inspect": "Compare Low's prepare start/finish, enter/commit/leave/finish and its observed hold. Check High's wait and complete status against its due tick. Use Trace, timeline and metrics to inspect the order of actual selections and recorded commit snapshots. The snapshots represent values captured by the owning tasks, not a reconstruction of continuous record state.",
+      "edit": "Change only `#define WORK_INSIDE_LOCK 1` to `#define WORK_INSIDE_LOCK 0`. Build & run. Compare High's enter and finish, Low's hold and preparation finish, and both commit snapshots. Is the final count/checksum unchanged?",
+      "interpret": "With preparation inside, Low inherits priority 3 while delayed but can only resume at 4. Low commits count 2/checksum 4, then calls Give. High enters and completes at 4 (wait 3), missing due tick 3. Low's Give-return marker is later, at 6. Moving preparation outside lets High acquire and finish at 1 (wait 0), before Low takes the mutex. Low's preparation delay expires at 4, but Medium delays its actual resume until 6. Its observed hold is now 0 ticks rather than 4; this does not mean the update takes no time. High's snapshot is 3/6 and Low's is 5/10. Both runs end at count 5/checksum 10. Independent preparation moved, but the dependent read and both shared writes stayed protected.",
+      "exercise": "Reset to starter. Change PREPARE_TICKS from 4 to 2. Keep preparation inside the mutex. Predict High's completion, run, and explain whether it meets due tick 3. Check the final record again.",
+      "hint": "Inheritance helps Low run when its delay ends. If that is at tick 2, High can acquire then. Shortening work and moving independent work are different techniques.",
+      "assessment": {
+        "prompt": "Why is moving prepare before the mutex valid, but moving record.count += contribution's read of record.count before the Take invalid?",
+        "answer": "Preparing a local contribution needs no current shared value. Reading count before acquisition can become stale when another owner commits; the read-modify-write and related checksum must stay inside one protected update."
+      },
+      "transfer": "Try PREPARE_TICKS = 5 with WORK_INSIDE_LOCK first 1 then 0. Predict which meets High's due tick, and confirm the count/checksum. For a resource that requires a dependent slow operation, consider a single-owner task receiving requests through a queue rather than extending a critical mutex hold. A passing emulated run does not establish physical timing or a worst-case deadline."
+    }
+  ]
+}

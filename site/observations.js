@@ -99,6 +99,14 @@
   const CONTEXT_PHASES = {75:'Outer local before nested call', 76:'Nested local before delay', 77:'Nested local after delay', 78:'Outer return result'};
   const QUEUE_OPERATIONS = {1:'Send', 2:'Receive', 3:'Peek'};
   const SYNC_OPERATIONS = {1:'Give', 2:'Take'};
+  const NOTICE_APIS = {1:'Give notification',2:'Set notification bits',3:'Take notification count',4:'Wait for notification'};
+  const EVENT_APIS = {2:'Set event-group bits',4:'Wait for event-group bits'};
+  const LOCK_PHASES = {1:'Request / intended entry',2:'Entered after successful take (or without lock)',3:'Leave / give call',4:'Give returned / exited',5:'Take failed'};
+  const PREP_PHASES = {1:'Private preparation started',2:'Private preparation ended',3:'Record committed'};
+  const bitMask = value => value === undefined ? null : '0x' + value.toString(16);
+  function lockPhase(tag,phase) { return tag===3 ? ({1:'Busy interval started',3:'Busy interval ended'}[phase]||'Unknown phase '+phase) : LOCK_PHASES[phase]||'Unknown phase '+phase; }
+  function noticeApi(schema,op) { return (schema==='event-group'?EVENT_APIS:NOTICE_APIS)[op]||'Unknown API'; }
+  function groupMatched(mask,policy,result) { return Boolean(policy&2 ? (result&mask)===mask : result&mask); }
   const INTERLEAVING_OPERATIONS = {1:'Read',2:'Store',3:'Indivisible modeled update',4:'Private increment',5:'Aggregate'};
   const PROTECTION_MODES = {0:'Scheduler suspended',1:'Critical region',2:'Neither'};
   function modelOperation(item, id) {
@@ -182,6 +190,24 @@
       if (kind===87) return ['Synchronization capacity (application record)',time+a,'Capacity '+b];
       if (kind===88) return ['Observer count sample',time+a,'Count '+b];
       if (kind===95) return ['Application record sample','Not logged',(id===0?'Final observer sample':op+' · recorded under ownership')+' · count '+a+' · checksum '+b];
+    }
+    if (item.events==='priority-inversion') {
+      if(kind===120)return ['Application experiment setup','Not logged',(id===0?'Inversion comparison':'Mutex hold experiment')+' · mode '+a+' · delay '+b+' ticks'];
+      if(kind===121)return ['Application capture setup','Not logged','Medium end target '+a+' · capture target '+b];
+      if(kind===122)return ['Application resource checkpoint',time+a,tagName(item,id)+' · '+lockPhase(id,b)];
+      if(kind===123)return ['Low task priority sample',time+id,'Base '+a+' · effective '+b];
+      if(kind===124)return ['Application work checkpoint',time+a,tagName(item,id)+' · '+(PREP_PHASES[b]||'Unknown phase '+b)];
+      if(kind===125)return ['High job release / due plan','Planned tick '+a,'Due tick '+b+' · not measured completion'];
+      if(kind===126)return ['High job completion checkpoint',time+a,b===1?'On time':b===0?'Late':'Unknown'];
+      if(kind===127)return ['Application record snapshot','Not logged',(id===0?'Final observer':tagName(item,id)+' commit')+' · count '+a+' · checksum '+b];
+    }
+    if(['notifications','event-group'].includes(item.events)) {
+      const name=operationName(item,id);
+      if(kind===111){const c=decodeQueueCall(b);return ['API call checkpoint',time+a,name+' · '+noticeApi(item.events,c.operation)+' · requested wait '+c.wait+' ticks'];}
+      if(kind===112)return ['API return checkpoint',time+a,name+' · actual return '+(item.events==='event-group'?bitMask(b):b)];
+      if(kind===113)return ['API argument record','Not logged',name+' · mask '+bitMask(a)+' · policy '+b];
+      if(kind===114)return ['Successful notification value',time+a,name+' · flags '+bitMask(b)];
+      if(kind===115)return ['Current event-group bits sample',time+a,(id===0?'Observer':name+' after API return')+' · '+bitMask(b)];
     }
     switch (kind) {
       case 1: return ['Kernel switch-in hook', time + a, lifeLabel(life, id) + ' · effective priority ' + b];
@@ -1301,6 +1327,201 @@
     section.append(el('p','Elapsed ticks are measured between recorded checkpoints, not exact blocked duration or measured CPU time.','hint'));
   }
 
+  // Chapter 10–11 summaries validate the declared bounded source protocol.
+  // Only actual checkpoints, API returns and sampled fields are presented;
+  // no continuous private scheduler/notification/flag state is reconstructed.
+  function priorityInversionObservations(rows,data,item,trace,skipped) {
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1),hold=item.scenario.endsWith('-shorten-mutex-hold');
+    const entries=observedRows(rows,[120,121,122,123,124,125,126,127]);
+    const setup=observeOne(entries,120),capture=observeOne(entries,121,0),points=entries.filter(e=>e.row[0]===122);
+    const samples=entries.filter(e=>e.row[0]===123),states=observedRows(rows,[61]);
+    const work=entries.filter(e=>e.row[0]===124),records=entries.filter(e=>e.row[0]===127),plan=observeOne(entries,125,2),completion=observeOne(entries,126,2);
+    const mode=setup?.row[2],delay=setup?.row[3],end=capture?.row[2];
+    const phases=tag=>points.filter(e=>e.row[1]===tag);
+    const low=phases(1),high=phases(2),medium=phases(3);
+    const highWait=high.length>=2 ? high[1].row[2]-high[0].row[2] : null;
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,120,121,122,123,124,125,126,127].includes(row[0]))&&
+      setup&&capture&&setup.index<capture.index&&setup.row[1]===(hold?1:0)&&
+      (hold?[0,1].includes(mode)&&delay>=2&&delay<=5&&end===6:[0,1,2].includes(mode)&&delay>=2&&delay<=4&&end>=5&&end<=7)&&
+      capture.row[3]===10&&horizon>=10&&[1,2,3,4].every(tag=>knownTag(item,trace,tag))&&
+      entries.filter(e=>[120,121].includes(e.row[0])).length===2&&points.length===10&&
+      [low,high].every(group=>group.length===4&&group.every((e,i)=>e.row[3]===i+1&&e.row[2]<=horizon&&(!i||e.row[2]>=group[i-1].row[2])))&&
+      medium.length===2&&medium[0].row[3]===1&&medium[1].row[3]===3&&medium[0].row[2]<=medium[1].row[2]&&medium[1].row[2]<=horizon&&
+      samples.length===4&&states.length===4&&samples.every((sample,i)=>{
+        const state=states[i];
+        return sample.row[1]===state.row[2]&&sample.row[1]<=horizon&&sample.row[2]===1&&[1,3].includes(sample.row[3])&&
+          state.index<sample.index&&(!i||state.index>samples[i-1].index&&state.row[2]>=states[i-1].row[2])&&
+          trace.contexts[state.index]?.tag===1&&trace.contexts[state.index]?.known&&!trace.contexts[state.index]?.invalid&&Boolean(STATE_NAMES[state.row[3]]);
+      })&&samples[3].row[1]===horizon&&samples[0].row[3]===1&&samples[3].row[3]===1&&
+      marker[1]===highWait&&highWait>=0;
+    if(valid) {
+      const protectedUse=hold||mode!==0,origin=samples[0].row[1];
+      if(capture.index>=states[0].index||samples[0].index>=Math.min(low[0].index,high[0].index,medium[0].index)||
+        samples[3].index<=Math.max(low[3].index,high[3].index,medium[1].index)||horizon-origin<10||
+        high[0].row[2]<origin+1||medium[0].row[2]<origin+2||medium[1].row[2]<origin+end||
+        samples[1].row[1]<origin+2||samples[2].row[1]<origin+3||(!hold&&low[2].row[2]-low[1].row[2]<delay))valid=false;
+      // A give can wake the other task before its return checkpoint. Check
+      // acquire-to-give-call brackets, not an invented instant of handoff.
+      if(protectedUse&&!((low[2].index<high[1].index)||(high[2].index<low[1].index)))valid=false;
+      if(!protectedUse&&(low[0].row[2]!==low[1].row[2]||highWait!==0))valid=false;
+      const canInherit=hold?mode===1:mode===2;
+      const lowSwitches=observedRows(rows,[1]).filter(e=>trace.contexts[e.index]?.tag===1);
+      const inherited=lowSwitches.filter(e=>e.row[3]===3);
+      if(!lowSwitches.length||lowSwitches.some(e=>![1,3].includes(e.row[3]))||
+        (!canInherit&&(inherited.length||samples.some(s=>s.row[3]!==1)))||
+        inherited.some(e=>e.index<=high[0].index||e.index>=low[2].index)||
+        samples.some(s=>s.row[3]===3&&(s.index<=high[0].index||s.index>=high[1].index||!inherited.length))||
+        (canInherit&&highWait>0&&samples.some(s=>s.row[1]>high[0].row[2]&&s.index>high[0].index&&s.index<Math.min(low[2].index,high[1].index)&&s.row[3]!==3)))valid=false;
+      if(!hold&&(work.length||records.length||entries.some(e=>[125,126].includes(e.row[0]))||marker[2]!==mode))valid=false;
+      if(hold){
+        const prep=work.filter(e=>e.row[1]===1&&e.row[3]!==3),commits=work.filter(e=>e.row[3]===3);
+        const final=observeOne(records,127,0);
+        if(work.length!==4||work.some(e=>e.row[2]>horizon)||prep.length!==2||prep[0].row[3]!==1||prep[1].row[3]!==2||prep[1].row[2]<prep[0].row[2]||
+          prep[1].row[2]-prep[0].row[2]<delay||(mode===1?(prep[0].index<=low[1].index||prep[1].index>=low[2].index||prep[0].row[2]<low[1].row[2]||prep[1].row[2]>low[2].row[2]):prep[1].index>=low[0].index||prep[1].row[2]>low[0].row[2])||
+          commits.length!==2||!plan||!completion||entries.filter(e=>[125,126].includes(e.row[0])).length!==2||plan.row[2]!==origin+1||plan.row[3]!==origin+3||
+          plan.index>=high[0].index||completion.index<=high[3].index||completion.row[2]!==high[3].row[2]||completion.row[2]>horizon||completion.row[3]!==Number(completion.row[2]<=plan.row[3])||
+          records.length!==3||!final||final.index<=Math.max(low[3].index,high[3].index,medium[1].index)||final.row[2]!==marker[2]||records.some(e=>e.row[3]!==2*e.row[2]))valid=false;
+        if(valid){
+          let previous=0;
+          for(const commit of commits){
+            const tag=commit.row[1],group=tag===1?low:tag===2?high:[];
+            const record=observeOne(records,127,tag);
+            if(!group.length||!record||commit.index<=group[1].index||commit.index>=record.index||record.index>=group[2].index||
+              commit.row[2]<group[1].row[2]||commit.row[2]>group[2].row[2]||record.row[2]-previous!==(tag===1?2:3)){valid=false;break;}
+            previous=record.row[2];
+          }
+          if(previous!==final.row[2])valid=false;
+        }
+      }
+    }
+    return {horizon,valid:Boolean(valid),hold,mode,delay,highWait,points,samples,states,work,records,plan,completion,low,high,medium};
+  }
+
+  function renderPriorityInversion(container,rows,data,item,trace,skipped) {
+    const {horizon,valid,hold,mode,delay,highWait,points,samples,states,work,records,plan,completion,low,high,medium}=priorityInversionObservations(rows,data,item,trace,skipped);
+    const modes=hold?{0:'Private preparation before mutex',1:'Private preparation inside mutex'}:{0:'No lock',1:'Binary semaphore',2:'Mutex'};
+    const section=summarySection(container,'priority-inversion-summary','Observed resource checkpoints and priority samples','The intervals below are measured between application checkpoints, not exact lock ownership, continuous scheduler state or physical time. A give can awaken another task before its own return is recorded. Base and effective priorities are two actual API samples of Low; kernel switch-in hooks are separate evidence.',horizon,valid,{mode,highWait:valid?highWait:null,highCompletion:valid&&hold?completion.row[2]:null,onTime:valid&&hold?Boolean(completion.row[3]):null});
+    if(valid)metrics(section,[['Recorded mode',modes[mode]],['High request-to-entry (ticks)',highWait],['Low entry-to-leave checkpoints (ticks)',low[2].row[2]-low[1].row[2]],['Medium busy interval checkpoints',medium[0].row[2]+' → '+medium[1].row[2]],...(hold?[['High planned due tick',plan.row[3]],['High observed completion tick',completion.row[2]],['Deadline result',completion.row[3]?'On time':'Late']]:[])]);
+    const phaseTable=makeTable('priority-resource-table','Actual resource checkpoints, in capture order.',['Record','Task','Tick','Checkpoint'],'Scrollable resource checkpoints');
+    for(const {row,index} of points)appendRow(phaseTable.body,[index+1,tagName(item,row[1]),row[2],lockPhase(row[1],row[3])],{sequence:index+1,taskTag:row[1],tick:row[2],phase:row[3]});
+    section.append(phaseTable.wrap);
+    const sampleTable=makeTable('priority-sample-table','Actual Low task samples, not a continuous priority or state history.',['Tick','Base priority','Effective priority','Sampled state'],'Scrollable Low priority samples');
+    for(const {row,index} of samples){const state=states.filter(s=>s.row[2]===row[1]&&s.index<index&&trace.contexts[s.index]?.tag===1).at(-1);appendRow(sampleTable.body,[row[1],row[2],row[3],state?STATE_NAMES[state.row[3]]:null],{sequence:index+1,tick:row[1],basePriority:row[2],effectivePriority:row[3],stateCode:state?.row[3]});}
+    section.append(sampleTable.wrap);
+    if(work.length){const table=makeTable('priority-work-table','Recorded preparation and commit checkpoints.',['Record','Task','Tick','Checkpoint'],'Scrollable preparation checkpoints');for(const {row,index} of work)appendRow(table.body,[index+1,tagName(item,row[1]),row[2],PREP_PHASES[row[3]]||'Unknown'],{sequence:index+1,taskTag:row[1],tick:row[2],phase:row[3]});section.append(table.wrap);}
+    if(records.length){const table=makeTable('priority-record-table','Record snapshots under the lesson protocol or after all owners finish.',['Record','Task','Count','Checksum'],'Scrollable committed record samples');for(const {row,index} of records)appendRow(table.body,[index+1,row[1]===0?'Final observer':tagName(item,row[1]),row[2],row[3]],{sequence:index+1,taskTag:row[1],count:row[2],checksum:row[3]});section.append(table.wrap);}
+    if(valid&&!hold&&mode===0)section.append(el('p','No lock is configured. These are intended resource-use intervals, not evidence of exclusive ownership. The example has no shared mutable protected payload.','hint'));
+  }
+
+  function notificationObservations(rows,data,item,trace,skipped){
+    const group=item.events==='event-group',counting=item.scenario.endsWith('-notification-burst-count'),shared=item.scenario.endsWith('-event-group-shared-flags');
+    const horizon=sealedHorizon(rows,data,skipped),marker=rows.at(-1),entries=observedRows(rows,[111,112,113,114,115]),states=observedRows(rows,[61]);
+    const samples=entries.filter(e=>e.row[0]===115),observers=samples.filter(e=>e.row[1]===0),byId=new Map();
+    for(const e of entries.filter(e=>e.row[0]!==115||e.row[1]!==0)){const list=byId.get(e.row[1])||[];list.push(e);byId.set(e.row[1],list);}
+    const ops=[...byId].map(([id,list])=>({id,tag:Math.floor(id/100),ordinal:id%100,list,call:observeOne(list,111),ret:observeOne(list,112),args:observeOne(list,113),payload:observeOne(list,114),sample:observeOne(list,115)}));
+    for(const op of ops){if(op.call)Object.assign(op,decodeQueueCall(op.call.row[3]));op.result=op.ret?.row[3];}
+    ops.sort((a,b)=>(a.call?.index??Infinity)-(b.call?.index??Infinity));
+    const sends=ops.filter(op=>[1,2].includes(op.operation)),waits=ops.filter(op=>[3,4].includes(op.operation));
+    const maskMax=shared?1:3;
+    function matched(op){return group?Boolean(op.args&&groupMatched(op.args.row[2],op.args.row[3],op.result)):op.result>0;}
+    const successes=waits.filter(matched);
+    const tags=shared?[1,2,3,4]:[1,2,3];
+    let valid=horizon!==null&&rows.at(-2)[1]===0&&rows.at(-2)[3]===0&&!trace.inconsistent&&rows.every(row=>[1,40,41,42,61,90,100,111,112,113,114,115].includes(row[0]))&&
+      horizon>=(group?(shared?7:6):8)&&tags.every(tag=>knownTag(item,trace,tag))&&
+      ops.length===marker[1]&&successes.length===marker[2]&&ops.every(op=>{
+        const {call,ret,args,payload,sample,operation,wait,result,list}=op;
+        if(!call||!ret||op.queue!==0||!op.ordinal||call.index>=ret.index||call.row[2]>ret.row[2]||ret.row[2]>horizon||
+          (args&&args.index>=call.index)||([1,2].includes(operation)&&wait!==0)||
+          ([3,4].includes(operation)&&!matched(op)&&ret.row[2]-call.row[2]<wait)||
+          list.length!==2+Number(Boolean(args))+Number(Boolean(payload))+Number(Boolean(sample)))return false;
+        if(group){
+          if(!args||payload||result>maskMax)return false;
+          if(operation===2)return (shared?args.row[2]===1:[1,2].includes(args.row[2]))&&args.row[3]===0&&sample&&ret.index<sample.index&&ret.row[2]<=sample.row[2]&&sample.row[2]<=horizon&&sample.row[3]<=maskMax;
+          return operation===4&&!sample&&args.row[2]===maskMax&&args.row[3]<=3&&(shared?!(args.row[3]&2)&&wait===(op.id===102?2:5):wait>=3&&wait<=5);
+        }
+        if(sample)return false;
+        if(counting){if(payload)return false;if(operation===1)return !args&&result===1;return operation===3&&wait===1&&args&&args.row[2]===0&&args.row[3]<=1&&result<=4;}
+        if(operation===2)return args&&[1,2].includes(args.row[2])&&args.row[3]===0&&result===1&&!payload;
+        return operation===4&&wait===2&&args&&args.row[2]<=3&&args.row[3]===0&&[0,1].includes(result)&&
+          (result===1?payload&&payload.index>ret.index&&payload.row[2]===ret.row[2]&&payload.row[3]>0&&payload.row[3]<=3:!payload);
+      });
+    if(valid){
+      const participants=shared?[1,2,3]:[1,2];
+      for(const tag of participants){const items=ops.filter(op=>op.tag===tag);if(!items.length||!items.every((op,i)=>op.ordinal===i+1&&(!i||Math.max(items[i-1].ret.index,items[i-1].payload?.index??-1,items[i-1].sample?.index??-1)<(op.args?.index??op.call.index))))valid=false;}
+      if(ops.some(op=>!participants.includes(op.tag)))valid=false;
+      const expectedSendTag=shared?3:2;
+      if(sends.some(op=>op.tag!==expectedSendTag)||waits.some(op=>shared?![1,2].includes(op.tag):op.tag!==1))valid=false;
+      if(group?(shared?waits.length!==3||waits.filter(op=>op.tag===1).length!==2||sends.length<1||sends.length>2:waits.length!==1||sends.length!==3):counting?waits.length!==4||sends.length<1||sends.length>4:waits.length!==3||sends.length<3||sends.length>4)valid=false;
+      if(states.length!==(shared||!counting?2:1)||states.some(({row,index})=>!trace.contexts[index]?.known||trace.contexts[index]?.invalid||!STATE_NAMES[row[3]]||row[2]>horizon))valid=false;
+      if(shared?states.filter(s=>trace.contexts[s.index]?.tag===1).length!==1||states.filter(s=>trace.contexts[s.index]?.tag===2).length!==1:states.some(s=>trace.contexts[s.index]?.tag!==1))valid=false;
+    }
+    if(valid){
+      if(group){
+        if(observers.length!==3||samples.length!==sends.length+3||observers[0].row[3]!==0||observers[2].row[2]!==horizon||
+          observers.some((s,i)=>s.row[2]>horizon||s.row[3]>maskMax||(i&&s.row[2]<observers[i-1].row[2]))||
+          ops.some(op=>observers[0].index>=op.call.index||observers[2].index<=Math.max(op.ret.index,op.sample?.index??-1))||
+          !states.every(state=>observers.some((sample,i)=>i>0&&state.index<sample.index&&state.row[2]===sample.row[2]&&state.index>observers[i-1].index)))valid=false;
+        if(!waits.every(op=>sends.some(s=>s.call.index<op.ret.index)||op.result===0))valid=false;
+        // A result can contain only bits offered by an earlier recorded set
+        // call. This is a consistency bound, not an inferred group state.
+        for(const op of ops){const offered=sends.filter(s=>s.call.index<(op.ret?.index??-1)).reduce((mask,s)=>mask|s.args.row[2],0);if(op.result&~offered)valid=false;}
+        for(const sample of samples){const offered=sends.filter(s=>s.call.index<sample.index).reduce((mask,s)=>mask|s.args.row[2],0);if(sample.row[3]&~offered)valid=false;}
+        if(!shared&&sends.map(s=>s.args.row[2]).join(',')!=='1,1,2')valid=false;
+        if(shared){
+          const firstWaits=waits.filter(op=>op.ordinal===1),firstSet=sends[0];
+          // In this bounded authored example both first waiters have begun
+          // and are sampled Blocked before the single common Set. The Set
+          // occurs before their wait budgets expire, and both return the
+          // matching snapshot even with collective clear-on-match.
+          if(waits.some(op=>op.args.row[3]!==waits[0].args.row[3])||firstWaits.length!==2||
+            firstWaits.some(op=>op.call.index>=firstSet.call.index||op.ret.index<=firstSet.call.index||
+              firstSet.call.row[2]>=op.call.row[2]+op.wait||!matched(op)||
+              !states.some(st=>trace.contexts[st.index]?.tag===op.tag&&st.row[3]===2&&op.call.index<st.index&&st.index<firstSet.call.index&&st.row[2]<firstSet.call.row[2]))||
+            sends.length===2&&firstWaits.some(op=>op.ret.index>=sends[1].call.index))valid=false;
+        }
+        // All operations have finished at the final sample. If a bit was
+        // cleared on a matching wait, only a later Set can make it present
+        // again. Use recorded Set calls (not their possibly delayed return).
+        if(valid){const lastClear=waits.filter(op=>matched(op)&&(op.args.row[3]&1)).sort((a,b)=>a.ret.index-b.ret.index).at(-1);
+          if(lastClear&&!shared){const later=sends.filter(op=>op.call.index>lastClear.ret.index).reduce((mask,op)=>mask|op.args.row[2],0);if(observers[2].row[3]!==later)valid=false;}
+          else if(lastClear&&shared){const lastSet=sends.at(-1);if(observers[2].row[3]!==Number(lastSet.call.index>lastClear.ret.index))valid=false;}
+          else {const offered=sends.reduce((mask,op)=>mask|op.args.row[2],0);if(observers[2].row[3]!==offered)valid=false;}
+        }
+      } else if(counting){
+        // All source-defined offers finish before receiver takes; validate
+        // the actual returned count sequence under its recorded policy.
+        if(waits.some(op=>op.args.row[3]!==waits[0].args.row[3])||Math.max(...sends.map(s=>s.ret.index))>=waits[0].call.index)valid=false;
+        let pending=sends.length;
+        for(const op of waits){if(op.result!==pending)valid=false;if(pending)pending=op.args.row[3]?0:pending-1;}
+      }else{
+        if(waits.some(op=>op.args.row[2]!==waits[0].args.row[2])||sends.at(-1).args.row[2]!==1||sends.at(-2).args.row[2]!==2||sends.slice(0,-2).some(s=>s.args.row[2]!==1))valid=false;
+        // The authored receiver consumes a completed initial burst, then
+        // performs a wait with no new offer before the later sample set.
+        // Compare actual returned values/status against this recorded
+        // bracket and policy; never display inferred hidden slot state.
+        const later=sends.at(-1),initial=sends.slice(0,-1),firstMask=initial.reduce((mask,s)=>mask|s.args.row[2],0);
+        if(initial.some(s=>s.ret.index>=waits[0].call.index)||waits[1].ret.index>=later.call.index||later.call.index>=waits[2].ret.index||
+          waits[0].result!==1||waits[0].payload?.row[3]!==firstMask||waits[1].result!==0||waits[2].result!==1||
+          waits[2].payload?.row[3]!==((firstMask&~waits[0].args.row[2])|later.args.row[2]))valid=false;
+      }
+    }
+    return {horizon,valid:Boolean(valid),group,counting,shared,ops,sends,waits,successes,samples,states,matched};
+  }
+
+  function renderNotificationEvents(container,rows,data,item,trace,skipped){
+    const {horizon,valid,group,counting,ops,sends,waits,successes,samples,states,matched}=notificationObservations(rows,data,item,trace,skipped);
+    const section=summarySection(container,group?'event-group-summary':'notifications-summary',group?'Observed event-group operations':'Observed notification operations',group?'Set intent, returned bit snapshots and separately sampled current bits are different records. Wait success means the requested condition matches the returned snapshot. A setter may return after a released waiter; the trace does not reconstruct hidden wait lists or a continuous flag state.':counting?'The returned count is the real API result before clearing or decrementing; summing nonzero returns is not a count of occurrences. No hidden notification state is reconstructed.':'Notification wait status, successful value and set-bit intent are separate. A timeout reports no newly received notification even if a value is retained; no failed-wait payload or hidden pending state is inferred.',horizon,valid,{operationCount:ops.length,offerCount:valid?sends.length:null,successCount:valid?successes.length:null,waitCount:valid?waits.length:null});
+    if(valid)metrics(section,[[group?'Recorded Set calls':'Accepted notification offers',sends.length],[group?'Wait conditions matched':'Successful takes / waits',successes.length],['Recorded takes / waits',waits.length-successes.length+' not successful / '+waits.length+' total']]);
+    const table=makeTable(group?'event-group-table':'notifications-table','Actual API call/return brackets in call-record order.',['Record call / return','Task / API','Input / policy','Requested wait (ticks)','Call tick','Return tick','Actual return','Elapsed ticks'],'Scrollable notification and flag observations');
+    const input=op=>{if(op.operation===1)return 'Increment by one';if(!op.args)return '—';const [, ,mask,policy]=op.args.row;if(op.operation===2)return 'Set '+bitMask(mask);if(op.operation===3)return policy?'Clear all pending count':'Decrement one';return group?bitMask(mask)+' · '+(policy&2?'All':'Any')+' · '+(policy&1?'Clear on match':'Keep'):'Clear on exit '+bitMask(mask);};
+    const returned=op=>{if(!op.ret)return 'Not recorded';if(group)return bitMask(op.result)+(op.operation===4&&op.args?(matched(op)?' · Condition matched':' · Condition not met'):'');if(op.operation===3)return op.result+' · '+(op.result?'Nonzero count':'No count');if(op.operation===4)return op.result===1?'Success'+(op.payload?' · '+bitMask(op.payload.row[3]):' · value missing'):op.result===0?'No new notification':'Unknown';return op.result===1?'Accepted':op.result===0?'Failed':'Unknown';};
+    for(const op of ops)appendRow(table.body,[(op.call?op.call.index+1:'—')+' / '+(op.ret?op.ret.index+1:'—'),tagName(item,op.tag)+' · '+noticeApi(item.events,op.operation),input(op),op.wait,op.call?.row[2],op.ret?.row[2],returned(op),valid?op.ret.row[2]-op.call.row[2]:null],{operationId:op.id,taskTag:op.tag,operation:op.operation,requestedWait:op.wait,callTick:op.call?.row[2],returnTick:op.ret?.row[2],result:op.result,mask:op.args?.row[2],policy:op.args?.row[3],payload:op.payload?.row[3],matched:valid&&[3,4].includes(op.operation)?matched(op):null});
+    section.append(table.wrap);
+    if(samples.length){const table=makeTable('event-bits-sample-table','Actual current flags sampled separately from set or wait returns.',['Record','Tick','Sample origin','Bits'],'Scrollable current event-group bit samples');for(const {row,index} of samples)appendRow(table.body,[index+1,row[2],row[1]===0?'Observer':operationName(item,row[1])+' after return',bitMask(row[3])],{sequence:index+1,operationId:row[1],tick:row[2],bits:row[3]});section.append(table.wrap);}
+    if(states.length){const table=makeTable('notification-state-table','Actual state samples, not continuous state.',['Record','Task','Tick','State'],'Scrollable sampled task states');for(const {row,index} of states)appendRow(table.body,[index+1,lifeLabel(trace.contexts[index],row[1]),row[2],STATE_NAMES[row[3]]||'Unknown'],{sequence:index+1,tick:row[2],taskTag:trace.contexts[index]?.tag,stateCode:row[3]});section.append(table.wrap);}
+    section.append(el('p','Elapsed ticks are measured from recorded call to recorded return, not exact blocked duration, CPU time or physical latency.','hint'));
+  }
+
   function timelinePoints(rows, item, trace) {
     const model = item.mode === 'concept-model';
     const schema = item.events;
@@ -1320,7 +1541,7 @@
       const seq = index + 1;
       const life = trace.contexts[index];
       if (model && !MODEL_KINDS.has(kind)) return;
-      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization'].includes(schema))) {
+      if (kind === 1 || (!model && [41,42].includes(kind) && ['lifecycle','accumulators','scheduling','timing','contexts','kernel-selection','queue','shared-update','context-protection','single-owner','synchronization','priority-inversion','notifications','event-group'].includes(schema))) {
         const mark = kind === 1 ? 'K' : kind === 42 ? '+' : '−';
         const what = kind === 1 ? 'Kernel switch-in' : kind === 42 ? 'Kernel create hook' : 'Kernel delete hook';
         point('kernel:' + (life?.id || hex(id)), lifeLane(life, id, 'Kernel: '), a, mark,
@@ -1401,6 +1622,26 @@
         point('sync:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'R',operationName(item,id)+' · '+(b===1?'Success':'Failure'),seq);
       else if (schema==='synchronization'&&[85,87,88].includes(kind))
         point('sync-count','Count samples',a,kind===87?'B':'Q',kind===87?'Capacity '+b:'Count '+b+' · '+(kind===85?'after '+operationName(item,id)+' returned':'observer sample'),seq);
+      else if(schema==='priority-inversion'&&kind===122)
+        point('resource:'+id,'Resource: '+tagName(item,id),a,'W',lockPhase(id,b),seq);
+      else if(schema==='priority-inversion'&&kind===123)
+        point('priority-sample','Low priority samples',id,'P','Base '+a+' · effective '+b,seq);
+      else if(schema==='priority-inversion'&&kind===124)
+        point('work:'+id,'Work: '+tagName(item,id),a,'W',PREP_PHASES[b]||'Unknown work phase',seq);
+      else if(schema==='priority-inversion'&&kind===125){
+        point('high-plan','Planned high job',a,'R','Planned release (not observed)',seq,true);
+        point('high-plan','Planned high job',b,'D','Planned due (not observed)',seq,true);
+      } else if(schema==='priority-inversion'&&kind===126)
+        point('high-completion','High completion',a,'C','High completion · '+(b===1?'On time':'Late'),seq);
+      else if(['notifications','event-group'].includes(schema)&&kind===111){
+        const call=decodeQueueCall(b);queueCalls.set(id,call);
+        point('notify:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'C',operationName(item,id)+' · '+noticeApi(schema,call.operation)+' · wait '+call.wait,seq);
+      }else if(['notifications','event-group'].includes(schema)&&kind===112)
+        point('notify:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'R',operationName(item,id)+' · returned '+(schema==='event-group'?bitMask(b):b),seq);
+      else if(schema==='notifications'&&kind===114)
+        point('notify:'+Math.floor(id/100),'API: '+tagName(item,Math.floor(id/100)),a,'V',operationName(item,id)+' · successful notification mask '+bitMask(b),seq);
+      else if(schema==='event-group'&&kind===115)
+        point('event-bits-samples','Current bits samples',a,'Q',(id===0?'Observer':operationName(item,id)+' after return')+' · '+bitMask(b),seq);
       else if (schema === 'wrap-model' && kind === 73)
         point('model-counter', 'Model counter samples', a, 'V', 'Counter ' + b + ' · naive: ' + Boolean(id&1) + ' · modular: ' + Boolean(id&2), seq);
     });
@@ -1430,7 +1671,7 @@
     const x = time => start + (end - start) * time / maximum;
     const section = el('section', '', 'observation-section');
     section.id = 'event-timeline';
-    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
+    section.append(el('h3', schema === 'ready-model' ? 'Recorded decisions' : schema==='interleaving-model'?'Model operation timeline':['comparison','wrap-model','queue','synchronization','single-owner','priority-inversion','notifications','event-group'].includes(schema) ? 'Activity timeline' : 'Task timeline'));
     section.dataset.timeUnit = unit + 's';
     section.append(el('p', model
       ? (['ready-model','interleaving-model'].includes(schema) ? 'Markers show original C model records at explicit '+unit+' indices, not elapsed time. No kernel hook or FreeRTOS task state is represented. Record order is in Recorded events.' : 'Markers show original C model records at explicit logical slots; no kernel hook or FreeRTOS task state is represented. Same-slot order is in Recorded events.')
@@ -1455,7 +1696,10 @@
       'shared-update':'W observed outside-region tick checkpoint · K kernel switch-in · + kernel create · − kernel delete; untimed read/store records are in the table',
       'context-protection':'W observed outside-region tick checkpoint · K kernel switch-in · + kernel create · − kernel delete; untimed hook-count snapshots are in the table',
       'single-owner':'C send call · R send return · V receive · T owner total · Q sampled count · K kernel switch-in · + kernel create · − kernel delete',
-      synchronization:'C API call · R API return · Q count or task-state sample · B capacity · K kernel switch-in · + kernel create · − kernel delete'
+      synchronization:'C API call · R API return · Q count or task-state sample · B capacity · K kernel switch-in · + kernel create · − kernel delete',
+      'priority-inversion':'W worker checkpoint · P base/effective priority sample · Q task-state sample · R planned release · D planned due · C completion · K kernel switch-in · + kernel create · − kernel delete',
+      notifications:'C API call · R API return · V successful notification value · Q task-state sample · K kernel switch-in · + kernel create · − kernel delete',
+      'event-group':'C API call · R API return · Q current bits or task-state sample · K kernel switch-in · + kernel create · − kernel delete'
     };
     section.append(el('p', legends[schema], 'timeline-legend'));
     const wrap = el('div', '', 'timeline-scroll');
@@ -1543,6 +1787,6 @@
 
   globalThis.CourseObservations = Object.freeze({
     traceContext, formatEvent, captureHorizon, observations, deadlineJobs, comparisonObservations,
-    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, renderTimeline
+    renderPeriodic, renderDeadlines, renderComparison, renderAccumulators, renderLifecycle, renderScheduling, timingObservations, renderTiming, renderWrap, renderContexts, renderReadyModel, renderKernelSelection, queueObservations, renderQueue, renderInterleaving, renderSharedUpdate, renderProtection, renderSingleOwner, synchronizationObservations, renderSynchronization, priorityInversionObservations, renderPriorityInversion, notificationObservations, renderNotificationEvents, renderTimeline
   });
 })();
